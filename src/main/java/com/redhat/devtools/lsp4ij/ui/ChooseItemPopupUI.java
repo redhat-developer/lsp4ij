@@ -13,12 +13,18 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
-import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.ui.popup.PopupChooserBuilder;
+import com.intellij.openapi.ui.popup.util.PopupUtil;
+import com.intellij.ui.CollectionListModel;
 import com.intellij.ui.ColoredListCellRenderer;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.components.JBList;
+import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.ui.speedSearch.SpeedSearchUtil;
 import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.ApiStatus;
@@ -30,10 +36,14 @@ import javax.swing.event.ListDataEvent;
 import javax.swing.event.ListDataListener;
 import java.awt.*;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -111,8 +121,12 @@ public class ChooseItemPopupUI<T> {
      */
     @ApiStatus.Internal
     public @NotNull JBPopup createPopup() {
-        IPopupChooserBuilder<T> builder = JBPopupFactory.getInstance()
-                .createPopupChooserBuilder(items)
+        // A list of its own, as JBPopupFactory.createPopupChooserBuilder makes it, whose items the popup orders as the
+        // search changes
+        CollectionListModel<T> model = new CollectionListModel<>(items);
+        JBList<T> list = new JBList<>(model);
+        PopupUtil.applyNewUIBackground(list);
+        IPopupChooserBuilder<T> builder = new PopupChooserBuilder<>(list)
                 .setRenderer(new ColoredListCellRenderer<>() {
                     @Override
                     protected void customizeCellRenderer(@NotNull JList<? extends T> list, T value, int index, boolean selected, boolean hasFocus) {
@@ -140,7 +154,59 @@ public class ChooseItemPopupUI<T> {
         if (adText != null) {
             updateAdTextWhenFiltered(popup);
         }
+        orderBySearchRank(list, model);
         return popup;
+    }
+
+    /**
+     * Returns where the given search finds the given item, as a rank: the list shows the items which the search finds
+     * by their rank, the lowest first, and those of one rank in their order. Every item has the same rank by default.
+     *
+     * @param item    the item.
+     * @param search  the text of the search, which isn't blank.
+     * @param matches whether the search matches a given text of the item, as it filters the list.
+     * @return the rank of the item.
+     */
+    @ApiStatus.Internal
+    protected int getSearchRank(@NotNull T item, @NotNull String search, @NotNull Predicate<String> matches) {
+        return 0;
+    }
+
+    /**
+     * Orders the items of the given list by their rank for the search ({@link #getSearchRank}) as the search changes,
+     * which then filters them in that order, and selects the first once the platform has selected its own: the one
+     * which Enter chooses.
+     */
+    private void orderBySearchRank(@NotNull JList<T> list, @NotNull CollectionListModel<T> model) {
+        SpeedSearchSupply search = SpeedSearchSupply.getSupply(list, true);
+        if (search == null) {
+            return;
+        }
+        search.addChangeListener(event -> {
+            if (!SpeedSearchSupply.ENTERED_PREFIX_PROPERTY_NAME.equals(event.getPropertyName())) {
+                return;
+            }
+            String text = search.getEnteredPrefix();
+            List<T> order = items;
+            if (text != null && !text.isBlank()) {
+                Predicate<String> matches = term -> search.matchingFragments(term) != null;
+                // Each rank once, rather than at each comparison
+                Map<T, Integer> ranks = new IdentityHashMap<>();
+                items.forEach(item -> ranks.put(item, getSearchRank(item, text, matches)));
+                order = items.stream().sorted(Comparator.comparingInt(ranks::get)).toList();
+            }
+            if (!order.equals(model.getItems())) {
+                model.replaceAll(order);
+            }
+            // Once the platform, which is told after this, has filtered the list and selected the first item whose
+            // name starts with the search: the first item is selected then, which Enter chooses
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (Objects.equals(text, search.getEnteredPrefix()) && list.getModel().getSize() > 0) {
+                    list.setSelectedIndex(0);
+                    list.ensureIndexIsVisible(0);
+                }
+            }, ModalityState.stateForComponent(list));
+        });
     }
 
     /**

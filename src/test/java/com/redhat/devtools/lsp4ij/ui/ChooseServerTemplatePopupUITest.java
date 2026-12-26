@@ -159,6 +159,62 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
                 getInstallation("{\"run\": {\"installX\": {}}}"));
     }
 
+    public void testTheSearchShowsTheTemplatesOfTheLanguageFirstAndEnterChoosesTheFirst() {
+        for (var search : List.of(List.of("swift", "sourcekit-lsp"), List.of("rust", "rust-analyzer"),
+                List.of("python", "basedpyright"), List.of("Python", "basedpyright"))) {
+            JList<LanguageServerTemplate> list = searched(search.get(0));
+            List<String> found = ids(list);
+            assertEquals("the template whose first language is " + search.get(0) + " comes first: " + found,
+                    search.get(1), found.get(0));
+            assertEquals("Enter chooses it", search.get(1), list.getSelectedValue().getId());
+            assertTrue("Harper, whose file name patterns have " + search.get(0) + ", comes after: " + found,
+                    found.indexOf("harper-ls") > found.indexOf(search.get(1)));
+        }
+        // The languages before the server: Candor, which has Swift among others, before Harper, found by its files
+        List<String> swift = ids(searched("swift"));
+        assertTrue(swift.toString(), swift.indexOf("candor-lsp") < swift.indexOf("harper-ls"));
+    }
+
+    public void testEnterChoosesTheFirstTemplateAlsoIfTheNameOfALaterOneStartsWithTheSearch() {
+        // The platform selects the first template whose name starts with the search, as CSS Language Server for css
+        for (String text : List.of("css", "rus", "type", "swift")) {
+            JList<LanguageServerTemplate> list = searched(text);
+            assertEquals("Enter chooses the first template which " + text + " finds: " + ids(list), 0,
+                    list.getSelectedIndex());
+        }
+        JList<DAPTemplate> debugAdapters = searched(new ChooseDebugServerTemplatePopupUI(template -> {}), "c");
+        assertEquals("Enter chooses the first debug adapter which c finds: " + ids(debugAdapters), 0,
+                debugAdapters.getSelectedIndex());
+    }
+
+    public void testARowWhichTheSearchFindsOnlyByItsFilesShowsTheFileWhichItMatched() {
+        JList<LanguageServerTemplate> list = searched("swift");
+        List<String> harper = row(list, "harper-ls").fragments();
+        int id = harper.indexOf("harper-ls");
+        assertTrue(harper.toString(), id >= 0);
+        assertEquals("after the id, the shortest file name pattern of Harper which the search matched: " + harper,
+                "*.swift", String.join("", harper.subList(id + 1, harper.size())).trim());
+        assertFalse("a row which the search finds by its languages shows no file: " + row(list, "sourcekit-lsp"),
+                row(list, "sourcekit-lsp").fragments().stream().anyMatch(fragment -> fragment.contains("*.")));
+    }
+
+    public void testWithoutASearchTheTemplatesAreInTheirOrderAgain() {
+        JBPopup popup = new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        @SuppressWarnings("unchecked")
+        ListWithFilter<LanguageServerTemplate> filter =
+                UIUtil.findComponentOfType(popup.getContent(), ListWithFilter.class);
+        assertNotNull(filter);
+        List<String> before = ids(filter.getList());
+        filter.getSpeedSearch().type("swift");
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        filter.getSpeedSearch().updatePattern("");
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(before, ids(filter.getList()));
+    }
+
     public void testTheBottomOfThePopupSaysToTypeAndHowManyTemplatesTheSearchFinds() {
         JBPopup popup = new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
         Disposer.register(getTestRootDisposable(), popup);
@@ -211,6 +267,29 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
         JList<T> list = UIUtil.findComponentOfType(popup.getContent(), JList.class);
         assertNotNull("the popup has a list", list);
         return list;
+    }
+
+    /**
+     * Returns the list of a popup of the language server templates, after the given search, as typed in it.
+     */
+    private @NotNull JList<LanguageServerTemplate> searched(@NotNull String text) {
+        return searched(new ChooseLanguageServerTemplatePopupUI(template -> {}), text);
+    }
+
+    /**
+     * Returns the list of the given popup after the given search, as typed in it, and once what the search does after
+     * the platform is done.
+     */
+    private <T> @NotNull JList<T> searched(@NotNull ChooseItemPopupUI<T> ui, @NotNull String text) {
+        JBPopup popup = ui.createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        @SuppressWarnings("unchecked")
+        ListWithFilter<T> filter = UIUtil.findComponentOfType(popup.getContent(), ListWithFilter.class);
+        assertNotNull(filter);
+        filter.getSpeedSearch().type(text);
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        return filter.getList();
     }
 
     private static <T extends ServerTemplate> @NotNull List<String> ids(@NotNull JList<T> list) {
