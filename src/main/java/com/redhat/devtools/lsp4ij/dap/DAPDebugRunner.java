@@ -23,6 +23,7 @@ import com.intellij.execution.process.BaseProcessHandler;
 import com.intellij.execution.runners.AsyncProgramRunner;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionUtil;
+import com.intellij.execution.ui.ConsoleView;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunContentManager;
@@ -49,6 +50,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.concurrency.AsyncPromise;
 import org.jetbrains.concurrency.Promise;
 import org.jetbrains.concurrency.Promises;
@@ -57,9 +59,12 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -75,6 +80,15 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
 
     // Unique ID for this runner
     private static final String RUNNER_ID = "DAPDebugRunner";
+
+    // The runs which ended as the installer of their debug adapter asked whether to install it, and which start again
+    // once it is installed, unless a run of their configuration started meanwhile (#2866)
+    private static final Set<ExecutionEnvironment> RESTARTS_AFTER_INSTALL = ConcurrentHashMap.newKeySet();
+
+    // The runs which started their configuration again once its debug adapter was installed, after they ended at the
+    // question of its installer: the next run of their configuration goes on as they would have, had they waited for
+    // the installation (#2866)
+    private static final Set<ExecutionEnvironment> CONTINUES_AFTER_INSTALL = ConcurrentHashMap.newKeySet();
 
     // Cache for API detection (null = not yet checked, true = new API available, false = old API only)
     private static volatile Boolean useNewDebuggerApi = null;
@@ -131,6 +145,13 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     private @NotNull Promise<@Nullable RunContentDescriptor> executeSaved(@NotNull ExecutionEnvironment env,
                                                                           @NotNull RunProfileState state) {
         final DAPCommandLineState dapState = (DAPCommandLineState) state;
+        // This run starts the debug session itself: an earlier run of its configuration which ended at the question of
+        // the installer doesn't start it again once the debug adapter is installed (#2866)
+        RESTARTS_AFTER_INSTALL.removeIf(earlier -> isSameConfiguration(earlier, env));
+        // The run which a run that ended at the question starts once the debug adapter is installed starts the debug
+        // session as that run would have, had it waited: not after a check of the installation again, as when the run
+        // of the installer reported a failure, which would ask again if the check failed (#2866)
+        boolean continuesInstallation = CONTINUES_AFTER_INSTALL.removeIf(earlier -> isSameConfiguration(earlier, env));
         // The environment of a rerun, and the copy which a run again copies, may still have the command which the start
         // check of an earlier run checked: this run starts the current command, unless it checks its start too (#2607)
         env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_COMMAND, null);
@@ -140,7 +161,7 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         final ServerInstaller installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
 
         // If already installed or no installer required, run directly
-        if (isInstalled(installer)) {
+        if (continuesInstallation ? isInstalledNow(installer) : isInstalled(installer)) {
             if (installer instanceof ServerInstallerBase installerBase && checksStart(installerBase, dapState)) {
                 return checkStartAndExecute(env, dapState, installerBase, null);
             }
@@ -170,11 +191,42 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         installer.registerConsoleProvider(consoleProvider);
 
         // Trigger installation
-        checkInstallation(installer, env.getProject())
+        var installation = checkInstallation(installer, env.getProject());
+        // Whether the installer asked whether to install the debug adapter, and whether this run ended as it asked, on
+        // the EDT (#2866)
+        var asked = new AtomicBoolean();
+        var endedAtQuestion = new AtomicBoolean();
+        if (installer instanceof ServerInstallerBase installerBase) {
+            installerBase.whenAsking(installation).thenRun(() -> {
+                // Before the answer, which ends the installation after Not now
+                asked.set(true);
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    // Unless the user answered meanwhile: the run then waits for the installation, as without a
+                    // question, or ends as after Not now, below
+                    if (!promise.isDone() && installerBase.isAskingToInstall()) {
+                        endedAtQuestion.set(true);
+                        endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                    }
+                }, env.getProject().getDisposed());
+            });
+        }
+        installation
                 .handle((ignored, err) -> {
                     if (err != null) {
                         var cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                         ApplicationManager.getApplication().invokeLater(() -> {
+                            if (endedAtQuestion.get()) {
+                                endedAfterQuestion(env, console, cause);
+                                return;
+                            }
+                            if (cause instanceof ServerNotInstalledException && asked.get()
+                                    && installer instanceof ServerInstallerBase installerBase) {
+                                // Not now came before this run ended at the question: it ends as it does after Not now
+                                // which comes after, without a balloon, and with the link which asks again (#2866)
+                                endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                                endedAfterQuestion(env, console, cause);
+                                return;
+                            }
                             if (cause instanceof InstallerMessageShownException) {
                                 // The installer showed what is missing, as a tool that the debug adapter needs, in a
                                 // balloon: the debug session doesn't start, and no second balloon says it again (#2481)
@@ -205,6 +257,14 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
 
                     // Launch the debug session after installation
                     ApplicationManager.getApplication().invokeLater(() -> {
+                        if (endedAtQuestion.get()) {
+                            // As below, for the run which starts again (#2556)
+                            if (serverDefinition instanceof CommandLineUpdater commandLineUpdater) {
+                                dapState.updateOwnCommandLine(commandLineUpdater.getCommandLine());
+                            }
+                            installedAfterQuestion(env, tempDescriptor);
+                            return;
+                        }
                         try {
                             // The run configuration uses the command of its debug adapter, which the installation may
                             // have updated, unless it has its own one, which is then replaced by the debug adapter's
@@ -233,6 +293,115 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                 });
 
         return promise;
+    }
+
+    /**
+     * Ends the given debug run, whose debug adapter isn't installed, as its installer asks the user whether to install
+     * it, rather than let it wait for the answer with the Run button spinning, and without a Stop button (#2866): its
+     * console says why, with a link which installs the debug adapter as Install in the notification of the question
+     * does, and the configuration starts again once the debug adapter is installed. After Not now, the link starts the
+     * configuration again, which asks again.
+     */
+    private static void endAtQuestion(@NotNull ExecutionEnvironment env,
+                                      @NotNull DAPCommandLineState dapState,
+                                      @NotNull ServerInstallerBase installer,
+                                      @NotNull CompletableFuture<ServerInstallationStatus> installation,
+                                      @NotNull ConsoleView console,
+                                      @NotNull AsyncPromise<RunContentDescriptor> promise) {
+        String serverName = dapState.getServerName();
+        String message = DAPBundle.message("dap.installer.question.asked",
+                serverName != null ? serverName : env.getRunProfile().getName());
+        console.print("❌ " + message + " ", ConsoleViewContentType.ERROR_OUTPUT);
+        console.printHyperlink(DAPBundle.message("dap.installer.question.install"), project -> {
+            if (installation.isDone()) {
+                // Not now, or installed meanwhile: a new run, which asks again, or starts the debug session
+                ExecutionUtil.restart(env);
+            } else {
+                // While the question waits for its answer. While the installation runs, its end starts the
+                // configuration again, unless a run of it started meanwhile, or the installation fails
+                installer.installIfAsking();
+            }
+        });
+        console.print("\n", ConsoleViewContentType.NORMAL_OUTPUT);
+        RESTARTS_AFTER_INSTALL.add(env);
+        promise.setError(withoutBalloon(new ServerNotInstalledException(message)));
+    }
+
+    /**
+     * Starts the configuration of a debug run which ended at the question of the installer again, once Install in the
+     * question installed the debug adapter, unless a run of the configuration started meanwhile, which then starts the
+     * debug session itself (#2866). The console of the installation goes: the {@code Installer} tab of the debug
+     * session shows what it printed.
+     */
+    private static void installedAfterQuestion(@NotNull ExecutionEnvironment env,
+                                               @NotNull RunContentDescriptor tempDescriptor) {
+        boolean restart = RESTARTS_AFTER_INSTALL.remove(env);
+        if (env.getProject().isDisposed()) {
+            return;
+        }
+        RunContentManager.getInstance(env.getProject()).removeRunContent(env.getExecutor(), tempDescriptor);
+        if (restart) {
+            CONTINUES_AFTER_INSTALL.add(env);
+            ExecutionUtil.restart(env);
+        }
+    }
+
+    /**
+     * Says in the console of a debug run which ended at the question of the installer how the installation ended
+     * without installing the debug adapter (#2866). After Not now, the console says already that the debug session
+     * doesn't start, and no balloon says it again; a failure of the installation which the user approved shows the
+     * balloon of a failed debug run, as when the run waited for it.
+     */
+    private static void endedAfterQuestion(@NotNull ExecutionEnvironment env,
+                                           @NotNull ConsoleView console,
+                                           @NotNull Throwable cause) {
+        RESTARTS_AFTER_INSTALL.remove(env);
+        if (cause instanceof InstallerMessageShownException) {
+            // The installer showed what is missing in a balloon (#2481)
+            console.print("❌ " + cause.getMessage() + "\n", ConsoleViewContentType.ERROR_OUTPUT);
+            return;
+        }
+        if (cause instanceof ServerNotInstalledException) {
+            // Not now
+            return;
+        }
+        if (cause instanceof CancellationException) {
+            console.print("❌ Debugger installation was cancelled\n", ConsoleViewContentType.ERROR_OUTPUT);
+            return;
+        }
+        console.print("❌ Debugger installation failed: " + cause.getMessage() + "\n",
+                ConsoleViewContentType.ERROR_OUTPUT);
+        if (!env.getProject().isDisposed()) {
+            ExecutionUtil.handleExecutionError(env, new ExecutionException("Debugger installation failed", cause));
+        }
+    }
+
+    /**
+     * Returns true if the given debug run, which ended at the question of the installer, starts again once the debug
+     * adapter is installed: not once a run of its configuration started since (#2866).
+     *
+     * @param env the execution environment of the debug run.
+     * @return true if the given debug run starts again once the debug adapter is installed.
+     */
+    @VisibleForTesting
+    static boolean startsAgainOnceInstalled(@NotNull ExecutionEnvironment env) {
+        return RESTARTS_AFTER_INSTALL.contains(env);
+    }
+
+    /**
+     * Returns true if the given environments run the same configuration of the same project, as a run of the toolbar
+     * and the run which {@link ExecutionUtil#restart(ExecutionEnvironment)} starts.
+     */
+    private static boolean isSameConfiguration(@NotNull ExecutionEnvironment one, @NotNull ExecutionEnvironment other) {
+        if (one.getProject() != other.getProject()) {
+            return false;
+        }
+        if (one.getRunProfile() == other.getRunProfile()) {
+            return true;
+        }
+        var settings = one.getRunnerAndConfigurationSettings();
+        var otherSettings = other.getRunnerAndConfigurationSettings();
+        return settings != null && otherSettings != null && settings.getUniqueID().equals(otherSettings.getUniqueID());
     }
 
     /**
@@ -391,6 +560,14 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         if (installer instanceof ServerInstallerBase installerBase) {
             installerBase.checkAgainIfRunFailed();
         }
+        return isInstalledNow(installer);
+    }
+
+    /**
+     * Returns true if the given debug adapter has no installer, or its installer says that it is installed, also after
+     * a failed run of the installer.
+     */
+    private static boolean isInstalledNow(@Nullable ServerInstaller installer) {
         return installer == null || installer.getStatus() == ServerInstallationStatus.INSTALLED;
     }
 

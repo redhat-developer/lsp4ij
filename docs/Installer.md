@@ -314,7 +314,13 @@ your own environment. Install it?*:
     installed, and how to install it: *Install if Needed*, in its menu in the LSP console, installs it without asking,
     and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
     Until then, the files that it serves don't ask again;
-  * a debug session doesn't start, and says so. The next debug run asks again.
+  * a debug session doesn't start. The next debug run asks again.
+
+A debug run doesn't wait for the answer: it ends as LSP4IJ asks, and its console says *Ruby Debug isn't installed, so
+the debug session doesn't start.*, with the link *Install and debug again*, which installs the debug adapter as
+*Install* does. Once *Install*, in the notification or the console, installed the debug adapter, LSP4IJ starts the
+debug configuration again, unless you started it meanwhile. After *Not now*, the link starts the debug configuration
+again, which asks again (since LSP4IJ 0.31.2).
 
 LSP4IJ asks once per server: the files which open while the question waits don't ask again, and a restart of the
 language server meanwhile asks it again, as when its notification went to the *Notifications* tool window without a

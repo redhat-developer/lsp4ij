@@ -97,6 +97,10 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     // The question whose answer the pending question waits for, which a restart asks again as a reminder
     private volatile @Nullable InstallQuestion pendingInstallQuestion;
 
+    // Completes once the installation of installFuture asks whether to install the server, as a debug run, which ends
+    // then, waits for (#2866). Guarded by this installer
+    private @Nullable CompletableFuture<Void> installAsking;
+
     /**
      * The error with which the installation ended when the user answered Not now to the question which asks whether to
      * install the server (#1958), or when the installer showed what is missing (#2481), until a reset.
@@ -196,6 +200,11 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Before the task, so that a reset from now on finds this installation and ends it: before its task starts,
             // while the task checks or installs, or while it asks whether to install the server
             this.installFuture = installFuture;
+            var asking = new CompletableFuture<Void>();
+            this.installAsking = asking;
+            // An installation which ends without asking, as one which finds the server installed, lets go of what
+            // waits for its question, as a debug run with its project
+            installFuture.whenComplete((status, error) -> asking.cancel(false));
         }
         // Without the monitor of this installer, which the task takes at its start and at its end, as the one before it
         // which it may wait for does: the thread which starts a task can run it, or wait for its end, as in the tests
@@ -406,18 +415,25 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
         var answer = question.ask(getProject());
         boolean withdrawn;
+        CompletableFuture<Void> asking = null;
         synchronized (this) {
             // Under the monitor of a reset, which withdraws the question that it sees
             withdrawn = isWithdrawn(installFuture);
             if (!withdrawn) {
                 pendingQuestion = answer;
                 pendingInstallQuestion = question;
+                // The one of this installation, which isn't withdrawn
+                asking = installAsking;
             }
         }
         if (withdrawn) {
             // Without the monitor of this installer, as a reset cancels
             answer.cancel(true);
             return;
+        }
+        if (asking != null) {
+            // Before the answer, which may be there already, so that what waits for the question hears of it first
+            asking.complete(null);
         }
         answer.whenComplete((install, error) -> answered(answer, install, error, context, installFuture));
     }
@@ -608,6 +624,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     .toList();
             pendingQuestion = null;
             pendingInstallQuestion = null;
+            installAsking = null;
             declined = null;
             runFailed = false;
             status = ServerInstallationStatus.NOT_INSTALLED;
@@ -663,6 +680,42 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     @ApiStatus.Internal
     public boolean isAskingToInstall() {
         return pendingQuestion != null;
+    }
+
+    /**
+     * Returns a future which completes once the given installation of this installer asks the user whether to install
+     * the server, as its installer installs it into the user's environment outside LSP4IJ (#1958), or at once if it
+     * asks already: a debug run then ends, rather than wait for the answer (#2866). It is cancelled once the
+     * installation ends without asking, as when its check finds the server installed, and at once for an installation
+     * which isn't the one of this installer, as one which a reset withdrew.
+     *
+     * @param installation the installation, as {@link #checkInstallation()} gave it.
+     * @return a future which completes once the given installation asks whether to install the server.
+     */
+    @ApiStatus.Internal
+    public synchronized @NotNull CompletableFuture<Void> whenAsking(
+            @NotNull CompletableFuture<ServerInstallationStatus> installation) {
+        var asking = installAsking;
+        // A copy, which its callers can't complete for the others
+        if (installation == installFuture && asking != null) {
+            return asking.copy();
+        }
+        var withdrawn = new CompletableFuture<Void>();
+        withdrawn.cancel(false);
+        return withdrawn;
+    }
+
+    /**
+     * Answers Install to the question which asks the user whether to install the server, while it waits for its answer,
+     * as the link of a debug run which ended at the question does (#2866): the installation goes on as with Install in
+     * the notification of the question, which goes.
+     *
+     * @return true if the question waited for its answer, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean installIfAsking() {
+        var answer = pendingQuestion;
+        return answer != null && answer.complete(true);
     }
 
     /**

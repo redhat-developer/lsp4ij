@@ -202,6 +202,23 @@ public class DAPGlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertTrue(other.isDone());
     }
 
+    public void testAnInstallationWhichEndsWithoutAskingLetsGoOfWhatWaitsForItsQuestion() throws Exception {
+        // Without "scope": "global", and with a check which fails, as the run installs: the installer doesn't ask
+        debugAdapter.setInstallerConfiguration(INSTALLER.replace("\"scope\": \"global\",", ""));
+        var withoutQuestion = new UserDefinedDebugAdapterServerInstaller(debugAdapter);
+        var installation = DAPDebugRunner.checkInstallation(withoutQuestion, getProject());
+        // As a debug run, which ends if the installation asks (#2866)
+        var asking = withoutQuestion.whenAsking(installation);
+        PlatformTestUtil.waitWithEventsDispatching("The installation must end", installation::isDone, TIMEOUT);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEmpty(questions);
+        assertTrue("What waits for the question is let go, with the debug run which it keeps",
+                asking.isCompletedExceptionally());
+        // And for an installation which isn't the one of the installer
+        assertTrue(withoutQuestion.whenAsking(new CompletableFuture<>()).isCancelled());
+    }
+
     /**
      * Checks the installation of the debug adapter as a debug run of a DAP run configuration of the project does, and
      * waits for its end.
