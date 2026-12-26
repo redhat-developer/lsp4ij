@@ -583,8 +583,8 @@ The `Choose template...` link, next to `Template` in the New Language Server dia
 templates (located in the `templates/lsp` directory of the classpath), pre-filled with server name, command, mappings
 and potential configuration. Each row shows the languages of a template, the name of its server, as `Metals`, and its id,
 sorted by the languages, so that the two C# language servers stand together, and its tooltip has the name of the
-template, a description, its files, whether LSP4IJ installs the language server or only finds the one you install,
-and its page. Typing searches, as the
+template, a description, and a table of its languages, its files, and whether LSP4IJ installs the language server or
+only finds the one you install. Typing searches, as the
 bottom of the popup says: the search finds a template by its languages, the name of its server, its name, its id, or the
 languages, file types and file name patterns of its mappings: `swift` finds `SourceKit-LSP`, and `python` finds
 `basedpyright`. The search shows first the templates whose first language is what you typed, then those which have it

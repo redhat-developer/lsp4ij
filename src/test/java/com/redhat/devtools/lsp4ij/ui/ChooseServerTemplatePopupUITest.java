@@ -10,13 +10,15 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.intellij.ide.IdeTooltipManager;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.HintHint;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.speedSearch.ListWithFilter;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.ChooseDebugServerTemplatePopupUI;
@@ -28,6 +30,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
@@ -112,30 +115,68 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
         assertEquals(List.of("Kotlin", "described"), row(list, "described").fragments());
     }
 
-    public void testTheTooltipHasTheNameTheDescriptionTheFilesHowToInstallAndTheDocumentation() {
+    public void testTheTooltipHasTheNameTheDescriptionAndATableOfTheLanguagesTheFilesAndHowToInstall() {
         JList<LanguageServerTemplate> list = listOf(new ChooseLanguageServerTemplatePopupUI(template -> {}));
         String tooltip = row(list, "metals").tooltip();
         assertNotNull(tooltip);
         assertTrue(tooltip, tooltip.contains("<b>Scala Language Server (Metals)</b>"));
         assertTrue(tooltip, tooltip.contains("The Scala language server of Scalameta"));
-        assertTrue(tooltip, tooltip.contains("Files: *.scala, *.sbt, *.sc"));
-        assertTrue(tooltip, tooltip.contains("docs/user-defined-ls/metals.md"));
-        assertTrue("Metals has an installer: " + tooltip, tooltip.contains("LSP4IJ installs it if it is missing"));
+        // A label before each value, in the order of the table, of one width for every template (#2875)
+        assertTrue(tooltip, tooltip.contains(" width=\"" + JBUI.scale(360) + "\""));
+        int languages = tooltip.indexOf(">Languages</font></td>");
+        int files = tooltip.indexOf(">Files</font></td>");
+        int install = tooltip.indexOf(">Install</font></td>");
+        assertTrue("the labels, in their order: " + tooltip, 0 < languages && languages < files && files < install);
+        assertTrue(tooltip, tooltip.contains(">Scala</td>"));
+        assertTrue(tooltip, tooltip.contains(">*.scala, *.sbt, *.sc"));
+        assertTrue("Metals has an installer: " + tooltip, tooltip.contains(">By LSP4IJ, if it is missing</td>"));
+        // Not its page, which the tooltip can't open
+        assertFalse(tooltip, tooltip.contains("docs/user-defined-ls/metals.md"));
 
         String julia = row(list, "julia").tooltip();
         assertNotNull(julia);
-        // As the tooltip escapes the text, its apostrophe too
         assertTrue("the Julia language server has no installer: " + julia,
-                julia.contains(HtmlChunk.text("LSP4IJ doesn't install it: install it yourself").toString()));
+                julia.contains(">By you, as its instructions say</td>"));
 
         String sourceKit = row(list, "sourcekit-lsp").tooltip();
         assertNotNull(sourceKit);
         assertTrue("the installer of SourceKit-LSP only sets its command: " + sourceKit,
-                sourceKit.contains("LSP4IJ finds and configures it: install it yourself"));
+                sourceKit.contains(">By you: LSP4IJ finds and configures it</td>"));
 
         String clangd = row(list, "clangd").tooltip();
         assertNotNull(clangd);
         assertTrue("the many patterns of clangd are cut: " + clangd, clangd.contains(", …"));
+    }
+
+    public void testTheTooltipHasOneWidthAndWrapsALongListOfFiles() {
+        JList<LanguageServerTemplate> list = listOf(new ChooseLanguageServerTemplatePopupUI(template -> {}));
+        // As the IDE shows the tooltips: the ten files of clangd, on one line, would be twice as wide as the table
+        JEditorPane clangd = rendered(row(list, "clangd").tooltip());
+        JEditorPane julia = rendered(row(list, "julia").tooltip());
+        Insets insets = clangd.getInsets();
+        int width = clangd.getPreferredSize().width - insets.left - insets.right;
+        assertEquals("a long list of files wraps in its column rather than widening the tooltip",
+                julia.getPreferredSize().width, clangd.getPreferredSize().width);
+        assertTrue("the width of the table: " + width, width <= JBUI.scale(360));
+    }
+
+    /**
+     * Returns the pane which the IDE shows the given tooltip in.
+     */
+    private static @NotNull JEditorPane rendered(@Nullable String tooltip) {
+        assertNotNull(tooltip);
+        return IdeTooltipManager.initPane(tooltip, new HintHint().setAwtTooltip(true), null);
+    }
+
+    public void testTheTooltipEscapesTheTextOfATemplate() {
+        // As one of another plugin, whose text the tooltip shows as it is, not as HTML
+        LanguageServerTemplate template = template("escaped", "A <b>Server</b> & Co", "C & <C++>", null);
+        JList<LanguageServerTemplate> list = listOf(new ChooseServerTemplatePopupUI<>("Choose", List.of(template),
+                chosen -> {}));
+        String tooltip = row(list, "escaped").tooltip();
+        assertNotNull(tooltip);
+        assertTrue(tooltip, tooltip.contains("<b>A &lt;b&gt;Server&lt;/b&gt; &amp; Co</b>"));
+        assertTrue(tooltip, tooltip.contains(">C &amp; &lt;C++&gt;</td>"));
     }
 
     public void testAnInstallerWhichOnlySetsTheCommandDoesntInstallTheServer() {

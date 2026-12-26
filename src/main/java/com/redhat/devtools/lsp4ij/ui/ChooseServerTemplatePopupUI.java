@@ -17,6 +17,8 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.ColorUtil;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
@@ -34,9 +36,12 @@ import javax.swing.SwingUtilities;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Insets;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -51,8 +56,8 @@ import java.util.stream.StreamSupport;
  * The popup of Choose template..., of a language server or a debug adapter (#2762). Each row shows the languages of a
  * template, the name of its server and its id, in three columns, sorted by the languages, so that the templates of a
  * language stand together, rather than the name of the template, which says its language anywhere or not at all.
- * The tooltip of a row has the name, the description, the files and the documentation of the template, and the bottom
- * of the popup says that typing searches, and how many templates the search finds.
+ * The tooltip of a row has the name and the description of the template, and a table of its languages, its files and
+ * how it is installed, and the bottom of the popup says that typing searches, and how many templates the search finds.
  * <p>
  * A template without {@code language}, as one of a plugin, shows its name and its id, as before, and is sorted by its
  * name.
@@ -81,6 +86,17 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
      * The most files which the tooltip names: some templates have dozens of patterns.
      */
     private static final int TOOLTIP_FILES = 10;
+
+    /**
+     * The width of the tooltip, unscaled, which is the same for every template, so that a long list of files wraps in
+     * its column rather than making the tooltip wider (#2875).
+     */
+    private static final int TOOLTIP_WIDTH = 360;
+
+    /**
+     * The space between a label of the tooltip and its value, and above the table of the tooltip, unscaled.
+     */
+    private static final int TOOLTIP_LABEL_GAP = 8;
 
     private static final String RUN_JSON_PROPERTY = "run";
     private static final String CONFIGURE_SERVER_JSON_PROPERTY = "configureServer";
@@ -400,17 +416,26 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
 
     @Override
     protected @Nullable String getToolTip(@NotNull T template) {
-        HtmlBuilder tooltip = new HtmlBuilder()
-                .append(HtmlChunk.text(Objects.requireNonNullElse(template.getName(), "")).bold());
+        // The name and the description above a table with a label before each value, so that the values start in one
+        // column, of one width for every template (#2875). Not the page of the template, which the tooltip can't open:
+        // the dialog has a link to it once the template is chosen
+        List<HtmlChunk> rows = new ArrayList<>();
+        rows.add(spanning(HtmlChunk.text(Objects.requireNonNullElse(template.getName(), "")).bold(), 0));
         String description = template.getShortDescription();
         if (description != null && !description.isBlank()) {
-            tooltip.br().append(description);
+            rows.add(spanning(HtmlChunk.text(description), 0));
+        }
+        // The labels and their values, in their order
+        Map<String, HtmlChunk> values = new LinkedHashMap<>();
+        String language = template.getLanguage();
+        if (language != null && !language.isBlank()) {
+            values.put("choose.template.tooltip.languages", HtmlChunk.text(language));
         }
         List<String> files = getFiles(template);
         if (!files.isEmpty()) {
             String shown = files.stream().limit(TOOLTIP_FILES).collect(Collectors.joining(", "));
-            tooltip.br().append(LanguageServerBundle.message("choose.template.tooltip.files",
-                    files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
+            values.put("choose.template.tooltip.files",
+                    HtmlChunk.text(files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
         }
         // How to install, as the template says it briefly: an installer which downloads or runs something installs
         // the server; one which only sets the command, as those of SourceKit-LSP and GDB, finds the server which the
@@ -420,12 +445,55 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
             case CONFIGURED -> "choose.template.tooltip.configured";
             case MANUAL -> "choose.template.tooltip.manual";
         };
-        tooltip.br().append(LanguageServerBundle.message(installation));
-        String url = template.getUrl();
-        if (url != null && !url.isBlank()) {
-            tooltip.br().append(HtmlChunk.text(url).wrapWith("i"));
-        }
-        return tooltip.wrapWithHtmlBody().toString();
+        values.put("choose.template.tooltip.install", HtmlChunk.text(LanguageServerBundle.message(installation)));
+        // A space between the description and the table, above its first row
+        String first = values.keySet().iterator().next();
+        int gap = JBUI.scale(TOOLTIP_LABEL_GAP);
+        values.forEach((label, value) -> rows.add(labeled(label, value, label.equals(first) ? gap : 0)));
+        return new HtmlBuilder()
+                .append(HtmlChunk.tag("table")
+                        .attr("width", JBUI.scale(TOOLTIP_WIDTH))
+                        .attr("cellspacing", 0)
+                        .attr("cellpadding", 0)
+                        .children(rows))
+                .wrapWithHtmlBody()
+                .toString();
+    }
+
+    /**
+     * Returns a row of the table of the tooltip whose cell spans both columns, with the given space above it.
+     */
+    private static @NotNull HtmlChunk spanning(@NotNull HtmlChunk content, int top) {
+        return HtmlChunk.tag("tr").child(HtmlChunk.tag("td")
+                .attr("colspan", 2)
+                .style("padding-top: " + top + "px")
+                .child(content));
+    }
+
+    /**
+     * Returns a row of the table of the tooltip with the label of the given key, in the color of the secondary text of
+     * a tooltip, as that of a shortcut, which is readable on the background of a tooltip, and the given value, with the
+     * given space above it.
+     */
+    private static @NotNull HtmlChunk labeled(@NotNull String labelKey, @NotNull HtmlChunk value, int top) {
+        String padding = "padding-top: " + top + "px";
+        return HtmlChunk.tag("tr").children(
+                HtmlChunk.tag("td")
+                        .attr("valign", "top")
+                        .attr("nowrap", "nowrap")
+                        .style(padding + "; padding-right: " + JBUI.scale(TOOLTIP_LABEL_GAP) + "px")
+                        .child(HtmlChunk.text(LanguageServerBundle.message(labelKey))
+                                .wrapWith(HtmlChunk.tag("font")
+                                        .attr("color", "#" + ColorUtil.toHex(JBColor.namedColor(
+                                                "ToolTip.infoForeground",
+                                                JBUI.CurrentTheme.Tooltip.shortcutForeground()))))),
+                // All the width which the labels leave, so that the label column is as wide as its longest label,
+                // and the values start at one x in the tooltip of every template
+                HtmlChunk.tag("td")
+                        .attr("valign", "top")
+                        .attr("width", "100%")
+                        .style(padding)
+                        .child(value));
     }
 
     /**
