@@ -38,8 +38,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RELEASES_PATH;
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RESET;
@@ -67,6 +70,9 @@ public class ReleaseUpdateTest {
     private LocalHttpServer server;
     private Path outputDir;
     private String serverKey;
+    // A thread for each call which a test makes in the background, rather than the common pool, which on a machine
+    // with few cores, as the macOS runner of the CI, has too few threads for the calls which a test holds at once
+    private ExecutorService calls;
 
     @BeforeClass
     public static void initPlatform() {
@@ -79,12 +85,24 @@ public class ReleaseUpdateTest {
         outputDir = Files.createTempDirectory("lsp4ij-release-update");
         // The releases are kept for the IDE: a server of its own for each test
         serverKey = InstalledReleases.languageServerKey("test-" + UUID.randomUUID());
+        calls = Executors.newCachedThreadPool();
     }
 
     @After
     public void stopServer() throws Exception {
-        server.close();
-        NioFiles.deleteRecursively(outputDir);
+        try {
+            server.close();
+            NioFiles.deleteRecursively(outputDir);
+        } finally {
+            calls.shutdownNow();
+        }
+    }
+
+    /**
+     * Makes the given call in the background, on a thread of its own.
+     */
+    private <T> @NotNull CompletableFuture<T> async(@NotNull Supplier<T> call) {
+        return CompletableFuture.supplyAsync(call, calls);
     }
 
     @Test
@@ -439,7 +457,7 @@ public class ReleaseUpdateTest {
         var hold = server.hold(RELEASES_PATH);
 
         // The check of one server, whose answer, of before a release, comes late
-        var late = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+        var late = async(() -> fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         hold.awaitArrival();
         var found = fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, new RecordingReporter());
@@ -466,7 +484,7 @@ public class ReleaseUpdateTest {
         var hold = server.hold(RELEASES_PATH);
 
         // The first installation of one server, whose releases come late
-        var installation = CompletableFuture.supplyAsync(() -> createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER,
+        var installation = async(() -> createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, null, null).run(new RecordingContext()));
         hold.awaitArrival();
         // The check of another server of the repository
@@ -489,7 +507,7 @@ public class ReleaseUpdateTest {
         var hold = server.hold(RELEASES_PATH);
 
         // The check of one server, whose answer, of before a release, comes late
-        var late = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+        var late = async(() -> fetcher.findLatestAsset(GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         hold.awaitArrival();
         // The first installation of another server of the repository, which loads the releases after the release
@@ -550,15 +568,15 @@ public class ReleaseUpdateTest {
         // The check of the prerelease of one server, and the first installations of two other servers of the
         // repository, which start in that order, and whose answers are held
         var checkHold = server.hold(RELEASES_PATH);
-        var check = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(GitHubAssetFetcher.PRERELEASE_MATCHER,
+        var check = async(() -> fetcher.findLatestAsset(GitHubAssetFetcher.PRERELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         checkHold.awaitArrival();
         var firstHold = server.hold(RELEASES_PATH);
-        var first = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+        var first = async(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         firstHold.awaitArrival();
         var secondHold = server.hold(RELEASES_PATH);
-        var second = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+        var second = async(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         secondHold.awaitArrival();
 
@@ -587,7 +605,7 @@ public class ReleaseUpdateTest {
         var hold = server.hold(RELEASES_PATH);
 
         // The first installations of two servers of the repository at once: the answer of the first comes late
-        var first = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+        var first = async(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
                 assetMatcher, new RecordingReporter()));
         hold.awaitArrival();
         var found = fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, new RecordingReporter());
@@ -610,7 +628,7 @@ public class ReleaseUpdateTest {
         Function<JsonObject, Boolean> anyArtifact = doc -> true;
         var hold = server.hold(metadataPath);
 
-        var late = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(anyArtifact, anyArtifact,
+        var late = async(() -> fetcher.findLatestAsset(anyArtifact, anyArtifact,
                 new RecordingReporter()));
         hold.awaitArrival();
         var found = fetcher.findLatestAsset(anyArtifact, anyArtifact, new RecordingReporter());
