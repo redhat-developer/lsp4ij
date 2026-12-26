@@ -506,6 +506,32 @@ public class ReleaseUpdateTest {
     }
 
     @Test
+    public void testAReinstallationInstallsWhatItsCheckFoundIfALaterLoadFoundAPrereleaseWithoutItsAssetYet()
+            throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(channels("v2.0-rc1", "v1.0")), Response.ok("""
+                [{"tag_name": "v2.0-rc2", "prerelease": true, "assets": []},
+                 {"tag_name": "v1.0", "prerelease": false,
+                  "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}]"""
+                .formatted(server.url() + V1_PATH)));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
+
+        // The check of the prerelease of one server, after a restart of the IDE, which loaded none
+        var checked = fetcher.findLatestAsset(GitHubAssetFetcher.PRERELEASE_MATCHER, assetMatcher,
+                new RecordingReporter());
+        assertEquals("v2.0-rc1", checked != null ? checked.release() : null);
+        // The first installation of the release of another server of the repository, once the next prerelease is
+        // published, whose assets are still being uploaded
+        var found = fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher, new RecordingReporter());
+        assertEquals("v1.0", found != null ? found.release() : null);
+
+        // The reinstallation of the prerelease installs what its check found, rather than nothing
+        found = fetcher.findAsset(GitHubAssetFetcher.PRERELEASE_MATCHER, assetMatcher, new RecordingReporter());
+        assertEquals("v2.0-rc1", found != null ? found.release() : null);
+        assertEquals(List.of(RELEASES_PATH, RELEASES_PATH), server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
     public void testAFirstLoadWhichEndsAfterALaterOneKeepsTheReleasesOfTheLaterOne() throws Exception {
         server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)), Response.ok(releases("v2.0", V2_PATH)));
         server.answer(V1_PATH, Response.ok("server 1"));

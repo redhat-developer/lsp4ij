@@ -412,15 +412,17 @@ public class GitHubAssetFetcher implements AssetFetcher {
                                           @NotNull Function<JsonObject, Boolean> assetMatcher,
                                           @NotNull Reporter reporter) {
         try {
-            JsonArray releases = getReleasesOf(getLookup(releaseMatcher, assetMatcher), reporter);
-            if (releases == null) {
+            List<JsonArray> newestFirst = getReleasesOf(getLookup(releaseMatcher, assetMatcher), reporter);
+            if (newestFirst.isEmpty()) {
                 return null;
             }
             reporter.setText("> Searching GitHub asset to download....");
-            LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
-            if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
-                reporter.setText("Asset found " + result.downloadUrl());
-                return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
+            for (JsonArray releases : newestFirst) {
+                LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
+                if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
+                    reporter.setText("Asset found " + result.downloadUrl());
+                    return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
+                }
             }
             reporter.setText("No asset found to download....");
         } catch (CancellationException e) {
@@ -546,38 +548,43 @@ public class GitHubAssetFetcher implements AssetFetcher {
     }
 
     /**
-     * Returns the releases of the check of the given lookup if it started after the load of those of this fetcher, or
-     * if this fetcher has none, else those of this fetcher, or null if it has none either.
+     * Returns the releases of the check of the given lookup and those of this fetcher which it has, the newest first:
+     * those of the check first if it started after the load of those of this fetcher.
      */
-    private synchronized @Nullable JsonArray getNewestReleasesOf(@NotNull String lookup) {
+    private synchronized @NotNull List<JsonArray> getKeptReleasesOf(@NotNull String lookup) {
         Checked kept = checked.get(lookup);
         JsonArray loaded = releases;
-        return kept != null && (loaded == null || kept.check() > releasesLoad) ? kept.releases() : loaded;
+        if (kept == null) {
+            return loaded != null ? List.of(loaded) : List.of();
+        }
+        if (loaded == null) {
+            return List.of(kept.releases());
+        }
+        return kept.check() > releasesLoad ? List.of(kept.releases(), loaded) : List.of(loaded, kept.releases());
     }
 
     /**
-     * Returns the releases which a download of the given lookup installs from: those which the check of the lookup
-     * found, if it started after the load of those of this fetcher, or else those of this fetcher, which it loads if
-     * it has none.
+     * Returns the releases which a download of the given lookup installs from, the newest first: those which the check
+     * of the lookup found, and those of this fetcher, which it loads if it has none of either. The download installs
+     * from the first in whose latest release of its channel it finds its asset: from those of the check, in which it
+     * found it, if a later load of those of this fetcher found a release whose assets are still being uploaded (#2835).
      *
      * @param lookup   the lookup of the download, or null if its filters have none, which installs from the releases
      *                 of this fetcher.
      * @param reporter an object to report progress or status messages
-     * @return the releases, or null if loading failed
+     * @return the releases, the newest first, or none if loading failed
      * @throws Exception if an error occurs during loading
      */
-    private @Nullable JsonArray getReleasesOf(@Nullable String lookup, @NotNull Reporter reporter) throws Exception {
-        if (lookup == null) {
-            return getOrLoadReleases(reporter);
-        }
-        JsonArray newest = getNewestReleasesOf(lookup);
-        if (newest != null) {
-            return newest;
+    private @NotNull List<JsonArray> getReleasesOf(@Nullable String lookup, @NotNull Reporter reporter)
+            throws Exception {
+        List<JsonArray> kept = lookup != null ? getKeptReleasesOf(lookup) : List.of();
+        if (!kept.isEmpty()) {
+            return kept;
         }
         JsonArray loaded = getOrLoadReleases(reporter);
-        // Or those which a check which started after the load found meanwhile
-        newest = getNewestReleasesOf(lookup);
-        return newest != null ? newest : loaded;
+        // With those which a check found meanwhile
+        kept = lookup != null ? getKeptReleasesOf(lookup) : List.of();
+        return !kept.isEmpty() ? kept : loaded != null ? List.of(loaded) : List.of();
     }
 
     /**
