@@ -687,7 +687,7 @@ The command and the environment variables, which have your own paths, aren't upd
 debug adapter created by LSP4IJ 0.31.0 or earlier is told only of a change in a release after 0.31.0. A debug adapter
 created by an LSP4IJ before 0.31.0 doesn't know what its template was: it gets `Show changes` without `Apply`, and the
 merge window shows its own value in the middle, and on the right its value with the keys of the template which it
-lacks.
+lacks, or the whole installer of the template if its own installer lacks some.
 
 A debug adapter of the project is told of in its project, after each load of `.lsp4ij`: as the project opens, and once a
 pull changed the folder, rather than once per start of the IDE. Its notification says where the project shares it, as

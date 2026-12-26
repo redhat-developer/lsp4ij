@@ -39,8 +39,8 @@ import java.util.function.Consumer;
  * Shows values of an update of a user-defined server from its template in the three-way merge window of the IDE, one
  * value after the other (#2589): the server's value on the left, the template's on the right, and the base, which the
  * template had when the server took it, in the middle, where the user makes the result. A server without a base shows
- * its own value as the base, and on the right its value with the keys of the template which it lacks, so that the
- * window shows them as changes which the user takes or leaves.
+ * its own value as the base, and on the right its value with the keys of the template which it lacks, or the whole
+ * installer of the template, so that the window shows them as changes which the user takes or leaves.
  * <p>
  * The merged values are given once the user has accepted the result of each value, and nothing if the user cancels
  * one: an update saves all its values, or none. The window of the next value opens once the window of a value has
@@ -93,7 +93,7 @@ public final class TemplateMergeWindow {
                     List.of(TemplateMerge.normalize(value.server()), base,
                             TemplateMerge.normalize(value.getTemplateOrSuggestion())),
                     LanguageServerBundle.message("template.update.merge.title", update.getServerName(), value.title()),
-                    List.of(update.getServerTitle(), getBaseTitle(update), getTemplateTitle(update)),
+                    List.of(update.getServerTitle(), getBaseTitle(update), getTemplateTitle(update, value)),
                     result -> {
                         if (result == MergeResult.CANCEL) {
                             // Nothing is saved
@@ -121,8 +121,9 @@ public final class TemplateMergeWindow {
                 : update.getServerTitle();
     }
 
-    private static @NotNull @Nls String getTemplateTitle(@NotNull TemplateUpdate update) {
-        if (!update.hasBase()) {
+    private static @NotNull @Nls String getTemplateTitle(@NotNull TemplateUpdate update,
+                                                          @NotNull TemplateValue value) {
+        if (!update.hasBase() && !value.steps()) {
             return LanguageServerBundle.message("template.update.merge.missingKeys", update.getServerName(),
                     update.getTemplate().getName());
         }

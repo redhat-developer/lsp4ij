@@ -389,6 +389,60 @@ public class LanguageServerTemplateUpdateTest extends BasePlatformTestCase {
         assertNewBase(server, "0.31.2");
     }
 
+    public void testShowChangesOfAnAstroServerFromBeforeLsp4ij0310GivesItTheWholeInstallerOfItsTemplate() {
+        // The run of the installer of LSP4IJ 0.30.3. The template's runs npm init first, and the npm install, which
+        // names typescript@6, in its onSuccess, where the old configureServer would come first, and run alone (#2894)
+        String oldInstaller = """
+                {
+                  "id": "astro-ls",
+                  "name": "Astro Language Server",
+                  "executeOnStartServer": false,
+                  "properties": {
+                    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/astro-ls/node_modules"
+                  },
+                  "run": {
+                    "exec": {
+                      "name": "Install Astro Language Server",
+                      "workingDir": "${workingDir}",
+                      "command": {
+                        "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force",
+                        "default": "npm install @astrojs/language-server prettier-plugin-astro typescript --force"
+                      },
+                      "onSuccess": {
+                        "configureServer": {
+                          "name": "Configure Astro Language Server command",
+                          "command": {
+                            "windows": "\\"${workingDir}/.bin/astro-ls.cmd\\" --stdio",
+                            "default": "\\"${workingDir}/.bin/astro-ls\\" --stdio"
+                          },
+                          "update": true
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        var template = LanguageServerTemplateManager.getInstance().findTemplateById("astro-ls");
+        assertNotNull(template);
+        assertNotNull(template.getInstallerConfiguration());
+        var server = server("astro-ls", null, "{}", oldInstaller);
+        assertTrue(update(server).isOutdated());
+        var changed = update(server).getChangedValues();
+        changed.forEach(value -> mergeWindows.thenAcceptTemplate());
+
+        fire(notification(server), "template.update.action.showChanges");
+
+        var window = mergeWindows.getShown().get(mergeWindows.getShown().size() - 1);
+        assertEquals("the installer is the last value", LanguageServerBundle.message("template.update.merge.title",
+                "Test server", LanguageServerBundle.message("template.compare.part.installer")), window.title());
+        assertEquals(LanguageServerBundle.message("template.update.merge.template.release", template.getName(),
+                template.getLastChanged()), window.titles().get(2));
+        assertJson(oldInstaller, window.texts().get(0));
+        assertJson(template.getInstallerConfiguration(), window.texts().get(2));
+        assertJson(template.getInstallerConfiguration(), settings(server).getInstallerConfigurationContent());
+        assertNewBase(server, template.getLastChanged());
+    }
+
     public void testALanguageServerWithoutABaseWhichHasEachKeyOfItsTemplateIsNotOutdated() {
         useTemplate(template("0.31.2", "{\n  \"lint\": true\n}"));
 
@@ -519,9 +573,16 @@ public class LanguageServerTemplateUpdateTest extends BasePlatformTestCase {
     private @NotNull UserDefinedLanguageServerDefinition server(@Nullable String templateId,
                                                                 @Nullable LanguageServerTemplateBase base,
                                                                 @NotNull String configuration) {
+        return server(templateId, base, configuration, INSTALLER);
+    }
+
+    private @NotNull UserDefinedLanguageServerDefinition server(@Nullable String templateId,
+                                                                @Nullable LanguageServerTemplateBase base,
+                                                                @NotNull String configuration,
+                                                                @NotNull String installer) {
         var server = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), templateId, "Test server",
                 null, "", "test-server --stdio", null, Map.of(), true, configuration, true, null, null, null,
-                CLIENT_CONFIGURATION, INSTALLER, null);
+                CLIENT_CONFIGURATION, installer, null);
         server.setTemplateBase(base);
         var mappings = base != null
                 ? ServerMappingsPanel.getMappingsOf(

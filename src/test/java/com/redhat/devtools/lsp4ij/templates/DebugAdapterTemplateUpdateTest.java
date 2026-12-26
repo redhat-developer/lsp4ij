@@ -210,6 +210,19 @@ public class DebugAdapterTemplateUpdateTest extends BasePlatformTestCase {
         assertNewBase(adapter, "0.31.2");
     }
 
+    public void testADebugAdapterWithoutABaseIsSuggestedTheWholeInstallerOfItsTemplate() {
+        // Its own installer has no run (#2894)
+        var template = template("0.31.2", LAUNCH);
+        String installer = "{\n  \"id\": \"new\",\n  \"run\": {\n    \"exec\": {}\n  }\n}";
+        template.setInstallerConfiguration(installer);
+        useTemplate(template);
+
+        var changed = update(adapter(null, LAUNCH)).getChangedValues();
+
+        assertEquals(List.of("installer"), changed.stream().map(TemplateValue::name).toList());
+        assertEquals(installer, changed.get(0).getTemplateOrSuggestion());
+    }
+
     public void testIgnoreThisVersionIsStoredWithTheSettingsOfTheDebugAdapter() {
         var oldTemplate = template("0.31.1", LAUNCH);
         useTemplate(template("0.31.2", "{\n  \"name\": \"Launch file\",\n  \"request\": \"attach\"\n}"));

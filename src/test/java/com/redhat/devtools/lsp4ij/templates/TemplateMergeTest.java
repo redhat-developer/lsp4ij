@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.templates;
 
 import com.google.gson.JsonParser;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -154,7 +155,7 @@ public class TemplateMergeTest {
         assertEquals("{\"trace\": true}", TemplateMerge.merge("{}", "", "{\"trace\": true}", true).value());
         assertEquals("{}", TemplateMerge.withMissingKeys("{}", ""));
 
-        var value = new TemplateValue("configuration", "Configuration", true, "{}", null, "");
+        var value = new TemplateValue("configuration", "Configuration", true, false, "{}", null, "");
         assertTrue(value.isSameAsTemplate());
         assertFalse(value.isChangedByTemplate());
     }
@@ -192,6 +193,41 @@ public class TemplateMergeTest {
                 TemplateMerge.withMissingKeys("", "{\"trace\": true}"));
         assertEquals("a server which has every key keeps its text", "{\"a\": 1, \"b\": 2}",
                 TemplateMerge.withMissingKeys("{\"a\": 1, \"b\": 2}", "{\"b\": 3}"));
+    }
+
+    /**
+     * The JSON of an installer is a tree of steps, of which only the first of each onSuccess runs: the keys of the
+     * template's steps, added to those of the server, would keep its old command, and add steps which never run
+     * (#2894).
+     */
+    @Test
+    public void aServerWithoutABaseIsSuggestedTheWholeInstallerOfTheTemplate() {
+        String server = "{\"run\": {\"exec\": {\"command\": \"npm install foo\", \"onSuccess\": "
+                + "{\"configureServer\": {}}}}}";
+        String template = "{\"run\": {\"exec\": {\"command\": \"npm init -y\", \"onSuccess\": "
+                + "{\"exec\": {\"command\": \"npm install foo@2\", \"onSuccess\": {\"configureServer\": {}}}}}}}";
+
+        var added = installer(server, null, template);
+        assertEquals(template, added.getTemplateOrSuggestion());
+        assertTrue(added.isChangedByTemplate());
+        assertFalse(added.isSameAsTemplate());
+        assertEquals("a server without an installer gets the template's", template,
+                installer("", null, template).getTemplateOrSuggestion());
+
+        String own = "{\"run\": {\"exec\": {\"command\": \"npm install foo@1\", \"onSuccess\": "
+                + "{\"configureServer\": {}}}}}";
+        assertEquals("an installer which has every key may differ by the user's own values", own,
+                installer(own, null, server).getTemplateOrSuggestion());
+        assertFalse(installer(own, null, server).isChangedByTemplate());
+        assertEquals("a template without an installer", server, installer(server, null, "").getTemplateOrSuggestion());
+        assertEquals("a server with a base is merged with the template", server,
+                installer(own, own, server).getTemplateOrSuggestion());
+    }
+
+    private static @NotNull TemplateValue installer(@NotNull String server,
+                                                    @Nullable String base,
+                                                    @NotNull String template) {
+        return new TemplateValue("installer", "Installer", true, true, server, base, template);
     }
 
     private static void assertMerged(@NotNull String expected,
