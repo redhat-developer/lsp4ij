@@ -7,6 +7,9 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.impl.LaterInvocator;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBTabbedPane;
@@ -19,6 +22,7 @@ import org.jetbrains.annotations.NotNull;
 import javax.swing.*;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 /**
@@ -95,6 +99,36 @@ public class LanguageServersConfigurationTabTest extends BasePlatformTestCase {
             assertFalse("no template left to suggest again", link.isVisible());
         } finally {
             configurable.disposeUIResources();
+        }
+    }
+
+    /**
+     * The templates are read from the JAR of LSP4IJ, which would block the Settings dialog, and which IntelliJ reports
+     * as an error (#2895).
+     */
+    public void testTheTemplatesAreNotLoadedOnTheUiThread() {
+        LanguageServerSuggestionEditorNotificationProvider.dismiss(List.of("erlang-elp"));
+        var templates = LanguageServerTemplateManager.getInstance();
+        String elp = Objects.requireNonNull(templates.findTemplateById("erlang-elp")).getName();
+        var loaded = new AtomicReference<LanguageServerTemplateManager>();
+        var onUiThread = new AtomicReference<Boolean>();
+        var tab = new LanguageServersConfigurationTab(loaded::get, () -> {
+            onUiThread.set(ApplicationManager.getApplication().isDispatchThread());
+            loaded.set(templates);
+        });
+        // As in the Settings dialog, which is modal
+        Object settingsDialog = new Object();
+        LaterInvocator.enterModal(settingsDialog);
+        try {
+            var component = tab.createComponent();
+            assertTrue("the id, until the templates are loaded", hasLabel(component, "erlang-elp"));
+
+            PlatformTestUtil.waitWithEventsDispatching("The name of the template must show",
+                    () -> hasLabel(component, elp), 30);
+            assertEquals(Boolean.FALSE, onUiThread.get());
+        } finally {
+            LaterInvocator.leaveModal(settingsDialog);
+            tab.dispose();
         }
     }
 
