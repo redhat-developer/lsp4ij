@@ -23,8 +23,8 @@
       "workingDir": "${workingDir}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd init -y",
-        "default": "npm init -y"
+        "windows": "npm.cmd init -y --init-module=.none --workspaces=false",
+        "default": "npm init -y --init-module=.none --workspaces=false"
       },
       "onSuccess": {
         "exec": {
@@ -32,8 +32,8 @@
           "workingDir": "${workingDir}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install vscode-langservers-extracted --force",
-            "default": "npm install vscode-langservers-extracted --force"
+            "windows": "npm.cmd install vscode-langservers-extracted --force --workspaces=false",
+            "default": "npm install vscode-langservers-extracted --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

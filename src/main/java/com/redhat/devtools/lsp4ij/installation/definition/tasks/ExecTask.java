@@ -108,9 +108,9 @@ public class ExecTask extends InstallerTask {
 
     /**
      * The locks of the working directories that exec tasks declare, by the absolute path that {@link #getLockedDir}
-     * gives, so that a {@code node_modules} folder shares the lock of the folder above it: the installers of two language
-     * servers which install into the same directory, as the CSS and ESLint language servers, which share their npm
-     * package, run there one at a time, else two {@code npm install} would break each other's install.
+     * gives, so that a {@code node_modules} folder shares the lock of the folder above it: the installers of two
+     * language servers which install into the same directory, as the CSS and ESLint language servers, which share their
+     * npm package, run there one at a time, else two {@code npm install} would break each other's install.
      */
     private static final Map<Path, ReentrantLock> WORKING_DIR_LOCKS = new ConcurrentHashMap<>();
 
@@ -202,12 +202,12 @@ public class ExecTask extends InstallerTask {
         }
         try (@Nullable WorkingDirLock workingDirLock = lockWorkingDir(context)) {
             if (workingDirLock != null && context.isCheckAgainAfterWaiting()
-                    && (workingDirLock.dir().equals(context.getInstalledMeanwhileDir())
+                    && (context.isInstalledMeanwhile(workingDirLock.dir())
                     || workingDirLock.waited() && checkAgain(context))) {
                 // As when the installers of the CSS and ESLint language servers start together: the one which waited
                 // doesn't install their npm package again (#1960). Its later commands in the directory don't run
                 // either, as the npm install after an npm init (#2870)
-                context.setInstalledMeanwhileDir(workingDirLock.dir());
+                context.addInstalledMeanwhileDir(workingDirLock.dir());
                 context.print("The installation which ran in the working directory meanwhile installed it: the command doesn't run");
                 return true;
             }
@@ -247,11 +247,21 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * Runs the check of the installer again, and returns true if it passes and false otherwise, or without a check.
+     * Runs the check of the installer again, and returns true if it passes and false otherwise, or without a check. The
+     * commands of the check all run, also in a directory where those of the installation don't, as a command which
+     * doesn't run succeeds, and the check would pass without checking anything.
      */
     private boolean checkAgain(@NotNull InstallerContext context) {
         InstallerTask check = getServerInstallerDeclaration().getCheck();
-        return check != null && check.execute(context);
+        if (check == null) {
+            return false;
+        }
+        context.setCheckAgainAfterWaiting(false);
+        try {
+            return check.execute(context);
+        } finally {
+            context.setCheckAgainAfterWaiting(true);
+        }
     }
 
     /**

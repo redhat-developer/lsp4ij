@@ -413,8 +413,8 @@ as the bundled template does:
       "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd init -y",
-        "default": "npm init -y"
+        "windows": "npm.cmd init -y --init-module=.none --workspaces=false",
+        "default": "npm init -y --init-module=.none --workspaces=false"
       },
       "onSuccess": {
         "exec": {
@@ -422,8 +422,8 @@ as the bundled template does:
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install typescript-language-server typescript@6 --force",
-            "default": "npm install typescript-language-server typescript@6 --force"
+            "windows": "npm.cmd install typescript-language-server typescript@6 --force --workspaces=false",
+            "default": "npm install typescript-language-server typescript@6 --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {
@@ -445,11 +445,17 @@ npm installs into the first folder, from its working directory up, which has a `
 folder. Run in a new, empty folder, `npm install` alone would install into a parent folder which has one, such as the
 home directory. That's why `npm init -y` first creates a `package.json` in the folder of the server, `${serverDist}`,
 `$USER_HOME$/.lsp4ij/lsp/typescript-language-server`. `npm install` then installs there, and the command is in
-`${serverDist}/node_modules/.bin`. Don't use `npm install --prefix .` instead: npm still reads `~/.npmrc` then, but
-ignores its global config file, `etc/npmrc` in the folder of the global packages, which can have the registry or the
-proxy of a company. As the installer doesn't declare `serverDist`, its
-`minLsp4ijVersion` makes an earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
-[A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
+`${serverDist}/node_modules/.bin`. The two options cover setups which few users have:
+
+* `--init-module=.none` ignores the user's own `~/.npm-init.js`, which `npm init` runs also with `-y`: a question of
+  that script would wait forever, as nobody can answer it, and an error in it would fail the installation.
+* `--workspaces=false`, for both commands, keeps the install in the folder of the server when a folder above it is an
+  npm workspace which has that folder. npm 8 and later would install into the root of the workspace.
+
+Don't use `npm install --prefix .` instead: npm still reads `~/.npmrc` then, but ignores its global config file,
+`etc/npmrc` in the folder of the global packages, which can have the registry or the proxy of a company. As the
+installer doesn't declare `serverDist`, its `minLsp4ijVersion` makes an earlier LSP4IJ, which has no default
+`${serverDist}`, refuse it, see [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
 
 An `exec` whose command still runs at its `timeout` succeeds: that's meant for a command which waits, as a language
 server does, but a command which hangs, waits for input, or fails later, succeeds too. That's why the `check` above

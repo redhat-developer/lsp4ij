@@ -165,8 +165,8 @@ public class InstallerContext implements Reporter {
     // Whether a showMessage task without actions failed, as when a tool that the server needs is missing
     private volatile boolean messageShown;
     private boolean checkAgainAfterWaiting;
-    // The directory in which another installation installed the server while this one waited for it, or null
-    private @Nullable Path installedMeanwhileDir;
+    // The directories in which another installation installed the server while this one waited for it
+    private final @NotNull Set<Path> installedMeanwhileDirs = new HashSet<>();
     // The name of the installer, which the log puts before each line
     private @Nullable String installerName;
     // The actions of the notification which says that the installation failed, before the one which shows the log
@@ -576,7 +576,7 @@ public class InstallerContext implements Reporter {
     /**
      * Returns true if an exec task which waited for another one to leave its working directory runs the check of the
      * installer again, and, if the check then passes, as when the other one installed the server, runs neither its
-     * command nor those of the later exec tasks in that directory, see {@link #getInstalledMeanwhileDir()}; and false
+     * command nor those of the later exec tasks in that directory, see {@link #isInstalledMeanwhile(Path)}; and false
      * otherwise, as when the installation is forced.
      *
      * @return true if an exec task which waited runs the check of the installer again, and false otherwise.
@@ -587,8 +587,8 @@ public class InstallerContext implements Reporter {
 
     /**
      * Sets whether an exec task which waited for another one to leave its working directory runs the check of the
-     * installer again, and, if the check then passes, runs neither its command nor those of the later exec tasks in that
-     * directory.
+     * installer again, and, if the check then passes, runs neither its command nor those of the later exec tasks in
+     * that directory.
      *
      * @param checkAgainAfterWaiting true if an exec task which waited runs the check of the installer again.
      */
@@ -597,26 +597,27 @@ public class InstallerContext implements Reporter {
     }
 
     /**
-     * Returns the locked directory in which another installation installed the server while an exec task of this one
-     * waited for it: the exec tasks after that one don't run their commands there either, as npm install after npm init.
+     * Returns true if another installation installed the server in the given locked directory while an exec task of
+     * this one waited for it: the exec tasks after that one don't run their commands there either, as npm install after
+     * npm init.
      *
-     * @return the directory, which for a {@code node_modules} folder is the one above it, or null if no other
-     * installation installed the server meanwhile.
+     * @param dir the directory, which for a {@code node_modules} folder is the one above it.
+     * @return true if another installation installed the server there meanwhile, and false otherwise.
      */
     @ApiStatus.Internal
-    public @Nullable Path getInstalledMeanwhileDir() {
-        return installedMeanwhileDir;
+    public boolean isInstalledMeanwhile(@NotNull Path dir) {
+        return installedMeanwhileDirs.contains(dir);
     }
 
     /**
-     * Sets the locked directory in which another installation installed the server while an exec task of this one waited
+     * Adds a locked directory in which another installation installed the server while an exec task of this one waited
      * for it.
      *
-     * @param installedMeanwhileDir the directory, which for a {@code node_modules} folder is the one above it.
+     * @param dir the directory, which for a {@code node_modules} folder is the one above it.
      */
     @ApiStatus.Internal
-    public void setInstalledMeanwhileDir(@NotNull Path installedMeanwhileDir) {
-        this.installedMeanwhileDir = installedMeanwhileDir;
+    public void addInstalledMeanwhileDir(@NotNull Path dir) {
+        installedMeanwhileDirs.add(dir);
     }
 
     /**

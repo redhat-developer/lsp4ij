@@ -85,7 +85,8 @@ public class BasedpyrightTemplateTest extends BasePlatformTestCase {
         assertInstanceOf(installer.getCheck(), ExecTask.class);
         assertNotNull(installer.getCheck().getOnSuccess());
 
-        // Node.js first, which says how to install it, then npm init and npm install, then the command of the npm package
+        // Node.js first, which says how to install it, then npm init and npm install, then the command of the npm
+        // package
         assertInstanceOf(installer.getRun(), CheckRuntimeTask.class);
         var npmInit = installer.getRun().getOnSuccess();
         assertInstanceOf(npmInit, ExecTask.class);

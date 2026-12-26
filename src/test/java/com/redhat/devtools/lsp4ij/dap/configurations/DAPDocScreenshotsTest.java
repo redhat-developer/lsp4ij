@@ -1175,7 +1175,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 new PrintedText("TypeScript Language Server\n", ConsoleViewContentType.NORMAL_OUTPUT),
                 new PrintedText("\n- Step: Create the package.json of TypeScript Language Server\n",
                         ConsoleViewContentType.LOG_INFO_OUTPUT),
-                new PrintedText("> npm init -y\n", ConsoleViewContentType.NORMAL_OUTPUT),
+                new PrintedText("> npm init -y --init-module=.none --workspaces=false\n",
+                        ConsoleViewContentType.NORMAL_OUTPUT),
                 new PrintedText("Working directory: " + serverDist + "\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("Wrote to " + serverDist + """
@@ -1199,7 +1200,7 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 new PrintedText("Exit code: 0\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("\n- Step: Install TypeScript Language Server\n",
                         ConsoleViewContentType.LOG_INFO_OUTPUT),
-                new PrintedText("> npm install typescript-language-server typescript@6 --force\n",
+                new PrintedText("> npm install typescript-language-server typescript@6 --force --workspaces=false\n",
                         ConsoleViewContentType.NORMAL_OUTPUT),
                 new PrintedText("Working directory: " + serverDist + "\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),

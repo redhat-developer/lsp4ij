@@ -68,11 +68,18 @@ public class BundledTemplateCommandsTest {
             "lsp/vscode-css-language-server", "vscode-langservers-extracted",
             "lsp/vscode-eslint-language-server", "vscode-langservers-extracted");
 
-    // The working directory of an npm install: the folder of a server in ~/.lsp4ij/lsp, not a folder in it, as node_modules
+    // The working directory of an npm install: the folder of a server in ~/.lsp4ij/lsp, not a folder in it, as
+    // node_modules
     private static final Pattern NPM_WORKING_DIR = Pattern.compile("(.*/)?\\.lsp4ij/lsp/[^/]+");
+    // The npm init before it, without the ~/.npm-init.js of the user, whose question would wait for an answer forever,
+    // and, as the install, in the folder of the server also when a folder above it is an npm workspace, whose root npm
+    // would install into otherwise
+    private static final String NPM_INIT = "npm init -y --init-module=.none --workspaces=false";
+    private static final Pattern NPM_INSTALL = Pattern.compile("npm install [^-].* --workspaces=false");
 
     /**
-     * A folder under {@code ~/.lsp4ij}: {@code lsp} or {@code dap}, and the folder of the server in it, if there is one.
+     * A folder under {@code ~/.lsp4ij}: {@code lsp} or {@code dap}, and the folder of the server in it, if there is
+     * one.
      */
     private static final Pattern INSTALL_FOLDER = Pattern.compile("\\.lsp4ij/([^/\"\\\\$]*)(?:/([^/\"\\\\$]*))?");
 
@@ -419,7 +426,7 @@ public class BundledTemplateCommandsTest {
      * {@code package.json} or a {@code node_modules} folder: without its own {@code package.json}, one in the home
      * directory would take the install, and the command that the installer gives the language server wouldn't find it
      * (#1960, #2870). {@code --prefix .} would name the folder too, but npm then ignores its global config file,
-     * {@code etc/npmrc}, which can have the registry of a company.
+     * {@code etc/npmrc}, which can have the registry of a company. See {@link #NPM_INIT} for the options.
      */
     @Test
     void anNpmInstallRunsInTheFolderOfItsServerAfterNpmInit() throws IOException, URISyntaxException {
@@ -431,14 +438,15 @@ public class BundledTemplateCommandsTest {
             }
         });
         assertTrue(installs.size() >= 10, "the npm installs of the installers: " + installs);
-        assertEquals(List.of(), problems, "run npm init -y and then npm install in the folder of the server");
+        assertEquals(List.of(), problems, "run '" + NPM_INIT + "' and then npm install, with --workspaces=false, in "
+                + "the folder of the server");
     }
 
     /**
      * Collects the {@code npm install} tasks in the given JSON, and their problems.
      *
      * @param npmInitDir the working directory of the task whose {@code onSuccess} has the given JSON, if that task runs
-     *                   {@code npm init -y}, or else null.
+     *                   {@link #NPM_INIT}, or else null.
      */
     private static void collectNpmInstalls(@NotNull JsonElement json, @Nullable String npmInitDir, @NotNull String file,
                                            @NotNull Map<String, String> properties, @NotNull List<String> installs,
@@ -454,26 +462,32 @@ public class BundledTemplateCommandsTest {
             String workingDir = object.has("workingDir")
                     ? resolve(object.get("workingDir").getAsString(), properties) : "no workingDir";
             boolean npmInit = !commands.isEmpty()
-                    && commands.stream().allMatch(command -> command.matches("npm(\\.cmd)? init -y"));
+                    && commands.stream().allMatch(command -> onAnyOs(command).equals(NPM_INIT));
             initDir = npmInit ? workingDir : null;
             // npm writes its notices, as of a new version, to its standard error
             if (npmInit && !(object.has("ignoreStderr") && object.get("ignoreStderr").getAsBoolean())) {
-                problems.add(file + ": npm init -y without ignoreStderr");
+                problems.add(file + ": npm init without ignoreStderr");
             }
-            if (commands.stream().anyMatch(command -> command.matches("npm(\\.cmd)? install .*"))) {
+            if (commands.stream().anyMatch(command -> onAnyOs(command).startsWith("npm install "))) {
                 installs.add(file + ": " + workingDir);
                 if (!NPM_WORKING_DIR.matcher(workingDir).matches()) {
                     problems.add(file + ": " + workingDir);
                 }
                 if (!workingDir.equals(npmInitDir)) {
-                    problems.add(file + ": no npm init -y before npm install in " + workingDir);
+                    problems.add(file + ": no '" + NPM_INIT + "' before npm install in " + workingDir);
                 }
                 commands.stream()
-                        .filter(command -> !command.matches("npm(\\.cmd)? install [^-].*") || command.contains("--prefix"))
+                        .filter(command -> !NPM_INSTALL.matcher(onAnyOs(command)).matches()
+                                || command.contains("--prefix"))
                         .forEach(command -> problems.add(file + ": " + command));
                 List<String> serverCommands = new ArrayList<>();
-                collectByOs(object.getAsJsonObject("onSuccess").getAsJsonObject("configureServer").get("command"),
-                        serverCommands);
+                var onSuccess = object.getAsJsonObject("onSuccess");
+                var configureServer = onSuccess != null ? onSuccess.getAsJsonObject("configureServer") : null;
+                if (configureServer != null && configureServer.has("command")) {
+                    collectByOs(configureServer.get("command"), serverCommands);
+                } else {
+                    problems.add(file + ": no command of the server after npm install");
+                }
                 serverCommands.stream()
                         .map(command -> resolve(command, properties))
                         .filter(command -> !command.contains("\"" + workingDir + "/node_modules/"))
@@ -485,6 +499,13 @@ public class BundledTemplateCommandsTest {
             boolean afterTask = !object.has("command") || entry.getKey().equals("onSuccess");
             collectNpmInstalls(entry.getValue(), afterTask ? initDir : null, file, properties, installs, problems);
         }
+    }
+
+    /**
+     * Returns the given npm command with the program of the default OS, as Windows has {@code npm.cmd}.
+     */
+    private static @NotNull String onAnyOs(@NotNull String command) {
+        return command.replaceFirst("^npm\\.cmd ", "npm ");
     }
 
     /**
