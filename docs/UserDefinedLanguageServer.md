@@ -588,8 +588,9 @@ and its page. Typing searches, as the
 bottom of the popup says: the search finds a template by its languages, the name of its server, its name, its id, or the
 languages, file types and file name patterns of its mappings: `swift` finds `SourceKit-LSP`, and `python` finds
 `basedpyright`. The search shows first the templates whose first language is what you typed, then those which have it
-among their languages, then those whose server, name or id it finds, and last those which it finds only by their
-mappings, with the file name pattern which it matched after the id: `Harper  *.swift`. Enter chooses the first one.
+among their languages, then those of whose languages it finds a part, then those whose server, name or id it finds, and
+last those which it finds only by their mappings, with what it matched after the id: a file name pattern, as
+`harper-ls  *.swift`, else a file type or a language. Enter chooses the first one.
 
 ![New Language Server with Default Template](./images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png)
 

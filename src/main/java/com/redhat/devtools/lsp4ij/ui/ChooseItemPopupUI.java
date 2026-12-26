@@ -13,6 +13,8 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.ui.popup.IPopupChooserBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.PopupChooserBuilder;
@@ -35,7 +37,9 @@ import javax.swing.event.ListDataListener;
 import java.awt.*;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -170,7 +174,8 @@ public class ChooseItemPopupUI<T> {
 
     /**
      * Orders the items of the given list by their rank for the search ({@link #getSearchRank}) as the search changes,
-     * which then filters them in that order, and selects the first: the one which Enter chooses.
+     * which then filters them in that order, and selects the first once the platform has selected its own: the one
+     * which Enter chooses.
      */
     private void orderBySearchRank(@NotNull JList<T> list, @NotNull CollectionListModel<T> model) {
         SpeedSearchSupply search = SpeedSearchSupply.getSupply(list, true);
@@ -182,19 +187,25 @@ public class ChooseItemPopupUI<T> {
                 return;
             }
             String text = search.getEnteredPrefix();
-            List<T> order = text == null || text.isBlank()
-                    ? items
-                    : items.stream()
-                    .sorted(Comparator.comparingInt(item -> getSearchRank(item, text,
-                            term -> search.matchingFragments(term) != null)))
-                    .toList();
+            List<T> order = items;
+            if (text != null && !text.isBlank()) {
+                Predicate<String> matches = term -> search.matchingFragments(term) != null;
+                // Each rank once, rather than at each comparison
+                Map<T, Integer> ranks = new IdentityHashMap<>();
+                items.forEach(item -> ranks.put(item, getSearchRank(item, text, matches)));
+                order = items.stream().sorted(Comparator.comparingInt(ranks::get)).toList();
+            }
             if (!order.equals(model.getItems())) {
                 model.replaceAll(order);
             }
-            if (list.getModel().getSize() > 0) {
-                list.setSelectedIndex(0);
-                list.ensureIndexIsVisible(0);
-            }
+            // Once the platform, which is told after this, has filtered the list and selected the first item whose
+            // name starts with the search: the first item is selected then, which Enter chooses
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (Objects.equals(text, search.getEnteredPrefix()) && list.getModel().getSize() > 0) {
+                    list.setSelectedIndex(0);
+                    list.ensureIndexIsVisible(0);
+                }
+            }, ModalityState.stateForComponent(list));
         });
     }
 

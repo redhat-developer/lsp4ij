@@ -171,7 +171,8 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         if (languages.stream().anyMatch(language -> language.equalsIgnoreCase(wanted))) {
             return LANGUAGE;
         }
-        if (languages.stream().anyMatch(matches)) {
+        // Or several of them, as "java kotlin" finds Candor
+        if (languages.stream().anyMatch(matches) || matches.test(getSortKey(template))) {
             return PART_OF_A_LANGUAGE;
         }
         if (Stream.of(template.getType(), template.getId(), template.getName())
@@ -183,8 +184,10 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     }
 
     /**
-     * Returns the first term of the mappings of the given template which the search of the given list matches, if the
-     * search finds the template only by its mappings, else null.
+     * Returns what the search of the given list matches in the mappings of the given template, if it finds the template
+     * only by them: its shortest file name pattern which the search matches, as {@code *.swift} rather than
+     * {@code *.swiftinterface}, else the first other term of its mappings which it matches, as a language. Null if the
+     * search finds the template by its columns.
      */
     private @Nullable String getMatchedMapping(@NotNull JList<?> list, @NotNull T template) {
         SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
@@ -196,10 +199,17 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         if (getSearchRank(template, text, matches) != MAPPINGS_ONLY) {
             return null;
         }
-        return template.getMappingSearchTerms().stream()
+        return template.getAllMappings().stream()
+                .map(mapping -> mapping.getFileNamePatterns())
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
                 .filter(Objects::nonNull)
                 .filter(matches)
-                .findFirst()
+                .min(Comparator.comparingInt(String::length))
+                .or(() -> template.getMappingSearchTerms().stream()
+                        .filter(Objects::nonNull)
+                        .filter(matches)
+                        .findFirst())
                 .orElse(null);
     }
 
