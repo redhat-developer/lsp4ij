@@ -174,8 +174,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         this.treeRoot = new DefaultMutableTreeNode("Language servers");
         tree = buildTree();
 
-        // Wrap tree with loading decorator to show spinner during async loading
-        loadingDecorator = new LoadingDecorator(tree, this, 0);
+        // Pass the tree's preferred size through to the scroll pane around the explorer.
+        loadingDecorator = new LoadingDecorator(tree, this, 0, true);
         this.setContent(loadingDecorator.getComponent());
 
         listener = new LanguageServerExplorerLifecycleListener(this);

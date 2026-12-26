@@ -38,6 +38,9 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 import org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
+import java.awt.Dimension;
 import java.io.ByteArrayOutputStream;
 import java.time.Duration;
 import java.time.Instant;
@@ -77,6 +80,26 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
             LanguageServersRegistry.getInstance().removeServerDefinition(project, definition);
         } finally {
             super.tearDown();
+        }
+    }
+
+    public void testTreeHeightDeterminesScrollRange() {
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            var explorer = panel.getExplorer();
+            var scrollPane = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, explorer);
+            assertNotNull(scrollPane);
+            scrollPane.setSize(400, 200);
+            // Simulate expanding the process nodes beyond the visible rows.
+            explorer.getTree().setPreferredSize(new Dimension(300, 800));
+            scrollPane.doLayout();
+            scrollPane.getViewport().doLayout();
+
+            var bar = scrollPane.getVerticalScrollBar();
+            assertTrue("The last row must be reachable", bar.getMaximum() >= 800);
+            assertTrue(bar.getMaximum() > bar.getVisibleAmount());
+        } finally {
+            Disposer.dispose(panel);
         }
     }
 
