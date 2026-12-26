@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install typescript-language-server typescript@6 --force --workspaces=false",
-            "default": "npm install typescript-language-server typescript@6 --force --workspaces=false"
+            "windows": "npm.cmd install typescript-language-server@latest typescript@6 --force --workspaces=false",
+            "default": "npm install typescript-language-server@latest typescript@6 --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

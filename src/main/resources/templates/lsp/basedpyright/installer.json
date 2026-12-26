@@ -41,8 +41,8 @@
               "workingDir": "${serverDist}",
               "ignoreStderr": true,
               "command": {
-                "windows": "npm.cmd install basedpyright --force --workspaces=false",
-                "default": "npm install basedpyright --force --workspaces=false"
+                "windows": "npm.cmd install basedpyright@latest --force --workspaces=false",
+                "default": "npm install basedpyright@latest --force --workspaces=false"
               },
               "onSuccess": {
                 "configureServer": {

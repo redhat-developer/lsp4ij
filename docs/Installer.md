@@ -429,8 +429,8 @@ as the bundled template does:
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install typescript-language-server typescript@6 --force --workspaces=false",
-            "default": "npm install typescript-language-server typescript@6 --force --workspaces=false"
+            "windows": "npm.cmd install typescript-language-server@latest typescript@6 --force --workspaces=false",
+            "default": "npm install typescript-language-server@latest typescript@6 --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {
@@ -458,6 +458,11 @@ home directory. That's why `npm init -y` first creates a `package.json` in the f
   that script would wait forever, as nobody can answer it, and an error in it would fail the installation.
 * `--workspaces=false`, for both commands, keeps the install in the folder of the server when a folder above it is an
   npm workspace which has that folder. npm 8 and later would install into the root of the workspace.
+
+Name the version of each package, as `@latest`, or `@6` for a major version. Without one, the first install takes the
+latest version and writes its range into the `package.json`, as `^4.0.0`, and `Reinstall` stays in that range: it never
+installs version 5, and nothing says so. `@latest` always takes the latest version. `typescript@6` stays at TypeScript
+6, as TypeScript 7 has no `tsserver`, which typescript-language-server runs.
 
 Don't use `npm install --prefix .` instead: npm still reads `~/.npmrc` then, but ignores its global config file,
 `etc/npmrc` in the folder of the global packages, which can have the registry or the proxy of a company. As the

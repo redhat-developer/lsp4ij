@@ -4,7 +4,7 @@
   "language": "Java, Kotlin, JS/TS, Rust, Swift",
   "type": "Candor",
   "description": "Shows the side effects of each function where the code is",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.2",
   "programArgs": {
     "windows": "candor-lsp.cmd",
     "default": "candor-lsp"

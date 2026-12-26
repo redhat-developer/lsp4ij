@@ -1200,7 +1200,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 new PrintedText("Exit code: 0\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("\n- Step: Install TypeScript Language Server\n",
                         ConsoleViewContentType.LOG_INFO_OUTPUT),
-                new PrintedText("> npm install typescript-language-server typescript@6 --force --workspaces=false\n",
+                new PrintedText("> npm install typescript-language-server@latest typescript@6 --force"
+                        + " --workspaces=false\n",
                         ConsoleViewContentType.NORMAL_OUTPUT),
                 new PrintedText("Working directory: " + serverDist + "\n", ConsoleViewContentType.SYSTEM_OUTPUT),
                 new PrintedText("PATH: /usr/local/bin:/usr/bin:/bin\n", ConsoleViewContentType.SYSTEM_OUTPUT),

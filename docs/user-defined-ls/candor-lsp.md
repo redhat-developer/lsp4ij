@@ -30,7 +30,7 @@ needs no settings per project.
    `Candor Language Server` template, and click **OK**.
 3. The first time the server starts, the installer of the template installs the `candor-ts` npm package, which has
    the `candor-lsp` language server, into `$USER_HOME$/.lsp4ij/lsp/candor-lsp` with `npm init -y` and
-   `npm install candor-ts --force`, and sets the command to
+   `npm install candor-ts@latest --force`, and sets the command to
    `"$USER_HOME$/.lsp4ij/lsp/candor-lsp/node_modules/.bin/candor-lsp"` (`candor-lsp.cmd` on Windows).
 
 To install the server yourself, run `npm install -g candor-ts`, keep the command of the template, `candor-lsp`

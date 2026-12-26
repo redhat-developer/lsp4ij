@@ -4,7 +4,7 @@
   "language": "CSS, LESS, SCSS",
   "type": "VS Code",
   "description": "The CSS language server of Visual Studio Code, for CSS, LESS and SCSS",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.2",
   "programArgs": {
     "default": "node \"$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules/vscode-langservers-extracted/lib/css-language-server/node/cssServerMain.js\" --stdio"
   },

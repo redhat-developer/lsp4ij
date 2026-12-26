@@ -32,8 +32,8 @@
           "workingDir": "${workingDir}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install vscode-langservers-extracted --force --workspaces=false",
-            "default": "npm install vscode-langservers-extracted --force --workspaces=false"
+            "windows": "npm.cmd install vscode-langservers-extracted@latest --force --workspaces=false",
+            "default": "npm install vscode-langservers-extracted@latest --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

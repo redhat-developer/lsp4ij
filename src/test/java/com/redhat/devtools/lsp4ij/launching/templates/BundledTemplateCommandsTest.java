@@ -502,8 +502,8 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
-     * The installer of the Vue.js Language Server installs version 2 of the server: version 3 waits for the answer to its
-     * {@code tsserver/request}, which LSP4IJ doesn't give, and gives no hover and no errors (#2872).
+     * The installer of the Vue.js Language Server installs version 2 of the server: version 3 waits for the answer to
+     * its {@code tsserver/request}, which LSP4IJ doesn't give, and gives no hover and no errors (#2872).
      */
     @Test
     void theInstallerOfTheVueLanguageServerInstallsVersion2() throws IOException, URISyntaxException {
@@ -521,6 +521,20 @@ public class BundledTemplateCommandsTest {
         for (String install : installs) {
             assertTrue(install.startsWith("npm install @vue/language-server@2 typescript@6 "), install);
         }
+    }
+
+    /**
+     * An {@code npm install} names the version of each package, as {@code @latest} or a major version: without one,
+     * {@code Reinstall} stays in the range which the first install wrote into the {@code package.json}, as
+     * {@code ^4.0.0}, and never installs the next major version (#2873).
+     */
+    @Test
+    void anNpmInstallNamesTheVersionOfEachPackage() throws IOException, URISyntaxException {
+        Pattern withVersion = Pattern.compile("[^ ]+: (@[^/@]+/)?[^/@]+@[^@]+");
+        List<String> packages = npmPackages();
+        assertTrue(packages.size() >= 20, "the packages which npm installs, on each OS: " + packages);
+        assertEquals(List.of(), packages.stream().filter(install -> !withVersion.matcher(install).matches()).toList(),
+                "name the version, as @latest");
     }
 
     /**

@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install svelte-language-server --force --workspaces=false",
-            "default": "npm install svelte-language-server --force --workspaces=false"
+            "windows": "npm.cmd install svelte-language-server@latest --force --workspaces=false",
+            "default": "npm install svelte-language-server@latest --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {
