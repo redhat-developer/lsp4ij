@@ -18,12 +18,14 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.intellij.execution.configuration.EnvironmentVariablesComponent;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
+import com.intellij.icons.AllIcons;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -74,6 +76,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextField;
@@ -741,9 +744,15 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         assertTrue(update(action("language.server.action.copy.to.project")).isEnabledAndVisible());
         assertTrue(update(action("language.server.action.move.to.project")).isEnabledAndVisible());
         assertFalse(update(action("language.server.action.move.to.ide")).isVisible());
+        assertIconAndTooltip(action("language.server.action.copy.to.project"), AllIcons.Actions.Copy,
+                LanguageServerBundle.message("language.server.action.copy.to.project.description"));
+        assertIconAndTooltip(action("language.server.action.move.to.project"), AllIcons.Actions.MoveToButton,
+                LanguageServerBundle.message("language.server.action.move.to.project.description"));
         select(projectServer);
         assertFalse(update(action("language.server.action.copy.to.project")).isVisible());
         assertTrue(update(action("language.server.action.move.to.ide")).isEnabledAndVisible());
+        assertIconAndTooltip(action("language.server.action.move.to.ide"), AllIcons.Actions.MoveToButton,
+                LanguageServerBundle.message("language.server.action.move.to.ide.description"));
 
         configurable.selectNodeAndInitializeDetails(projectServer);
         var view = ((LanguageServerConfigurable) nodeOf(projectServer).getConfigurable()).getView();
@@ -752,8 +761,19 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         var presentation = update(action("language.server.action.move.to.ide"));
         assertTrue(presentation.isVisible());
         assertFalse("an edit of the page is applied first", presentation.isEnabled());
-        assertEquals(LanguageServerBundle.message("language.server.action.apply.changes.first"),
-                presentation.getDescription());
+        assertIconAndTooltip(action("language.server.action.move.to.ide"), AllIcons.Actions.MoveToButton,
+                LanguageServerBundle.message("language.server.action.apply.changes.first"));
+    }
+
+    /**
+     * Checks that the given action has the given icon, and says in its tooltip, as in its description, what the given
+     * text says: the tooltip is what the menu of the settings shows (#2864).
+     */
+    private static void assertIconAndTooltip(@NotNull AnAction action, @NotNull Icon icon, @NotNull String tooltip) {
+        var presentation = update(action);
+        assertSame(icon, presentation.getIcon());
+        assertEquals(tooltip, presentation.getDescription());
+        assertEquals(tooltip, presentation.getClientProperty(ActionUtil.TOOLTIP_TEXT));
     }
 
     public void testCopyToProjectIsUnavailableInAProjectWhichIsntTrusted() {

@@ -511,6 +511,9 @@ configurations still find them:
  * `Move to IDE` stores a language server of the project in the settings of the IDE, and removes its folder from the
    project.
 
+In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or why it is disabled (since LSP4IJ
+0.31.2).
+
 The environment variables and the values of the inputs go along on this machine, as the folder doesn't have them.
 
 `Delete Server` of a language server of the project, in the settings or in the LSP console, deletes its folder, which
