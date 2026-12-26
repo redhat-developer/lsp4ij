@@ -17,6 +17,7 @@ import com.google.gson.JsonElement;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.ReadOnlyModificationException;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
@@ -36,6 +37,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -55,6 +57,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -74,6 +77,10 @@ final class ProjectServerFolders {
     // of the write; a listener of the write may save another document meanwhile, as another file of its folder, or one
     // of the folder of another server, whose events aren't
     private static volatile @Nullable Writing writing;
+
+    // The asynchronous refreshes of folders which refreshThen started in tests and which haven't ended, which a test
+    // waits for before its next write ({@link #isRefreshing})
+    private static final AtomicInteger refreshes = new AtomicInteger();
 
     private ProjectServerFolders() {
     }
@@ -134,6 +141,17 @@ final class ProjectServerFolders {
      */
     static boolean isAWriteRunning() {
         return writing != null;
+    }
+
+    /**
+     * Returns true if an asynchronous refresh of a folder which {@link #refreshThen} started in a test hasn't ended,
+     * with what runs after it: as the one which a write which failed as its folder changed starts. A test waits for it
+     * before its next write: since 2026.3, the IDE writes the files of a write to disk in the background, once the VFS
+     * has them, and the refresh could see them half written, as a change which isn't one of the write.
+     */
+    @TestOnly
+    static boolean isRefreshing() {
+        return refreshes.get() > 0;
     }
 
     /**
@@ -857,10 +875,37 @@ final class ProjectServerFolders {
      */
     static void refreshThen(@NotNull Path folderPath, @Nullable Runnable then) {
         VirtualFile folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
-        if (folder != null && folder.isValid()) {
-            folder.refresh(true, true, then);
-        } else {
-            LocalFileSystem.getInstance().refreshNioFiles(List.of(folderPath), true, true, then);
+        boolean inVfs = folder != null && folder.isValid();
+        // Counted in tests only, which wait for the refresh (isRefreshing), and only that of a folder which the VFS or
+        // the disk has, which the refresh reads. Given something to run after it, the VFS does more for a refresh,
+        // which LSP4IJ doesn't ask for: a write action also if it finds no change, and a warning if it has no file
+        boolean counted = ApplicationManager.getApplication().isUnitTestMode()
+                && (inVfs || Files.exists(folderPath));
+        Runnable finish = then;
+        if (counted) {
+            refreshes.incrementAndGet();
+            finish = () -> {
+                try {
+                    if (then != null) {
+                        then.run();
+                    }
+                } finally {
+                    refreshes.decrementAndGet();
+                }
+            };
+        }
+        try {
+            if (inVfs) {
+                folder.refresh(true, true, finish);
+            } else {
+                LocalFileSystem.getInstance().refreshNioFiles(List.of(folderPath), true, true, finish);
+            }
+        } catch (RuntimeException | Error e) {
+            if (counted) {
+                // No refresh which would end
+                refreshes.decrementAndGet();
+            }
+            throw e;
         }
     }
 
