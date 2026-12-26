@@ -29,7 +29,8 @@ import java.util.logging.Level;
  * </pre>
  * <p>
  * A command with {@code ${check.file}} that no {@code fileExists} task found a file for is an error, and leaves the
- * command of the server as it is.
+ * command of the server as it is. So is one with another property of LSP4IJ which the installer doesn't have, as
+ * {@code ${output.dir}} without a download (#2869).
  */
 public class ConfigureServerTask extends InstallerTask {
 
@@ -54,6 +55,12 @@ public class ConfigureServerTask extends InstallerTask {
             if (resolvedCommand.contains(CHECK_FILE)) {
                 context.printError("The server command '" + command + "' has " + CHECK_FILE
                         + ", but no fileExists task found a file for it", true);
+                return false;
+            }
+            String property = context.getUnresolvedPropertyOfCommand(command);
+            if (property != null) {
+                context.printError("The server command '" + command + "' has " + property
+                        + ", which the installer doesn't have", true);
                 return false;
             }
             // At INFO, as the line for the log of what the task did

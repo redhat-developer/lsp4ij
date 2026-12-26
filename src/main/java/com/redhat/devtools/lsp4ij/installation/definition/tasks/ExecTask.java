@@ -191,6 +191,13 @@ public class ExecTask extends InstallerTask {
 
     @Override
     public boolean run(@NotNull InstallerContext context) {
+        String error = getUnresolvedPropertyError(context);
+        if (error != null) {
+            // Before the lock of the working directory, whose lock file would have the name of the property. Only the
+            // console and the log say it, as for a command which fails, whose onFail can still go on
+            context.printError("The step '" + getName() + "' can't run: " + error);
+            return false;
+        }
         Pattern outputPattern;
         try {
             outputPattern = outputMatches != null ? Pattern.compile(outputMatches) : null;
@@ -213,6 +220,23 @@ public class ExecTask extends InstallerTask {
             }
             return runCommand(context, outputPattern, false).succeeded();
         }
+    }
+
+    /**
+     * Returns which property of the command, or of the working directory, of this task the installer doesn't have, or
+     * null if it has them all: the command would get it as it is, or run in a folder with its name (#2868, #2869).
+     */
+    @Nullable String getUnresolvedPropertyError(@NotNull InstallerContext context) {
+        for (String argument : command) {
+            String property = context.getUnresolvedPropertyOfCommand(argument);
+            if (property != null) {
+                return "its command has " + property + ", which the installer doesn't have";
+            }
+        }
+        String property = workingDir != null ? context.getUnresolvedPropertyOfPath(workingDir) : null;
+        return property != null
+                ? "its workingDir '" + workingDir + "' has " + property + ", which the installer doesn't have"
+                : null;
     }
 
     /**

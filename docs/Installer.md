@@ -151,6 +151,16 @@ a `checkRuntime`. An earlier version replaces only `${server.command}` there, an
 `"command": "${server.command}"`, which still gives the command of the server split into its arguments. A property is replaced with its value as written: its macros, such as
 `$USER_HOME$`, are expanded where the value is used.
 
+A task which takes a property that the installer doesn't have fails, and the console names the property:
+
+* In a path, the `workingDir` of an `exec` or a `checkRuntime`, the `output.dir` of a `download` and the `file` of a
+  `fileExists`, any `${name}` which isn't replaced is an error, as a mistyped `${serverDst}`, or `${serverDist}` in an
+  installer without an `id`. An environment variable, as `${HOME}`, is one too, as LSP4IJ doesn't replace it there: use
+  `$USER_HOME$`. LSP4IJ 0.31.1 and earlier use a folder with that name.
+* In the `command` of an `exec`, a `checkRuntime` or a `configureServer`, only `${serverDist}` and the names which start
+  with `server.`, `runtime.` or `output.` are errors. Other text in `${}` is the command's, as an environment variable,
+  or is replaced later, as `${port}` and `${input:id}`, so a mistyped `${serverDst}` isn't found there.
+
 Use `${serverDist}` for the folder of the server, rather than a folder of `$USER_HOME$/.lsp4ij` that you write: an
 installer copied from another one then installs its server into the folder of its own `id`, and not into the folder of
 the server it was copied from.
@@ -1045,8 +1055,9 @@ Used to set the server launch command:
 
 * `command`: the command, by OS and architecture, with the properties of the installer and of the tasks before it, as
   `${output.dir}` and `${output.file.name}` of a [download](#task-download), or `${check.file}` of a
-  [fileExists](#task-fileexists). A command with `${check.file}` that no `fileExists` found a file for is an error, and
-  the command of the server stays as it is.
+  [fileExists](#task-fileexists). A command with `${check.file}` that no `fileExists` found a file for, or with another
+  [property of LSP4IJ](#properties) which the installer doesn't have, as `${output.dir}` without a download, is an
+  error, and the command of the server stays as it is.
 
 ## Task replaceTemplateCommand
 

@@ -118,6 +118,52 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
     }
 
     /**
+     * A path with a property which the installer doesn't have is an error (#2868).
+     */
+    public void testThePathsOfEachTemplateHaveOnlyPropertiesOfItsInstaller() throws IOException {
+        int paths = 0;
+        for (var kind : ServerInstallerDescriptor.ServerKind.values()) {
+            VirtualFile root = kind == ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER
+                    ? LanguageServerTemplateManager.getInstance().getTemplateRoot()
+                    : DAPTemplateManager.getInstance().getTemplateRoot();
+            assertNotNull(root);
+            for (VirtualFile folder : root.getChildren()) {
+                VirtualFile file = folder.findChild("installer.json");
+                if (file == null) {
+                    continue;
+                }
+                String json = VfsUtilCore.loadText(file);
+                var context = new InstallerContext(getProject(), InstallerContext.InstallerAction.RUN);
+                ServerInstallerManager.getInstance().loadInstaller(json, kind).getProperties().forEach(context::putProperty);
+                for (String path : paths(JsonParser.parseString(json))) {
+                    assertNull(folder.getName() + ": " + path, context.getUnresolvedPropertyOfPath(path));
+                    paths++;
+                }
+            }
+        }
+        assertTrue("the paths are found", paths > 50);
+    }
+
+    /**
+     * Returns the paths of the tasks in the given JSON: {@code workingDir}, {@code file} of a {@code fileExists} and
+     * {@code dir} of the {@code output} of a {@code download}.
+     */
+    private static @NotNull List<String> paths(@NotNull JsonElement json) {
+        List<String> paths = new ArrayList<>();
+        if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> {
+                if (Set.of("workingDir", "dir").contains(entry.getKey())
+                        || entry.getKey().equals("file") && json.getAsJsonObject().get("dir") == null) {
+                    paths.addAll(strings(entry.getValue()));
+                } else {
+                    paths.addAll(paths(entry.getValue()));
+                }
+            });
+        }
+        return paths;
+    }
+
+    /**
      * Asserts that the given {@code start} of the installer of the given template is a {@code checkRuntime}, which
      * loads, and names the tool of its runtime for mise and for asdf, and returns its runtime.
      */

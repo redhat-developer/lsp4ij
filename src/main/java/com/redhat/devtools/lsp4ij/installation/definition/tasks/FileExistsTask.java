@@ -73,6 +73,13 @@ public class FileExistsTask extends InstallerTask {
 
     @Override
     public boolean run(@NotNull InstallerContext context) {
+        String property = context.getUnresolvedPropertyOfPath(file);
+        if (property != null) {
+            // Not a file which is missing: the installer has to be fixed (#2868)
+            context.printError("The file '" + file + "' has " + property + ", which the installer doesn't have");
+            context.removeProperty(CHECK_FILE_PROPERTY);
+            return false;
+        }
         // Resolve ${key} template variables
         String path = context.resolveValues(file);
         // Resolve $USER_HOME$, $PROJECT_DIR$ and other IntelliJ macros

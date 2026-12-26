@@ -39,6 +39,8 @@ import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Represents the execution context during a Language Server installation or verification process.
@@ -59,6 +61,9 @@ import java.util.logging.Level;
  * @see CommandLineUpdater
  */
 public class InstallerContext implements Reporter {
+
+    private static final Pattern ANY_PROPERTY = Pattern.compile("\\$\\{[^}]*}");
+    private static final Pattern LSP4IJ_PROPERTY = Pattern.compile("\\$\\{(?:serverDist|(?:server|runtime|output)\\.[^}]*)}");
 
     /**
      * Represents a structured status message with an associated severity level.
@@ -541,6 +546,39 @@ public class InstallerContext implements Reporter {
             }
         }
         return resolved;
+    }
+
+    /**
+     * Returns the first {@code ${...}} of the given path which this context doesn't have, as a mistyped
+     * {@code ${serverDst}}, or {@code ${serverDist}} of an installer without an {@code id}: a task which used the path
+     * would create a folder with that name (#2868). An environment variable, as {@code ${HOME}}, is one too, as
+     * nothing replaces it in a path.
+     *
+     * @param path a path of a task, as the installer gives it.
+     * @return the first {@code ${...}} which stays in the path, or null if none does.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getUnresolvedPropertyOfPath(@NotNull String path) {
+        return findFirst(ANY_PROPERTY, resolveValues(path));
+    }
+
+    /**
+     * Returns the first property of LSP4IJ in the given command which this context doesn't have, as
+     * {@code ${output.dir}} without a download, or {@code ${serverDist}} of an installer without an {@code id} (#2869).
+     * Other text in {@code ${}} is the command's, as an environment variable, or is replaced later, as {@code ${port}}
+     * and {@code ${input:id}} of the command of a server: a mistyped property isn't told from it.
+     *
+     * @param command a command of a task, or an argument of it, as the installer gives it.
+     * @return the first property of LSP4IJ which stays in the command, or null if none does.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getUnresolvedPropertyOfCommand(@NotNull String command) {
+        return findFirst(LSP4IJ_PROPERTY, resolveValues(command));
+    }
+
+    private static @Nullable String findFirst(@NotNull Pattern pattern, @NotNull String text) {
+        Matcher matcher = pattern.matcher(text);
+        return matcher.find() ? matcher.group() : null;
     }
 
     public void setShowNotification(boolean showNotification) {

@@ -37,8 +37,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Checks that a runtime which the server needs runs, as {@code node --version} for a server that {@code node} runs
@@ -61,9 +59,6 @@ public class CheckRuntimeTask extends InstallerTask {
      * How long the command may run, in milliseconds, unless the task says otherwise.
      */
     static final int DEFAULT_TIMEOUT_MILLIS = 30_000;
-    // A property of LSP4IJ which the context doesn't have, which the command of a task keeps as it is: other text in
-    // ${}, as the syntax of a shell in the command, is the command's
-    private static final Pattern UNKNOWN_PROPERTY = Pattern.compile("\\$\\{(?:server|runtime|output)\\.[^}]*}");
 
     /**
      * The property of the program of the runtime, {@code ${runtime.program}}, which a task with a {@code program} has:
@@ -140,7 +135,12 @@ public class CheckRuntimeTask extends InstallerTask {
             context.putProperty(RUNTIME_PROGRAM_PROPERTY, getRuntimeProgram(programs,
                     context.getProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY), context.getEnvironment()));
         }
-        String error = getInstallerError(context);
+        // As an exec, where the server starts, before a start, unless the task says where
+        var exec = new ExecTask(getId(), getName(), null, null, command, workingDir,
+                timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS, true, getServerInstallerDeclaration());
+        // A command which is empty, as one without a command for this OS, or a property which the context doesn't have,
+        // as ${runtime.program} without a program, can't say whether the runtime runs
+        String error = command.isEmpty() ? "it has no command for this OS" : exec.getUnresolvedPropertyError(context);
         if (error != null) {
             // Not a runtime which doesn't run: the installer has to be fixed
             String installerName = getServerInstallerDeclaration().getName();
@@ -149,9 +149,6 @@ public class CheckRuntimeTask extends InstallerTask {
                             + "</i> can't run: " + StringUtil.escapeXmlEntities(error) + ".</p>", List.of());
             return false;
         }
-        // As an exec, where the server starts, before a start, unless the task says where
-        var exec = new ExecTask(getId(), getName(), null, null, command, workingDir,
-                timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS, true, getServerInstallerDeclaration());
         var outcome = exec.runWithoutLock(context);
         if (outcome.succeeded()) {
             return true;
@@ -166,24 +163,6 @@ public class CheckRuntimeTask extends InstallerTask {
             report(context, ExecTask.getWorkingDir(workingDir, context), outcome);
         }
         return false;
-    }
-
-    /**
-     * Returns what is wrong with the command of this task, as its installer gives it, or null if nothing is: a command
-     * which is empty, as one without a {@code command} for this OS, or which has a property of LSP4IJ that the context
-     * doesn't have, as {@code ${runtime.program}} without a {@code program}, can't say whether the runtime runs.
-     */
-    private @Nullable String getInstallerError(@NotNull InstallerContext context) {
-        if (command.isEmpty()) {
-            return "it has no command for this OS";
-        }
-        for (String argument : command) {
-            Matcher unknown = UNKNOWN_PROPERTY.matcher(context.resolveValues(argument));
-            if (unknown.find()) {
-                return "its command has " + unknown.group() + ", which the installer doesn't have";
-            }
-        }
-        return null;
     }
 
     /**
