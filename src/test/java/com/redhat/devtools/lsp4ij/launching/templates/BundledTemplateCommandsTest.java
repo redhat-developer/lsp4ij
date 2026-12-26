@@ -502,6 +502,45 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
+     * The installer of the Vue.js Language Server installs version 2 of the server: version 3 waits for the answer to its
+     * {@code tsserver/request}, which LSP4IJ doesn't give, and gives no hover and no errors (#2872).
+     */
+    @Test
+    void theInstallerOfTheVueLanguageServerInstallsVersion2() throws IOException, URISyntaxException {
+        List<String> commands = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> {
+            if (file.equals("lsp/vue-js-language-server/installer.json")) {
+                collectCommands(json, commands);
+            }
+        });
+        List<String> installs = commands.stream()
+                .map(BundledTemplateCommandsTest::onAnyOs)
+                .filter(command -> command.startsWith("npm install "))
+                .toList();
+        assertEquals(2, installs.size(), "on each OS: " + commands);
+        for (String install : installs) {
+            assertTrue(install.startsWith("npm install @vue/language-server@2 typescript@6 "), install);
+        }
+    }
+
+    /**
+     * Collects each command of the given JSON of an installer, on each OS.
+     */
+    private static void collectCommands(@NotNull JsonElement json, @NotNull List<String> commands) {
+        if (json.isJsonArray()) {
+            json.getAsJsonArray().forEach(element -> collectCommands(element, commands));
+        } else if (json.isJsonObject()) {
+            json.getAsJsonObject().entrySet().forEach(entry -> {
+                if (entry.getKey().equals("command")) {
+                    collectByOs(entry.getValue(), commands);
+                } else {
+                    collectCommands(entry.getValue(), commands);
+                }
+            });
+        }
+    }
+
+    /**
      * Returns the given npm command with the program of the default OS, as Windows has {@code npm.cmd}.
      */
     private static @NotNull String onAnyOs(@NotNull String command) {
