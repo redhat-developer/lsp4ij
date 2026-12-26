@@ -506,6 +506,21 @@ The `context` of a request says how it was triggered:
    inline completions which replace the same range and start with that text are shown. A snippet item is not
    described, since inserting it can change its text.
 
+An item is shown as new text at the caret, so:
+
+ * As LSP specifies, it is shown only if the text which its `range` replaces, up to the caret, starts its `filterText`, or
+   else its `insertText`: `console.log()` isn't suggested for `conole.`. If only the indentation differs, as spaces for a
+   tab, the indentation of the document stays.
+ * The text of its `range` after the caret stays where it is, and the new text is shown around it, as `a, b` before the `)`
+   for `foo(a, b)` in place of `foo()`. An item without that text isn't shown, as it would remove it.
+
+Once it is accepted:
+
+ * A snippet (`insertText` with the kind `snippet`), which is shown with its placeholders, starts as a live template: Tab
+   goes to its next tab stop.
+ * The `command` of the item runs, as for a completion item: with `workspace/executeCommand` if the language server has the
+   command, or else as an IntelliJ action. It doesn't run for an item which was accepted word by word, or typed, to its end.
+
 Here is an example with the [Perl Language Server](./user-defined-ls/perl-lsp.md) showing inline completion:
 
 ![textDocument/inlineCompletion](./images/lsp-support/textDocument_inlineCompletion.gif)

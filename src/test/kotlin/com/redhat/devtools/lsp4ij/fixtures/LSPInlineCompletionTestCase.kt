@@ -1,6 +1,7 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.redhat.devtools.lsp4ij.fixtures
 
+import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.inline.completion.InlineCompletionHandler
 import com.intellij.codeInsight.inline.completion.InlineCompletionLifecycleTestDSL
 import com.intellij.openapi.progress.coroutineToIndicator
@@ -11,16 +12,25 @@ import com.redhat.devtools.lsp4ij.InlineCompletionTestCase
 import com.redhat.devtools.lsp4ij.JSONUtils
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
+import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.features.inlineCompletion.LSPInlineCompletionProvider
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.InlineCompletionItem
 import org.eclipse.lsp4j.InlineCompletionList
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.jetbrains.annotations.ApiStatus
 import java.util.*
+import java.util.concurrent.CompletableFuture
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Base test case for inline completion tests.
@@ -67,7 +77,29 @@ class LSPInlineCompletionTestDSL(
         }
     }
 
-    suspend fun unregisterServer() {
+    /**
+     * Waits until the language server has the file of the editor open, as inline completion needs: a call before finds
+     * no language server to ask.
+     */
+    suspend fun awaitServer() {
+        val file = fixture.file.virtualFile
+        val accessor = LanguageServiceAccessor.getInstance(fixture.project)
+        withTimeout(30.seconds) {
+            while (accessor.startedServers.none {
+                    it.serverDefinition === definition && it.serverStatus == ServerStatus.started
+                            && it.isSynchronizing(file)
+                }) {
+                kotlinx.coroutines.delay(20.milliseconds)
+            }
+        }
+    }
+
+    /** The first 'workspace/executeCommand' that the language server got, once it has one. */
+    val executedCommand: CompletableFuture<ExecuteCommandParams>
+        get() = mockServer.workspaceService.executedCommand
+
+    suspend fun unregisterServer() = withContext(NonCancellable) {
+        // Also once the test timed out, so that the next one has its own language server only
         coroutineToIndicator {
             InlineCompletionHandler.unRegisterTestHandler()
 
@@ -83,6 +115,8 @@ class LSPInlineCompletionTestDSL(
     suspend fun assertInlineRender(expected: String) = dsl.assertInlineRender(expected)
     suspend fun nextVariant() = dsl.nextVariant()
     suspend fun insert() = dsl.insert()
+    suspend fun createLookup() = dsl.createLookup(CompletionType.BASIC)
+    suspend fun callAction(actionId: String) = dsl.callAction(actionId)
     suspend fun assertFileContent(expected: String) = dsl.assertFileContent(expected)
     suspend fun assertInlineHidden() = dsl.assertInlineHidden()
 }

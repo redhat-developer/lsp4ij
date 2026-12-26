@@ -12,10 +12,9 @@ package com.redhat.devtools.lsp4ij.features.inlineCompletion
 
 import com.intellij.codeInsight.inline.completion.DebouncedInlineCompletionProvider
 import com.intellij.codeInsight.inline.completion.InlineCompletionEvent
+import com.intellij.codeInsight.inline.completion.InlineCompletionInsertHandler
 import com.intellij.codeInsight.inline.completion.InlineCompletionProviderID
 import com.intellij.codeInsight.inline.completion.InlineCompletionRequest
-import com.intellij.codeInsight.inline.completion.elements.InlineCompletionGrayTextElement
-import com.intellij.codeInsight.inline.completion.elements.InlineCompletionSkipTextElement
 import com.intellij.codeInsight.inline.completion.suggestion.InlineCompletionSuggestion
 import com.intellij.codeInsight.inline.completion.suggestion.InlineCompletionVariant
 import com.intellij.codeInsight.lookup.LookupManager
@@ -36,7 +35,6 @@ import java.util.concurrent.ExecutionException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.withContext
 import org.eclipse.lsp4j.InlineCompletionContext
 import org.eclipse.lsp4j.InlineCompletionTriggerKind
@@ -63,6 +61,9 @@ class LSPInlineCompletionProvider : DebouncedInlineCompletionProvider() {
     }
 
     override val id: InlineCompletionProviderID = InlineCompletionProviderID("LSPInlineCompletionProvider")
+
+    override val insertHandler: InlineCompletionInsertHandler
+        get() = LSPInlineCompletionProposal.InsertHandler
 
     override suspend fun getDebounceDelay(request: InlineCompletionRequest): Duration {
         // No delay for explicit invocations (e.g., manual trigger)
@@ -105,76 +106,23 @@ class LSPInlineCompletionProvider : DebouncedInlineCompletionProvider() {
                 return InlineCompletionSuggestion.Empty
             }
 
-            // Convert LSP completions to InlineCompletionVariants
-            val allItems = completions.flatMap { completion ->
-                if (completion.inlineCompletion().isLeft) {
-                    completion.inlineCompletion().left
-                } else {
-                    completion.inlineCompletion().right.items
-                }
-            }
-
-            if (allItems.isEmpty()) {
-                return InlineCompletionSuggestion.Empty
-            }
-
-            // Create variants from LSP items (supports multiple alternative suggestions)
-            val variants = allItems.mapNotNull { item ->
-                val insertText = when {
-                    item.insertText.isLeft -> item.insertText.left
-                    item.insertText.isRight -> item.insertText.right.value
-                    else -> null
-                }
-
-                val selected = params.context.selectedCompletionInfo
-                if (insertText.isNullOrBlank() ||
-                    (selected != null && (item.range != selected.range || !insertText.startsWith(selected.text)))) {
-                    null
-                } else {
-                    // Build elements list considering the range
-                    val elements = buildList {
-                        var textToDisplay = insertText
-
-                        if (item.range != null) {
-                            // Get the range that will be replaced
-                            val range = item.range
-                            val (startOffset, endOffset) = readAction {
-                                val startOffset = LSPIJUtils.toOffset(range.start, document)
-                                val endOffset = LSPIJUtils.toOffset(range.end, document)
-                                Pair(startOffset, endOffset)
-                            }
-
-                            // If the range starts before current offset,
-                            // the insertText likely contains text already typed
-                            if (startOffset < offset && offset <= endOffset) {
-                                val alreadyTypedLength = offset - startOffset
-                                if (alreadyTypedLength < insertText.length) {
-                                    // Skip the part of insertText that corresponds to already typed text
-                                    textToDisplay = insertText.substring(alreadyTypedLength)
-                                }
-                            }
-
-                            // If the range ends after current offset, skip that existing text (it will be replaced)
-                            if (endOffset > offset) {
-                                val skipText = readAction {
-                                    document.getText(com.intellij.openapi.util.TextRange(offset, endOffset))
-                                }
-                                if (skipText.isNotEmpty()) {
-                                    add(InlineCompletionSkipTextElement(skipText))
-                                }
-                            }
+            // Convert the LSP items to variants, several of which are alternative suggestions. Those which the editor
+            // can't show at the caret are left out
+            val selected = params.context.selectedCompletionInfo
+            val variants = readAction {
+                completions.flatMap { completion ->
+                    completion.inlineCompletion().map({ it }, { it.items }).orEmpty().mapNotNull { item ->
+                        try {
+                            LSPInlineCompletionProposal.create(
+                                item, completion.languageServer(), file, document, offset, selected
+                            )?.toVariant()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: RuntimeException) {
+                            // As for a snippet which isn't valid: the other items are shown all the same
+                            logger.warn("Invalid inline completion item: $item", e)
+                            null
                         }
-
-                        // Add the new text (adjusted if range starts before offset)
-                        if (textToDisplay.isNotEmpty()) {
-                            add(InlineCompletionGrayTextElement(textToDisplay))
-                        }
-                    }
-
-                    if (elements.isEmpty()) {
-                        null
-                    } else {
-                        InlineCompletionVariant.build(elements = elements.asFlow())
                     }
                 }
             }
