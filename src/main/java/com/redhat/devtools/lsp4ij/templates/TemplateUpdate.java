@@ -30,7 +30,8 @@ import java.util.Objects;
  * (#2589). A server copies the values of its template once: an update merges what the template changed since with what
  * the user changed, value by value, against the base of the server, the values which the template had when the server
  * took them (#2604). A server without a base, as one created before LSP4IJ 0.31.0, can't tell what the template
- * changed: it is offered the keys of the template which its JSON values lack, which the user takes or leaves.
+ * changed: it is offered the keys of the template which its JSON values lack, and the installer of the template as a
+ * whole if its own lacks keys, which the user takes or leaves.
  * <p>
  * The command, the working directory and the environment variables have the user's own paths, which no update
  * changes: the values are those of the base.

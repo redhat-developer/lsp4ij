@@ -131,7 +131,8 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
         var configuration = store.getConfigurations().getLanguageServerSettings(getServerId());
         var base = definition.getTemplateBase();
         return List.of(
-                new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"), false,
+                new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"),
+                        false, false,
                         ServerMappingSettings.toTemplateJson(settings != null ? settings.getMappings() : List.of()),
                         base != null ? ServerMappingSettings.toTemplateJson(resolved(getMappingsInThisIde(base))) : null,
                         ServerMappingSettings.toTemplateJson(resolved(ServerMappingsPanel.getMappingsOf(template)))),
@@ -162,7 +163,7 @@ public final class LanguageServerTemplateUpdate extends TemplateUpdate {
                                         @Nullable LanguageServerTemplateBase base,
                                         @NotNull Function<LanguageServerTemplateBase, String> baseValue,
                                         @Nullable String template) {
-        return new TemplateValue(name, LanguageServerBundle.message(titleKey), true,
+        return new TemplateValue(name, LanguageServerBundle.message(titleKey), true, INSTALLER.equals(name),
                 nonNull(definition instanceof ProjectUserDefinedLanguageServerDefinition
                         ? server
                         : CommandUtils.collapsePathMacros(server)),

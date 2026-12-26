@@ -130,7 +130,8 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
     public @NotNull List<TemplateValue> getValues() {
         var base = definition.getTemplateBase();
         List<TemplateValue> values = new ArrayList<>();
-        values.add(new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"), false,
+        values.add(new TemplateValue(MAPPINGS, LanguageServerBundle.message("template.compare.part.mappings"),
+                false, false,
                 ServerMappingSettings.toTemplateJson(getMappings()),
                 base != null ? ServerMappingSettings.toTemplateJson(resolved(base.getMappings())) : null,
                 ServerMappingSettings.toTemplateJson(resolved(template.getAllMappings()))));
@@ -148,12 +149,13 @@ public final class DebugAdapterTemplateUpdate extends TemplateUpdate {
                     .findFirst()
                     .orElse(id);
             values.add(new TemplateValue(DEBUG_CONFIGURATION + id,
-                    DAPBundle.message("dap.settings.compare.with.template.debugConfiguration", name, id), true,
+                    DAPBundle.message("dap.settings.compare.with.template.debugConfiguration", name, id), true, false,
                     serverContent(server.get(id)),
                     base != null ? content(baseConfigurations.get(id)) : null,
                     content(templateConfigurations.get(id))));
         }
-        values.add(new TemplateValue(INSTALLER, LanguageServerBundle.message("template.compare.part.installer"), true,
+        values.add(new TemplateValue(INSTALLER, LanguageServerBundle.message("template.compare.part.installer"),
+                true, true,
                 serverValue(definition.getInstallerConfiguration()),
                 base != null ? nonNull(base.getInstallerConfiguration()) : null,
                 nonNull(template.getInstallerConfiguration())));

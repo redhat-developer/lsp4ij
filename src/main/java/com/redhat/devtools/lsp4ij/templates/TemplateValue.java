@@ -27,6 +27,8 @@ import org.jetbrains.annotations.Nullable;
  * @param name     the name of the value, as {@link ServerTemplateBase} hashes it, as {@code configuration}.
  * @param title    the name of the value, as the merge window titles it.
  * @param json     true for a JSON value, which is merged key by key, false for one which is merged whole.
+ * @param steps    true for an installer, whose JSON is a tree of steps, of which only the first of each
+ *                 {@code onSuccess} and {@code onFail} runs.
  * @param server   the value of the server.
  * @param base     the value of the base, or null for a server without a base, as one created before LSP4IJ 0.31.0.
  * @param template the value of the template now.
@@ -35,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 public record TemplateValue(@NotNull String name,
                             @NotNull @Nls String title,
                             boolean json,
+                            boolean steps,
                             @NotNull String server,
                             @Nullable String base,
                             @NotNull String template) {
@@ -81,7 +84,9 @@ public record TemplateValue(@NotNull String name,
     /**
      * Returns the value which the merge window shows on the side of the template: the template's value, or, for a
      * server without a base, which can't tell what the template changed since, a suggestion: the server's JSON with the
-     * keys of the template which it lacks, and the server's own value for a value which isn't JSON.
+     * keys of the template which it lacks, and the server's own value for a value which isn't JSON. An installer which
+     * lacks keys of the template's gets the whole installer of the template: the keys of its steps, added to those of
+     * the server, would keep the server's commands, and add steps which never run (#2894).
      *
      * @return the value of the template, or the suggestion to a server without a base.
      */
@@ -89,6 +94,10 @@ public record TemplateValue(@NotNull String name,
         if (base != null) {
             return template;
         }
-        return json ? TemplateMerge.withMissingKeys(server, template) : server;
+        if (!json) {
+            return server;
+        }
+        String suggestion = TemplateMerge.withMissingKeys(server, template);
+        return steps && !TemplateMerge.isSame(suggestion, server, true) ? template : suggestion;
     }
 }
