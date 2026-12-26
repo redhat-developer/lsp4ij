@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap;
 
 import com.google.gson.JsonParseException;
 import com.intellij.execution.ExecutionResult;
+import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.filters.HyperlinkInfo;
 import com.intellij.execution.process.BaseProcessHandler;
 import com.intellij.execution.process.ProcessEvent;
@@ -128,6 +129,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.jetbrains.annotations.PropertyKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1500,10 +1502,25 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (ui == null || content == null) {
             return false;
         }
-        RunContentManager.getInstance(getProject())
-                .toFrontRunContent(dapState.getEnvironment().getExecutor(), getSession().getRunContentDescriptor());
+        // By its process: the descriptor which the session gives is in no tool window since IntelliJ 2026.1 (#2916)
+        var runContentManager = RunContentManager.getInstance(getProject());
+        var executor = dapState.getEnvironment().getExecutor();
+        if (runContentManager.findContentDescriptor(executor, getProcessHandler()) == null) {
+            // Since IntelliJ 2026.1, a session which Run started is in the Debug tool window too
+            executor = DefaultDebugExecutor.getDebugExecutorInstance();
+        }
+        runContentManager.toFrontRunContent(executor, getProcessHandler());
         ui.selectAndFocus(content, true, true);
         return true;
+    }
+
+    /**
+     * Returns true if the "Installer" tab of the debug session is the selected one.
+     */
+    @TestOnly
+    boolean isInstallerTabSelected() {
+        Content content = installerContent;
+        return content != null && content.isSelected();
     }
 
     @Override
