@@ -19,7 +19,7 @@
       <li>Go to Symbol and Go to Class show the container of a symbol, list each symbol once, and find a qualified name, as <code>Point.distance</code>. A user-defined language server can leave them to another plugin</li>
       <li>The settings page of the language servers and the LSP Consoles have the same actions, in the same order, and ask before they delete a server. The tree of the LSP Consoles scrolls</li>
       <li>Signature help highlights no parameter when the argument at the caret matches none. Imports and exports open IntelliJ's own file chooser on every operating system</li>
-      <li>For plugin developers: the DAP API, <code>DebugAdapterDescriptorFactory</code> and <code>DefaultDebugAdapterDescriptor</code>, and <code>LanguageServerManager#getLanguageServers(PsiFile, Predicate, Predicate)</code> are stable, no longer experimental</li>
+      <li>For plugin developers: the DAP API, <code>DebugAdapterDescriptorFactory</code> and <code>DefaultDebugAdapterDescriptor</code>, <code>LanguageServerManager#getLanguageServers(PsiFile, Predicate, Predicate)</code>, <code>LSPInlineCompletionFeature</code> and <code>LSPCodeActionFeature#getDocumentation</code> are stable, no longer experimental</li>
     </ul>
 	See all the notes of 0.31.2 in the <a href="https://github.com/redhat-developer/lsp4ij/blob/main/docs/ReleaseNotes.md#0312">release notes</a>, and the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1">changelog</a>.
 
