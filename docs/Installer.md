@@ -145,11 +145,33 @@ The tasks take these values as `${name}`:
 | the `properties` of the installer         | each value as written, such as `${myDir}` for `"myDir": "$USER_HOME$/my-server"`                                                      |
 | `${output.dir}` and `${output.file.name}` | where a [download](#task-download) put the server, for the tasks that run after it                                                    |
 
-LSP4IJ replaces them in the `workingDir` of an `exec`, the `output.dir` of a `download`, the `command` of a
-`configureServer`, the values of a `setInput`, and, since LSP4IJ 0.30.3, each argument of the `command` of an `exec` and of
+LSP4IJ replaces them in the `workingDir` of an `exec` and of a `checkRuntime`, the `output.dir` of a `download`, the
+`file` of a `fileExists`, the `command` of a `configureServer`, the values of a `setInput`, and, since LSP4IJ 0.30.3, each argument of the `command` of an `exec` and of
 a `checkRuntime`. An earlier version replaces only `${server.command}` there, and only when it is the whole command, as in
 `"command": "${server.command}"`, which still gives the command of the server split into its arguments. A property is replaced with its value as written: its macros, such as
-`$USER_HOME$`, are expanded where the value is used.
+`$USER_HOME$`, are expanded where the value is used. The value can have other properties, as `"myDir": "${serverDist}/bin"`,
+since LSP4IJ 0.31.2: an earlier version replaces them or not, depending on their names. A property whose value leads
+back to itself, as `"serverDist": "${serverDist}/v2"`, isn't replaced: an installer which declares `serverDist` has no
+default of it.
+
+Since LSP4IJ 0.31.2, a task which takes a property that the installer doesn't have fails, and the console names the
+property and why it isn't replaced, as does the notification for a `download`, a `configureServer` or a `checkRuntime`,
+and for a `fileExists` of a `start`:
+
+* In a path, the `workingDir` of an `exec` or a `checkRuntime`, the `output.dir` of a `download` and the `file` of a
+  `fileExists`, any `${name}` which isn't replaced is an error, as a mistyped `${serverDst}`, or `${serverDist}` in an
+  installer without an `id`. So is a `${name` without its `}`, as in `${serverDist/bin`. An environment variable, as
+  `${HOME}`, is one too, as LSP4IJ doesn't replace it there: use `$USER_HOME$`. LSP4IJ 0.31.1 and earlier take it as
+  the name of a folder: a `download` or an `exec` creates it, or fails, as in `/` for an IDE started from the Dock, and
+  a `fileExists` looks for the file in it.
+* In the `command` of an `exec`, a `checkRuntime`, a `configureServer` or a `replaceTemplateCommand`, only
+  `${serverDist}` and the names which start with `server.`, `runtime.` or `output.` are errors, and in the last two also
+  a `${check.file}` that no `fileExists` found a file for. Other text in `${}` is the command's, as an environment
+  variable, or, in the command of the server, is replaced later, as `${port}` and `${input:id}`, so a mistyped
+  `${serverDst}` isn't found there. LSP4IJ 0.31.1 and earlier give the command the property as it is, except a
+  `checkRuntime`, which refuses these names other than `${serverDist}`.
+
+The values of a `setInput` aren't checked: the input gets a property which the installer doesn't have as it is.
 
 Use `${serverDist}` for the folder of the server, rather than a folder of `$USER_HOME$/.lsp4ij` that you write: an
 installer copied from another one then installs its server into the folder of its own `id`, and not into the folder of
@@ -536,8 +558,8 @@ Since LSP4IJ 0.30.3, the `checkRuntime` task checks that a runtime which the ser
 | `runtime`         | the name of the runtime, in the message                                                                                                                                            | the program of the command                                                       |
 | `url`             | the page which says how to install the runtime, which an action of the message, labelled with the name of the runtime, opens                                                       | none                                                                             |
 | `program`         | the name of the program of the runtime, as `"java"`, or an array of its names, as `["node", "nodejs"]`. The command takes `${runtime.program}`: the program of the server's command when it is one of them, as `/opt/node/bin/node` or `/usr/bin/nodejs`, so that the check runs the one which the server runs, and otherwise the first of them which the PATH of the server finds, as for an npm script which starts with `#!/usr/bin/env node`, or the first name if it finds none | none |
-| `command`         | the command which runs the runtime, as for an [exec](#task-exec): a string, an array, or either for each OS. `${server.command.program}` runs the program of the server's command. A command which is empty for the OS, or which has a property of LSP4IJ that the check doesn't have, as `${runtime.program}` without a `program`, is an error of the installer, which the message says | none                                                                             |
-| `workingDir`      | the directory where the command runs                                                                                                                                               | in a `start`, the directory where the server starts, and otherwise the project's |
+| `command`         | the command which runs the runtime, as for an [exec](#task-exec): a string, an array, or either for each OS. `${server.command.program}` runs the program of the server's command. A command which is empty for the OS, or which has a property of LSP4IJ that the check doesn't have, as `${runtime.program}` without a `program`, or, since LSP4IJ 0.31.2, `${serverDist}` in an installer without an `id`, is an error of the installer, which the message says | none                                                                             |
+| `workingDir`      | the directory where the command runs, with [properties](#properties) and macros. Since LSP4IJ 0.31.2, a property which the installer doesn't have is an error of the installer, which the message says | in a `start`, the directory where the server starts, and otherwise the project's |
 | `timeout`         | the time in milliseconds after which LSP4IJ stops the command, and the task fails, as for a runtime which hangs                                                                   | 30,000                                                                           |
 | `versionManagers` | for each version manager, `mise` and `asdf`, the name of the tool of the runtime, as asdf names Node.js `nodejs` where mise names it `node`                                      | none                                                                             |
 
@@ -648,7 +670,7 @@ clangd, as `clangd_19.1.2/`:
   found, as `$USER_HOME$/.lsp4ij/lsp/clangd/clangd_19.1.2/bin/clangd`, in the form of the `${output.dir}` of a download.
   Of several files that the globs match, it is the last in natural order, which compares the numbers in a name by their
   value, from the first segment on: `clangd_19.1.10/bin/clangd` after `clangd_19.1.2/bin/clangd`. A `fileExists` which
-  finds no file removes `${check.file}`.
+  finds no file, or whose `file` has a property which the installer doesn't have, removes `${check.file}`.
 
 When the check finds the server installed, the `run` doesn't run, so a server created from the template would keep the
 command of the template: a [replaceTemplateCommand](#task-replacetemplatecommand) in the `onSuccess` of the check gives
@@ -1045,8 +1067,9 @@ Used to set the server launch command:
 
 * `command`: the command, by OS and architecture, with the properties of the installer and of the tasks before it, as
   `${output.dir}` and `${output.file.name}` of a [download](#task-download), or `${check.file}` of a
-  [fileExists](#task-fileexists). A command with `${check.file}` that no `fileExists` found a file for is an error, and
-  the command of the server stays as it is.
+  [fileExists](#task-fileexists). A command with `${check.file}` that no `fileExists` found a file for, or with
+  `${serverDist}` or a `${server.…}`, `${runtime.…}` or `${output.…}` which the installer doesn't have (see
+  [Properties](#properties)), as `${output.dir}` without a download, is an error, and the command of the server stays as it is.
 
 ## Task replaceTemplateCommand
 

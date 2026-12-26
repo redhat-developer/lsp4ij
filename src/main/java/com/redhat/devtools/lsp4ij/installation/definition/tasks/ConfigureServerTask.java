@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -29,7 +30,8 @@ import java.util.logging.Level;
  * </pre>
  * <p>
  * A command with {@code ${check.file}} that no {@code fileExists} task found a file for is an error, and leaves the
- * command of the server as it is.
+ * command of the server as it is. So is one with another property of LSP4IJ which the installer doesn't have, as
+ * {@code ${output.dir}} without a download (#2869).
  */
 public class ConfigureServerTask extends InstallerTask {
 
@@ -52,8 +54,12 @@ public class ConfigureServerTask extends InstallerTask {
         try {
             String resolvedCommand = context.resolveValues(command);
             if (resolvedCommand.contains(CHECK_FILE)) {
-                context.printError("The server command '" + command + "' has " + CHECK_FILE
-                        + ", but no fileExists task found a file for it", true);
+                printCommandError(context, CHECK_FILE + ", but no fileExists task found a file for it");
+                return false;
+            }
+            String property = context.getUnresolvedPropertyOfCommand(command);
+            if (property != null) {
+                printCommandError(context, context.describeUnresolvedProperty(property));
                 return false;
             }
             // At INFO, as the line for the log of what the task did
@@ -68,6 +74,13 @@ public class ConfigureServerTask extends InstallerTask {
             context.printError("", e);
             return false;
         }
+    }
+
+    private void printCommandError(@NotNull InstallerContext context, @NotNull String what) {
+        String error = "The server command '" + command + "' has " + what;
+        context.printError(error);
+        // The notification shows it as HTML
+        context.addErrorMessage(StringUtil.escapeXmlEntities(error));
     }
 
 }
