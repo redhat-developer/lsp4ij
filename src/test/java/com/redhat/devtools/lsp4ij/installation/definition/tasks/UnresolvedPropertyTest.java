@@ -249,6 +249,35 @@ public class UnresolvedPropertyTest {
     }
 
     @Test
+    public void testPropertiesWhichAllHaveEachOtherStayAsTheyAre() {
+        // Each replacement of a property which has the others would make the text longer, until the memory is full
+        List<String> names = List.of("a", "b", "c", "d", "e", "f", "g", "h");
+        var context = context(null);
+        for (String name : names) {
+            context.putProperty(name, names.stream().filter(other -> !other.equals(name))
+                    .map(other -> "${" + other + "}").collect(Collectors.joining()));
+        }
+        context.putProperty("known", "value");
+
+        String resolved = context.resolveValues("${a}/${known}");
+
+        assertEquals("${a}/value".length(), resolved.length());
+        assertEquals("${a}/value", resolved);
+        assertEquals("${a}", context.getUnresolvedPropertyOfPath("${known}/${a}"));
+    }
+
+    @Test
+    public void testAChainOfPropertiesIsReplaced() {
+        var context = context(null);
+        for (int i = 0; i < 20; i++) {
+            context.putProperty("p" + i, "${p" + (i + 1) + "}/" + i);
+        }
+        context.putProperty("p20", "end");
+
+        assertEquals("end/19/18/17/16/15/14/13/12/11/10/9/8/7/6/5/4/3/2/1/0", context.resolveValues("${p0}"));
+    }
+
+    @Test
     public void testThePropertiesInTheCommandOfTheServerAreReplacedWhateverTheirNames() {
         Map<String, Object> properties = new LinkedHashMap<>();
         StringBuilder argument = new StringBuilder("values=");

@@ -63,6 +63,7 @@ import java.util.regex.Pattern;
 public class InstallerContext implements Reporter {
 
     private static final Pattern ANY_PROPERTY = Pattern.compile("\\$\\{[^}]*}");
+    private static final Pattern PROPERTY_NAME = Pattern.compile("\\$\\{([^{}]*)}");
     private static final Pattern LSP4IJ_PROPERTY = Pattern.compile("\\$\\{(?:serverDist|(?:server|runtime|output)\\.[^}]*)}");
 
     /**
@@ -539,38 +540,53 @@ public class InstallerContext implements Reporter {
 
     /**
      * Replaces the properties of this context in the given text, and those in their values, as {@code ${serverDist}} in
-     * the value of a property of the installer. A property which is in its own value stays there.
+     * the value of a property of the installer. A property whose value leads back to a property which is being replaced,
+     * as of two which have each other, stays as it is.
      *
      * @param unresolved the text.
      * @return the text with its properties replaced.
      */
     public @NotNull String resolveValues(@NotNull String unresolved){
-        return resolveValues(unresolved, Set.of(), true);
+        return Objects.requireNonNull(replaceProperties(unresolved, Set.of(), true));
     }
 
     /**
-     * @param resolving         the properties whose value the given text is part of, which it doesn't replace again.
+     * Replaces each property of the given text once: a value isn't searched again, as the text of properties which have
+     * each other would grow until the memory is full.
+     *
+     * @param resolving         the properties whose value the given text is part of.
      * @param withServerCommand false to leave out the command of the server, which isn't text of the installer.
+     * @return the text with its properties replaced, or null if it leads back to one of {@code resolving}.
      */
-    private @NotNull String resolveValues(@NotNull String unresolved, @NotNull Set<String> resolving,
-                                          boolean withServerCommand) {
-        String resolved = unresolved;
-        for (var key : getPropertyKeys()) {
+    private @Nullable String replaceProperties(@NotNull String text, @NotNull Set<String> resolving,
+                                               boolean withServerCommand) {
+        Matcher matcher = PROPERTY_NAME.matcher(text);
+        StringBuilder resolved = new StringBuilder();
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            if (resolving.contains(key)) {
+                return null;
+            }
             Object value = getProperty(key);
-            String property = "${" + key + "}";
-            if (value == null || resolving.contains(key) || !resolved.contains(property)) {
-                continue;
+            String replacement = null;
+            if (value != null) {
+                if (!withServerCommand
+                        && (key.equals(SERVER_COMMAND_PROPERTY) || key.equals(SERVER_COMMAND_PROGRAM_PROPERTY))) {
+                    replacement = "";
+                } else {
+                    Set<String> nested = new HashSet<>(resolving);
+                    nested.add(key);
+                    replacement = replaceProperties(value.toString(), nested, withServerCommand);
+                    if (replacement == null && !resolving.isEmpty()) {
+                        // The property of the text which the caller gave stays, rather than a part of its value
+                        return null;
+                    }
+                }
             }
-            if (!withServerCommand
-                    && (key.equals(SERVER_COMMAND_PROPERTY) || key.equals(SERVER_COMMAND_PROGRAM_PROPERTY))) {
-                resolved = resolved.replace(property, "");
-                continue;
-            }
-            Set<String> nested = new HashSet<>(resolving);
-            nested.add(key);
-            resolved = resolved.replace(property, resolveValues(value.toString(), nested, withServerCommand));
+            matcher.appendReplacement(resolved,
+                    Matcher.quoteReplacement(replacement != null ? replacement : matcher.group()));
         }
-        return resolved;
+        return matcher.appendTail(resolved).toString();
     }
 
     /**
@@ -600,7 +616,8 @@ public class InstallerContext implements Reporter {
      */
     @ApiStatus.Internal
     public @Nullable String getUnresolvedPropertyOfCommand(@NotNull String command) {
-        return findFirst(LSP4IJ_PROPERTY, resolveValues(command, Set.of(), false));
+        return findFirst(LSP4IJ_PROPERTY,
+                Objects.requireNonNull(replaceProperties(command, Set.of(), false)));
     }
 
     private static @Nullable String findFirst(@NotNull Pattern pattern, @NotNull String text) {
