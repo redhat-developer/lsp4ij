@@ -59,6 +59,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.tree.ui.DefaultTreeUI;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.UIUtil;
@@ -110,6 +111,7 @@ import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreeNode;
 import javax.swing.tree.TreePath;
 import java.awt.Component;
 import java.awt.datatransfer.DataFlavor;
@@ -242,6 +244,30 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         assertEquals(ActionUpdateThread.BGT,
                 actionByText(toolbarActions, "action.lsp.console.new.language.server.text").getActionUpdateThread());
         assertEquals(ActionUpdateThread.BGT, actionByText(toolbarActions, "language.server.action.import").getActionUpdateThread());
+    }
+
+    public void testARowIsMeasuredWithoutAnErrorOnceTheSettingsClosed() {
+        // As the tree does when it loses the focus after the settings closed: it still has the row, whose node has no
+        // page anymore (#2878)
+        var user = addUserDefined("Closed", "closed-ls --stdio", null);
+        Tree tree = configurable.getTree();
+        // The UI of the trees in the IDE, which the look and feel of the tests may not have
+        tree.setUI(new DefaultTreeUI());
+        configurable.reset();
+        selectDefinitions(user);
+        TreePath path = tree.getSelectionPath();
+        assertNotNull(path);
+        // The tree forgets the size of the row, as Swing makes it do when the tree leaves its window
+        ((DefaultTreeModel) tree.getModel()).nodeChanged((TreeNode) path.getLastPathComponent());
+
+        configurable.disposeUIResources();
+        configurable = null;
+
+        var node = (MasterDetailsComponent.MyNode) path.getLastPathComponent();
+        assertNull(node.getConfigurable());
+        assertNull(node.getLocationString());
+        // The renderer logs an exception rather than throwing it, and a logged error fails the test
+        assertNotNull(tree.getPathBounds(path));
     }
 
     public void testExportSingleAndMultipleSelectedAndExportAllUsingActionSuppliers() throws Exception {
