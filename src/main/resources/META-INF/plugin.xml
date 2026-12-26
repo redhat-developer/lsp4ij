@@ -41,6 +41,7 @@
       <li>Closing the settings after a click on a server in the list of the language servers or of the debug adapters no longer logs a <code>NullPointerException</code> (#2878)</li>
       <li>DAP: a debug run whose debug adapter isn't installed, and whose installer asks before it installs it, as those of Ruby Debug, Go Delve and debugpy do, ends as the question shows, rather than waiting for the answer with the Run button spinning and no Stop button. Its console says that the debug session doesn't start, with <code>Install and debug again</code>, which installs the debug adapter as <code>Install</code> in the question does, and once <code>Install</code> installed it, the debug configuration starts again. <code>Not now</code> shows no second balloon (#2866)</li>
       <li>The question before an installer with <code>"scope": "global"</code> installs its server has the question as its title, as <code>Install Ruby Debug?</code>, rather than <code>Ruby Debug needs to be installed</code>, with <code>Install it?</code> at the end of its text, which a collapsed balloon cut off (#2866)</li>
+      <li><code>Check Installation</code>, in the <code>Installer</code> tab of a language server or a debug adapter, says that the server is installed, or that its check failed, rather than that an installation completed successfully or failed (#2888)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1">changelog</a>.
 

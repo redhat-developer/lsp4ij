@@ -45,7 +45,7 @@ It should follow this structure:
 | Key                    | Value                                                                                                                                                           | Default                                                     |
 |------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------|
 | `id`                   | the name of the folder where the installer installs its server, `${serverDist}`, unless it declares `serverDist`, see [Properties](#properties) | none: no `${serverDist}` unless the installer declares it |
-| `name`                 | the name of the installation, in its console and its notifications, as "Installation of `name` completed successfully."                                         | `Untitled`                                                  |
+| `name`                 | the name of the installation, in its console and its notifications, as "Installation of `name` completed successfully." or "`name` is installed." after a check | `Untitled`                                                  |
 | `executeOnStartServer` | `true` checks the installation at the first start of the language server in each IDE session, not only at its first start ever                                  | `false`                                                     |
 | `properties`           | strings, numbers or booleans, which the tasks take as `${name}`, see [Properties](#properties)                                                                  | none                                                        |
 | `check`                | the task which checks that the server is installed                                                                                                              | none: the server counts as installed when it starts         |
@@ -181,10 +181,11 @@ The installer also runs on request:
 * `Reinstall`, in the same menus, runs the `run` without the `check`, as to get the latest version. On the settings page, both actions are available once pending edits to the selected server are applied.
 * The links of the `Installer` tab of the LSP console run the JSON of the tab: `Check Installation` the `check`,
   `Run Installation` the `run`, and `Check / Run Installation` the `check` and then the `run`, also when the check
-  passes. A link whose task the installer doesn't have runs nothing, and says that there is nothing to check or to
-  install. A JSON which is empty, isn't valid or isn't an object runs nothing either, and the console of the tab and a
-  notification say what is wrong with it. The `Installer` tab of the New Language Server dialog and of the settings
-  page has no links.
+  passes. A notification says how it ended: `Check Installation` installs nothing, and says that the server is installed
+  or that its check failed. A link whose task the installer doesn't have runs nothing, and says that there is nothing to
+  check or to install. A JSON which is empty, isn't valid or isn't an object runs nothing either, and the console of the
+  tab and a notification say what is wrong with it. The `Installer` tab of the New Language Server dialog and of the
+  settings page has no links.
 
 An installer without a `check` counts as installed, at the start of the language server and with `Install if Needed`,
 so only `Reinstall`, `Run Installation` and `Check / Run Installation` run its `run`.

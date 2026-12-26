@@ -124,7 +124,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         // A warning of a task, as a download which installed the fixed version of its 'url' (#1961)
         boolean hasWarning = context.getStatus().stream().anyMatch(item -> item.level() == Level.WARNING);
         var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                (hasError ? "Installation of <code>" + name + "</code> failed." : "Installation of <code>" + name + "</code> completed successfully."),
+                getNotificationTitle(name, context.getAction(), hasError),
                 message.html(),
                 hasError ? NotificationType.ERROR : hasWarning ? NotificationType.WARNING : NotificationType.INFORMATION);
         // The links of the messages of the tasks, as the documentation of a key of the installer, are actions, before
@@ -142,6 +142,20 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
             }
         }
         return notification;
+    }
+
+    /**
+     * Returns the title of the notification which says how the given action ended: Check Installation installs nothing,
+     * so it says whether the server is installed, not that an installation completed (#2888).
+     */
+    private static @NotNull String getNotificationTitle(@NotNull String name,
+                                                        @NotNull InstallerContext.InstallerAction action,
+                                                        boolean hasError) {
+        String code = "<code>" + name + "</code>";
+        if (action == InstallerContext.InstallerAction.CHECK) {
+            return hasError ? "The check of " + code + " failed." : code + " is installed.";
+        }
+        return "Installation of " + code + (hasError ? " failed." : " completed successfully.");
     }
 
     private static @NotNull String getMessage(@NotNull InstallerContext context) {
