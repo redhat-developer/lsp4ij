@@ -1,6 +1,9 @@
 {
   "id": "julia",
   "name": "Julia Language Server",
+  "language": "Julia",
+  "type": "LanguageServer.jl",
+  "description": "The Julia language server of the Julia extension of VS Code",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "julia -e \"using LanguageServer; runserver()\""

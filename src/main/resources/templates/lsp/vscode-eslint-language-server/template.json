@@ -1,6 +1,9 @@
 {
   "id": "vscode-eslint-language-server",
   "name": "ESLint Language Server",
+  "language": "JavaScript, TypeScript",
+  "type": "ESLint",
+  "description": "Lints JavaScript and TypeScript with ESLint, the language server of the ESLint extension of VS Code",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "node \"$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules/vscode-langservers-extracted/lib/eslint-language-server/eslintServer.js\" --stdio"

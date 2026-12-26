@@ -59,6 +59,10 @@ public abstract class ServerTemplate {
     public static final String DEFAULT_JSON_PROPERTY = "default";
     // The LSP4IJ release in which the values of the template last changed (#2589)
     public static final String LAST_CHANGED_JSON_PROPERTY = "lastChanged";
+    // What the Choose template popup shows of a template (#2762): its language, the name of its server and a
+    // description
+    public static final String TYPE_JSON_PROPERTY = "type";
+    public static final String DESCRIPTION_JSON_PROPERTY = "description";
 
     // Env
     public static final String ENV_JSON_PROPERTY = "env";
@@ -95,6 +99,9 @@ public abstract class ServerTemplate {
     private String installerConfiguration;
     private @Nullable String minLsp4ijVersion;
     private @Nullable String lastChanged;
+    private @Nullable String language;
+    private @Nullable String type;
+    private @Nullable String shortDescription;
     private List<ServerMapping> serverMappings;
     private boolean dev;
     private @NotNull List<String> problems = List.of();
@@ -269,6 +276,76 @@ public abstract class ServerTemplate {
     @ApiStatus.Internal
     public void setLastChanged(@Nullable String lastChanged) {
         this.lastChanged = lastChanged;
+    }
+
+    // ---------- What the Choose template popup shows (#2762)
+
+    /**
+     * Returns the languages of the template, as its {@code template.json} says them for the Choose template popup, as
+     * {@code "C, C++, Objective-C"}: the first column of its row, by which the popup sorts. Unlike the {@code language}
+     * of a mapping, it is only shown.
+     *
+     * @return the languages, or null for a template which doesn't say, whose row shows its name and its id.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getLanguage() {
+        return language;
+    }
+
+    /**
+     * Sets the languages of the template, which the Choose template popup shows ({@link #getLanguage()}).
+     *
+     * @param language the languages, or null.
+     */
+    @ApiStatus.Internal
+    public void setLanguage(@Nullable String language) {
+        this.language = language;
+    }
+
+    /**
+     * Returns the name of the server of the template, as its {@code template.json} says it for the Choose template
+     * popup, as {@code "Metals"} for the Scala language server: the second column of its row, which tells apart two
+     * templates of the same languages.
+     *
+     * @return the name of the server, or null for a template whose id already names it, as {@code gopls}.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getType() {
+        return type;
+    }
+
+    /**
+     * Sets the name of the server of the template, which the Choose template popup shows ({@link #getType()}).
+     *
+     * @param type the name of the server, or null.
+     */
+    @ApiStatus.Internal
+    public void setType(@Nullable String type) {
+        this.type = type;
+    }
+
+    /**
+     * Returns the description of the template, one sentence, as the {@code description} of its {@code template.json}
+     * says it, which the tooltip of its row in the Choose template popup shows. It isn't the description of a language
+     * server template, its instructions from a {@code README.md}, which the help button of the New Language Server
+     * dialog shows.
+     *
+     * @return the description, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getShortDescription() {
+        return shortDescription;
+    }
+
+    /**
+     * Sets the description of the template, which the tooltip of the Choose template popup shows
+     * ({@link #getShortDescription()}).
+     *
+     * @param shortDescription the description, or null.
+     */
+    @ApiStatus.Internal
+    public void setShortDescription(@Nullable String shortDescription) {
+        this.shortDescription = shortDescription;
     }
 
     // ---------- Commons Methods for installation

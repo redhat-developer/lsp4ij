@@ -1,6 +1,8 @@
 {
   "id": "svelte-language-server",
   "name": "Svelte Language Server",
+  "language": "Svelte",
+  "description": "The language server of Svelte, for .svelte files",
   "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "svelteserver.cmd --stdio",

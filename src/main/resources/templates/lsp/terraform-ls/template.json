@@ -1,6 +1,8 @@
 {
   "id": "terraform-ls",
   "name": "Terraform Language Server",
+  "language": "Terraform",
+  "description": "The language server of HashiCorp for Terraform",
   "lastChanged": "0.31.0",
   "expandConfiguration": true,
   "programArgs": {

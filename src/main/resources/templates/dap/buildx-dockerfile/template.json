@@ -1,6 +1,9 @@
 {
   "id": "buildx-dockerfile",
   "name": "Docker: Dockerfile Build Debugging",
+  "language": "Dockerfile",
+  "type": "Buildx",
+  "description": "Debugs the build of a Dockerfile with Docker Buildx",
   "lastChanged": "0.31.1",
   "launch": {
     "windows": "docker.exe buildx dap build",

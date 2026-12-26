@@ -1,0 +1,268 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.ui;
+
+import com.intellij.openapi.ui.popup.JBPopup;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.SimpleColoredComponent;
+import com.intellij.ui.speedSearch.ListWithFilter;
+import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
+import com.redhat.devtools.lsp4ij.dap.settings.ui.ChooseDebugServerTemplatePopupUI;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
+import com.redhat.devtools.lsp4ij.launching.ui.ChooseLanguageServerTemplatePopupUI;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI.Installation;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.JLabel;
+import javax.swing.JList;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.IntStream;
+
+import static com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI.getInstallation;
+
+/**
+ * The popup of Choose template... shows the languages of each template, the name of its server and its id in columns,
+ * sorted by the languages, with a tooltip and a search hint (#2762).
+ */
+public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
+
+    public void testEachRowShowsTheLanguagesTheServerAndTheIdInColumns() {
+        JList<LanguageServerTemplate> list = listOf(new ChooseLanguageServerTemplatePopupUI(template -> {}));
+        Row metals = row(list, "metals");
+        Row gopls = row(list, "gopls");
+        assertEquals(List.of("Scala", "Metals", "metals"), metals.fragments());
+        assertEquals("a template whose id names its server has no name of a server",
+                List.of("Go", "gopls"), gopls.fragments());
+        // The ids of both rows start at the same place, after the column of the names of the servers
+        int metalsId = metals.starts().get(2);
+        assertTrue("the id is after the language and the server: " + metals.starts(),
+                metalsId > metals.starts().get(1) && metals.starts().get(1) > metals.starts().get(0));
+        assertEquals("the ids are in one column", metalsId, (int) gopls.starts().get(1));
+        assertEquals("the servers are in one column", metals.starts().get(1),
+                row(list, "omnisharp-roslyn").starts().get(1));
+    }
+
+    public void testTheColumnsStayInPlaceWhenTheSearchHighlightsPartOfTheLanguages() {
+        JBPopup popup = new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        @SuppressWarnings("unchecked")
+        ListWithFilter<LanguageServerTemplate> filter =
+                UIUtil.findComponentOfType(popup.getContent(), ListWithFilter.class);
+        assertNotNull(filter);
+        JList<LanguageServerTemplate> list = filter.getList();
+        Row before = row(list, "metals");
+        filter.getSpeedSearch().type("Sca");
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        Row searched = row(list, "metals");
+        assertEquals("the search highlights where it matched the languages",
+                List.of("Sca", "la", "Metals", "metals"), searched.fragments());
+        assertTrue("the rest of the languages stays in their column: " + searched.starts(),
+                searched.starts().get(1) < before.starts().get(1));
+        assertEquals("the server starts where it did", before.starts().get(1), searched.starts().get(2));
+        assertEquals("the id starts where it did", before.starts().get(2), searched.starts().get(3));
+    }
+
+    public void testTheTemplatesAreSortedByTheirLanguagesIgnoringCase() {
+        List<String> languageServers = ids(listOf(new ChooseLanguageServerTemplatePopupUI(template -> {})));
+        List<String> debugAdapters = ids(listOf(new ChooseDebugServerTemplatePopupUI(template -> {})));
+        assertAdjacent(languageServers, "omnisharp-roslyn", "roslyn-language-server");
+        assertAdjacent(languageServers, "erlang-elp", "erlang-ls");
+        assertEquals("Apache Camel before CSS, as the case is ignored",
+                List.of("camel-lsp-server", "vscode-css-language-server"),
+                languageServers.stream()
+                        .filter(id -> id.equals("camel-lsp-server") || id.equals("vscode-css-language-server"))
+                        .toList());
+        assertTrue("netcoredbg (.NET), C#, is no longer last: " + debugAdapters,
+                debugAdapters.indexOf("netcoredbg") < debugAdapters.indexOf("python-debugpy"));
+    }
+
+    public void testATemplateWithoutLanguagesShowsItsNameAndItsIdAsBefore() {
+        LanguageServerTemplate described = template("described", "A Described Server", "Kotlin", null);
+        LanguageServerTemplate plain = template("plain", "Java Server of a Plugin", null, null);
+        JList<LanguageServerTemplate> list = listOf(new ChooseServerTemplatePopupUI<>("Choose",
+                List.of(described, plain), template -> {}));
+        assertEquals("sorted by its name, among the languages of the others", List.of("plain", "described"),
+                ids(list));
+        assertEquals(List.of("Java Server of a Plugin", " - ", "plain"), row(list, "plain").fragments());
+        assertEquals(List.of("Kotlin", "described"), row(list, "described").fragments());
+    }
+
+    public void testTheTooltipHasTheNameTheDescriptionTheFilesHowToInstallAndTheDocumentation() {
+        JList<LanguageServerTemplate> list = listOf(new ChooseLanguageServerTemplatePopupUI(template -> {}));
+        String tooltip = row(list, "metals").tooltip();
+        assertNotNull(tooltip);
+        assertTrue(tooltip, tooltip.contains("<b>Scala Language Server (Metals)</b>"));
+        assertTrue(tooltip, tooltip.contains("The Scala language server of Scalameta"));
+        assertTrue(tooltip, tooltip.contains("Files: *.scala, *.sbt, *.sc"));
+        assertTrue(tooltip, tooltip.contains("docs/user-defined-ls/metals.md"));
+        assertTrue("Metals has an installer: " + tooltip, tooltip.contains("LSP4IJ installs it if it is missing"));
+
+        String julia = row(list, "julia").tooltip();
+        assertNotNull(julia);
+        // As the tooltip escapes the text, its apostrophe too
+        assertTrue("the Julia language server has no installer: " + julia,
+                julia.contains(HtmlChunk.text("LSP4IJ doesn't install it: install it yourself").toString()));
+
+        String sourceKit = row(list, "sourcekit-lsp").tooltip();
+        assertNotNull(sourceKit);
+        assertTrue("the installer of SourceKit-LSP only sets its command: " + sourceKit,
+                sourceKit.contains("LSP4IJ finds and configures it: install it yourself"));
+
+        String clangd = row(list, "clangd").tooltip();
+        assertNotNull(clangd);
+        assertTrue("the many patterns of clangd are cut: " + clangd, clangd.contains(", …"));
+    }
+
+    public void testAnInstallerWhichOnlySetsTheCommandDoesntInstallTheServer() {
+        assertEquals(Installation.MANUAL, getInstallation(null));
+        assertEquals(Installation.MANUAL, getInstallation(" "));
+        assertEquals(Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"configureServer\": {\"command\": \"gdb -i dap\"}}}"));
+        assertEquals("a download which follows the command installs", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"configureServer\": {\"command\": \"x\","
+                        + " \"onFail\": {\"download\": {\"url\": \"https://example.org/x.zip\"}}}}}"));
+        assertEquals(Installation.INSTALLED,
+                getInstallation("{\"run\": {\"download\": {\"url\": \"https://example.org/x.zip\"}}}"));
+    }
+
+    public void testAnInstallerWhoseTasksInstallNothingDoesntInstallTheServer() {
+        assertEquals("without run, nothing installs it", Installation.MANUAL,
+                getInstallation("{\"check\": {\"exec\": {\"command\": \"x --version\"}}}"));
+        assertEquals(Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"showMessage\": {\"content\": \"Install x\"}}}"));
+        assertEquals("a check of the runtime, which the command follows", Installation.CONFIGURED,
+                getInstallation("{\"run\": {\"checkRuntime\": {\"name\": \"java\","
+                        + " \"onSuccess\": {\"configureServer\": {\"command\": \"java -jar x.jar\"}}}}}"));
+        assertEquals("a command which follows a check of the runtime installs", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"checkRuntime\": {\"name\": \"node\","
+                        + " \"onSuccess\": {\"exec\": {\"command\": \"npm install x\"}}}}}"));
+        assertEquals("a task of another plugin may install it", Installation.INSTALLED,
+                getInstallation("{\"run\": {\"installX\": {}}}"));
+    }
+
+    public void testTheBottomOfThePopupSaysToTypeAndHowManyTemplatesTheSearchFinds() {
+        JBPopup popup = new ChooseLanguageServerTemplatePopupUI(template -> {}).createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        assertTrue(texts(popup).toString(),
+                texts(popup).stream().anyMatch(text -> text.contains("Just type to search")));
+        @SuppressWarnings("unchecked")
+        ListWithFilter<LanguageServerTemplate> filter =
+                UIUtil.findComponentOfType(popup.getContent(), ListWithFilter.class);
+        assertNotNull(filter);
+        int all = filter.getList().getModel().getSize();
+        filter.getSpeedSearch().type("Erlang");
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertTrue(texts(popup).toString(),
+                texts(popup).stream().anyMatch(text -> text.contains("2 of " + all + " templates")));
+    }
+
+    public void testTheSearchFindsATemplateByItsLanguagesAndTheNameOfItsServer() {
+        var cSharp = ChooseItemPopupUISearchTest.search(getTestRootDisposable(),
+                new ChooseLanguageServerTemplatePopupUI(template -> {}), "C#", LanguageServerTemplate::getId);
+        assertTrue(cSharp.toString(), cSharp.containsAll(List.of("omnisharp-roslyn", "roslyn-language-server")));
+        assertEquals("the language of Harper, which its name doesn't say", List.of("harper-ls"),
+                ChooseItemPopupUISearchTest.search(getTestRootDisposable(),
+                        new ChooseLanguageServerTemplatePopupUI(template -> {}), "English",
+                        LanguageServerTemplate::getId));
+        assertEquals("the name of the server, which the name of the template doesn't say", List.of("julia"),
+                ChooseItemPopupUISearchTest.search(getTestRootDisposable(),
+                        new ChooseLanguageServerTemplatePopupUI(template -> {}), "LanguageServer.jl",
+                        LanguageServerTemplate::getId));
+        assertEquals(List.of("buildx-dockerfile"), ChooseItemPopupUISearchTest.search(getTestRootDisposable(),
+                new ChooseDebugServerTemplatePopupUI(template -> {}), "Buildx", DAPTemplate::getId));
+    }
+
+    private static @NotNull LanguageServerTemplate template(@NotNull String id,
+                                                            @NotNull String name,
+                                                            @Nullable String language,
+                                                            @Nullable String type) {
+        var template = new LanguageServerTemplate();
+        template.setId(id);
+        template.setName(name);
+        template.setLanguage(language);
+        template.setType(type);
+        return template;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> @NotNull JList<T> listOf(@NotNull ChooseItemPopupUI<T> ui) {
+        JBPopup popup = ui.createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        JList<T> list = UIUtil.findComponentOfType(popup.getContent(), JList.class);
+        assertNotNull("the popup has a list", list);
+        return list;
+    }
+
+    private static <T extends ServerTemplate> @NotNull List<String> ids(@NotNull JList<T> list) {
+        return IntStream.range(0, list.getModel().getSize())
+                .mapToObj(i -> list.getModel().getElementAt(i).getId())
+                .toList();
+    }
+
+    /**
+     * A row as the list rendered it: its texts, the x at which each starts, and its tooltip.
+     */
+    private record Row(@NotNull List<String> fragments, @NotNull List<Integer> starts, @Nullable String tooltip) {
+    }
+
+    /**
+     * Returns the row of the template of the given id, as the list renders it. The renderer is one component for all
+     * rows, so that what it shows is read before the next row is rendered.
+     */
+    private static <T extends ServerTemplate> @NotNull Row row(@NotNull JList<T> list, @NotNull String id) {
+        int index = ids(list).indexOf(id);
+        assertTrue(id + " is in the list", index >= 0);
+        Component component = list.getCellRenderer()
+                .getListCellRendererComponent(list, list.getModel().getElementAt(index), index, false, false);
+        assertInstanceOf(component, SimpleColoredComponent.class);
+        var row = (SimpleColoredComponent) component;
+        // Laid out as wide as the list could make it, so that each fragment has a place
+        row.setSize(new Dimension(2000, row.getPreferredSize().height));
+        List<String> fragments = new ArrayList<>();
+        for (var fragment = row.iterator(); fragment.hasNext(); ) {
+            fragments.add(fragment.next());
+        }
+        List<Integer> starts = IntStream.range(0, fragments.size())
+                .mapToObj(fragment -> IntStream.range(0, row.getWidth())
+                        .filter(x -> row.findFragmentAt(x) == fragment)
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError("fragment " + fragment + " of " + fragments)))
+                .toList();
+        return new Row(fragments, starts, row.getToolTipText());
+    }
+
+    private static void assertAdjacent(@NotNull List<String> ids, @NotNull String first, @NotNull String second) {
+        assertEquals(first + " and " + second + " stand together: " + ids, 1,
+                Math.abs(ids.indexOf(first) - ids.indexOf(second)));
+    }
+
+    /**
+     * Returns the texts of the labels of the given popup, as the text at its bottom.
+     */
+    private static @NotNull List<String> texts(@NotNull JBPopup popup) {
+        return UIUtil.findComponentsOfType(popup.getContent(), JLabel.class).stream()
+                .map(JLabel::getText)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+}

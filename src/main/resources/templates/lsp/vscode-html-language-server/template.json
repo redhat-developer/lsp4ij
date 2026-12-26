@@ -1,6 +1,9 @@
 {
   "id": "vscode-html-language-server",
   "name": "HTML Language Server",
+  "language": "HTML",
+  "type": "VS Code",
+  "description": "The HTML language server of Visual Studio Code",
   "lastChanged": "0.31.0",
   "dev": true,
   "programArgs": {

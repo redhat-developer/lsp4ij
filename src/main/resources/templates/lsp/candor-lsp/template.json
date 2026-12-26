@@ -1,6 +1,9 @@
 {
   "id": "candor-lsp",
   "name": "Candor Language Server",
+  "language": "Java, Kotlin, JS/TS, Rust, Swift",
+  "type": "Candor",
+  "description": "Shows the side effects of each function where the code is",
   "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "candor-lsp.cmd",

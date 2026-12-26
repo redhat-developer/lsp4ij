@@ -1,6 +1,9 @@
 {
   "id": "gdb",
   "name": "GDB",
+  "language": "C, C++, Ada, Fortran",
+  "type": "GDB",
+  "description": "The debug adapter of GDB, gdb --interpreter=dap",
   "lastChanged": "0.31.0",
   "launch": {
     "default": "gdb -i dap"

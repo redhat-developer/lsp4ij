@@ -1,6 +1,8 @@
 {
   "id": "perl-dap",
   "name": "Perl Debugging",
+  "language": "Perl",
+  "description": "The debug adapter of perl-lsp, for Perl",
   "lastChanged": "0.31.0",
   "launch": {
     "windows": "\"$USER_HOME$/.lsp4ij/dap/perl-dap/perl-dap.exe\"",

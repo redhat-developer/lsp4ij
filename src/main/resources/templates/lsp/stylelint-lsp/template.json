@@ -1,6 +1,9 @@
 {
   "id": "stylelint-lsp",
   "name": "Stylelint Language Server",
+  "language": "CSS, LESS, SCSS",
+  "type": "Stylelint",
+  "description": "Lints CSS, LESS and SCSS files with Stylelint",
   "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "stylelint-lsp.cmd --stdio",

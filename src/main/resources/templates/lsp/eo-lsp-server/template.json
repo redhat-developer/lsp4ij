@@ -1,6 +1,8 @@
 {
   "id": "eo-lsp-server",
   "name": "LSP Server for EOLANG",
+  "language": "EO",
+  "description": "The language server of EOLANG, the EO programming language",
   "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "eo-lsp-server.cmd --stdio",

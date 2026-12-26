@@ -1,6 +1,8 @@
 {
   "id": "docker-language-server",
   "name": "Docker Language Server",
+  "language": "Docker",
+  "description": "The language server of Docker, for Dockerfiles, Compose files and Bake files",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "docker-language-server start --stdio"

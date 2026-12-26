@@ -1,6 +1,8 @@
 {
   "id": "vue-js-language-server",
   "name": "Vue.js Language Server",
+  "language": "Vue.js",
+  "description": "The language server of Vue, from its Language Tools, for .vue files",
   "lastChanged": "0.31.0",
   "programArgs": {
     "windows": "vue-language-server.cmd --stdio",

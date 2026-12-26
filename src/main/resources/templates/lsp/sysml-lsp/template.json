@@ -1,6 +1,9 @@
 {
   "id": "sysml-lsp",
   "name": "SysML v2 Language Server",
+  "language": "SysML v2, KerML",
+  "type": "OpenSysML",
+  "description": "The OpenSysML language server of Open-MBEE, for SysML v2 and KerML",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "sysml-lsp --stdio",

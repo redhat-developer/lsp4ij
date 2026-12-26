@@ -1,0 +1,317 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat, Inc.
+ * Distributed under license by Red Hat, Inc. All rights reserved.
+ * This program is made available under the terms of the
+ * Eclipse Public License v2.0 which accompanies this distribution,
+ * and is available at https://www.eclipse.org/legal/epl-v20.html
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.ui;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.intellij.openapi.util.text.HtmlBuilder;
+import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.ui.SimpleColoredComponent;
+import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.speedSearch.SpeedSearchUtil;
+import com.intellij.util.ui.JBUI;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.JList;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/**
+ * The popup of Choose template..., of a language server or a debug adapter (#2762). Each row shows the languages of a
+ * template, the name of its server and its id, in three columns, sorted by the languages, so that the templates of a
+ * language stand together, rather than the name of the template, which says its language anywhere or not at all.
+ * The tooltip of a row has the name, the description, the files and the documentation of the template, and the bottom
+ * of the popup says that typing searches, and how many templates the search finds.
+ * <p>
+ * A template without {@code language}, as one of a plugin, shows its name and its id, as before, and is sorted by its
+ * name.
+ *
+ * @param <T> the kind of template.
+ */
+@ApiStatus.Internal
+public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends ChooseItemPopupUI<T> {
+
+    /**
+     * The space between two columns, unscaled.
+     */
+    private static final int COLUMN_GAP = 16;
+
+    /**
+     * The most files which the tooltip names: some templates have dozens of patterns.
+     */
+    private static final int TOOLTIP_FILES = 10;
+
+    private static final String RUN_JSON_PROPERTY = "run";
+    private static final String CONFIGURE_SERVER_JSON_PROPERTY = "configureServer";
+    private static final String ON_SUCCESS_JSON_PROPERTY = "onSuccess";
+    private static final String ON_FAIL_JSON_PROPERTY = "onFail";
+    // The tasks of LSP4IJ which install nothing: they check what the server needs, set its command or an input, start
+    // it, or tell the user something. The tasks which follow them may install it, as may a task of another plugin
+    private static final Set<String> NOT_INSTALLING_TASKS = Set.of(CONFIGURE_SERVER_JSON_PROPERTY, "showMessage",
+            "checkRuntime", "fileExists", "setInput", "replaceTemplateCommand", "initialize");
+
+    /**
+     * Where the columns of the name of the server and of the id start, for the font which they were measured in.
+     */
+    private record Columns(@NotNull Font font, int type, int id) {
+    }
+
+    /**
+     * The columns, measured for the font of the list when a row is first shown in it. Only the UI thread uses them.
+     */
+    private @Nullable Columns columns;
+
+    /**
+     * Creates the popup.
+     *
+     * @param title              the title of the popup.
+     * @param templates          the templates to choose from, in any order.
+     * @param onTemplateSelected called with the template that is chosen.
+     */
+    public ChooseServerTemplatePopupUI(@NotNull String title,
+                                       @NotNull List<T> templates,
+                                       @NotNull Consumer<T> onTemplateSelected) {
+        super(title,
+                sorted(templates),
+                ServerTemplate::getId,
+                ServerTemplate::getName,
+                ChooseServerTemplatePopupUI::getSearchTerms,
+                onTemplateSelected);
+    }
+
+    /**
+     * Returns the given templates sorted by their languages, else their names, ignoring case, then by the names of
+     * their servers and their ids.
+     */
+    private static <T extends ServerTemplate> @NotNull List<T> sorted(@NotNull List<T> templates) {
+        Function<T, String> sortKey = ChooseServerTemplatePopupUI::getSortKey;
+        Function<T, String> type = template -> Objects.requireNonNullElse(template.getType(), "");
+        Function<T, String> id = template -> Objects.requireNonNullElse(template.getId(), "");
+        return templates.stream()
+                .sorted(Comparator.comparing(sortKey, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(type, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(id))
+                .toList();
+    }
+
+    private static @NotNull String getSortKey(@NotNull ServerTemplate template) {
+        String language = getLanguage(template);
+        return language != null ? language : Objects.requireNonNullElse(template.getName(), "");
+    }
+
+    /**
+     * Returns the terms by which the search finds a template besides its name and its id: its languages, the name of
+     * its server and the terms of its mappings.
+     */
+    private static @NotNull Collection<String> getSearchTerms(@NotNull ServerTemplate template) {
+        return Stream.concat(Stream.of(template.getLanguage(), template.getType()),
+                        template.getMappingSearchTerms().stream())
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private static @Nullable String getLanguage(@NotNull ServerTemplate template) {
+        String language = template.getLanguage();
+        return language == null || language.isBlank() ? null : language;
+    }
+
+    @Override
+    protected void customizeRow(@NotNull SimpleColoredComponent row,
+                                @NotNull JList<? extends T> list,
+                                @NotNull T template,
+                                boolean selected) {
+        String language = getLanguage(template);
+        if (language == null) {
+            super.customizeRow(row, list, template, selected);
+            return;
+        }
+        // Each column is appended with what the search matched in it highlighted, rather than highlighted afterwards,
+        // which splits a fragment and leaves the padding of its column on the first part, so that the rest of the text
+        // would start in the next column
+        Columns columns = getColumns(list);
+        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, language, SimpleTextAttributes.REGULAR_ATTRIBUTES, selected,
+                row);
+        row.appendTextPadding(columns.type());
+        if (template.getType() != null) {
+            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, template.getType(),
+                    SimpleTextAttributes.REGULAR_ATTRIBUTES, selected, row);
+        }
+        row.appendTextPadding(columns.id());
+        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, Objects.requireNonNullElse(template.getId(), ""),
+                SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
+    }
+
+    /**
+     * Returns where the columns start: after the widest languages, and after the widest name of a server, for the font
+     * of the given list.
+     */
+    private @NotNull Columns getColumns(@NotNull JList<?> list) {
+        Font font = list.getFont();
+        Columns current = columns;
+        if (current == null || !current.font().equals(font)) {
+            FontMetrics metrics = list.getFontMetrics(font);
+            int gap = JBUI.scale(COLUMN_GAP);
+            int language = getWidth(metrics, ChooseServerTemplatePopupUI::getLanguage);
+            int type = getWidth(metrics, ServerTemplate::getType);
+            int typeColumn = language + gap;
+            current = new Columns(font, typeColumn, type > 0 ? typeColumn + type + gap : typeColumn);
+            columns = current;
+        }
+        return current;
+    }
+
+    private int getWidth(@NotNull FontMetrics metrics, @NotNull Function<ServerTemplate, String> text) {
+        return getItems().stream()
+                .map(text)
+                .filter(Objects::nonNull)
+                .mapToInt(metrics::stringWidth)
+                .max()
+                .orElse(0);
+    }
+
+    @Override
+    protected @Nullable String getToolTip(@NotNull T template) {
+        HtmlBuilder tooltip = new HtmlBuilder()
+                .append(HtmlChunk.text(Objects.requireNonNullElse(template.getName(), "")).bold());
+        String description = template.getShortDescription();
+        if (description != null && !description.isBlank()) {
+            tooltip.br().append(description);
+        }
+        List<String> files = getFiles(template);
+        if (!files.isEmpty()) {
+            String shown = files.stream().limit(TOOLTIP_FILES).collect(Collectors.joining(", "));
+            tooltip.br().append(LanguageServerBundle.message("choose.template.tooltip.files",
+                    files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
+        }
+        // How to install, as the template says it briefly: an installer which downloads or runs something installs
+        // the server; one which only sets the command, as those of SourceKit-LSP and GDB, finds the server which the
+        // user installs; without an installer the user does it all, as its page says
+        String installation = switch (getInstallation(template.getInstallerConfiguration())) {
+            case INSTALLED -> "choose.template.tooltip.installed";
+            case CONFIGURED -> "choose.template.tooltip.configured";
+            case MANUAL -> "choose.template.tooltip.manual";
+        };
+        tooltip.br().append(LanguageServerBundle.message(installation));
+        String url = template.getUrl();
+        if (url != null && !url.isBlank()) {
+            tooltip.br().append(HtmlChunk.text(url).wrapWith("i"));
+        }
+        return tooltip.wrapWithHtmlBody().toString();
+    }
+
+    /**
+     * What the installer of a template does to the server.
+     */
+    enum Installation {
+        /**
+         * It installs the server, with a task which downloads or runs something.
+         */
+        INSTALLED,
+        /**
+         * It installs nothing: it sets the command of the server, or checks what it needs, and the user installs it.
+         */
+        CONFIGURED,
+        /**
+         * The template has no installer, or one which runs nothing.
+         */
+        MANUAL
+    }
+
+    /**
+     * Returns what the given installer does to the server: it installs it if its {@code run}, or the {@code onSuccess}
+     * or {@code onFail} of one of its tasks, has a task which may install it, one other than those of LSP4IJ which
+     * install nothing, as {@code configureServer} and {@code checkRuntime}. Without {@code run}, nothing installs it:
+     * its {@code check} only checks, and its {@code start} only waits for it as the server starts.
+     *
+     * @param installerConfiguration the installer of a template, or null if it has none.
+     * @return what the installer does.
+     */
+    static @NotNull Installation getInstallation(@Nullable String installerConfiguration) {
+        if (installerConfiguration == null || installerConfiguration.isBlank()) {
+            return Installation.MANUAL;
+        }
+        try {
+            JsonElement installer = JsonParser.parseString(installerConfiguration);
+            JsonElement run = installer.isJsonObject() ? installer.getAsJsonObject().get(RUN_JSON_PROPERTY) : null;
+            if (run == null) {
+                return Installation.MANUAL;
+            }
+            return installs(run) ? Installation.INSTALLED : Installation.CONFIGURED;
+        } catch (JsonParseException e) {
+            // A bundled installer is valid JSON, which the tests check
+            return Installation.INSTALLED;
+        }
+    }
+
+    private static boolean installs(@NotNull JsonElement tasks) {
+        if (!tasks.isJsonObject()) {
+            return false;
+        }
+        for (var task : tasks.getAsJsonObject().entrySet()) {
+            JsonElement value = task.getValue();
+            if (ON_SUCCESS_JSON_PROPERTY.equals(task.getKey()) || ON_FAIL_JSON_PROPERTY.equals(task.getKey())) {
+                if (installs(value)) {
+                    return true;
+                }
+            } else if (value.isJsonObject()) {
+                if (!NOT_INSTALLING_TASKS.contains(task.getKey())) {
+                    return true;
+                }
+                // The tasks which follow it
+                JsonObject installsNothing = value.getAsJsonObject();
+                for (String next : List.of(ON_SUCCESS_JSON_PROPERTY, ON_FAIL_JSON_PROPERTY)) {
+                    if (installsNothing.has(next) && installs(installsNothing.get(next))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the files of the mappings of the given template: their file name patterns, else the names of their file
+     * types or their languages, each once.
+     */
+    private static @NotNull List<String> getFiles(@NotNull ServerTemplate template) {
+        return template.getAllMappings().stream()
+                .flatMap(mapping -> mapping.getFileNamePatterns() != null && !mapping.getFileNamePatterns().isEmpty()
+                        ? mapping.getFileNamePatterns().stream()
+                        : Stream.of(mapping.getFileType() != null ? mapping.getFileType() : mapping.getLanguage()))
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(file -> !file.isEmpty())
+                .distinct()
+                .toList();
+    }
+
+    @Override
+    protected @Nullable String getAdText(int shown, int total) {
+        return shown < total
+                ? LanguageServerBundle.message("choose.template.count", shown, total)
+                : LanguageServerBundle.message("choose.template.search.hint");
+    }
+}

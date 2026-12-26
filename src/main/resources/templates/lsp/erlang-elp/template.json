@@ -1,6 +1,9 @@
 {
   "id": "erlang-elp",
   "name": "Erlang Language Platform (ELP)",
+  "language": "Erlang",
+  "type": "ELP",
+  "description": "The Erlang Language Platform, the language server of WhatsApp for Erlang",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "elp server"

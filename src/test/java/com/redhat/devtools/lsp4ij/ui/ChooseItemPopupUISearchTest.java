@@ -10,6 +10,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.ui;
 
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -64,27 +65,31 @@ public class ChooseItemPopupUISearchTest extends BasePlatformTestCase {
                 item -> item.equals(groovy) ? List.of("objective-c") : List.of(),
                 item -> {});
 
-        assertEquals(List.of(go), search(popup, "go", Function.identity()));
-        assertEquals("a term is found", List.of(groovy), search(popup, "objective", Function.identity()));
+        assertEquals(List.of(go), search(getTestRootDisposable(), popup, "go", Function.identity()));
+        assertEquals("a term is found", List.of(groovy),
+                search(getTestRootDisposable(), popup, "objective", Function.identity()));
     }
 
     private @NotNull List<String> searchLanguageServers(@NotNull String text) {
-        return search(new ChooseLanguageServerTemplatePopupUI(template -> {}), text, LanguageServerTemplate::getId);
+        return search(getTestRootDisposable(), new ChooseLanguageServerTemplatePopupUI(template -> {}), text,
+                LanguageServerTemplate::getId);
     }
 
     private @NotNull List<String> searchDebugAdapters(@NotNull String text) {
-        return search(new ChooseDebugServerTemplatePopupUI(template -> {}), text, DAPTemplate::getId);
+        return search(getTestRootDisposable(), new ChooseDebugServerTemplatePopupUI(template -> {}), text,
+                DAPTemplate::getId);
     }
 
     /**
      * Types the given text in the search of the given popup, as the user does, and returns the ids of the items which
      * the list then shows.
      */
-    private <T> @NotNull List<String> search(@NotNull ChooseItemPopupUI<T> ui,
-                                             @NotNull String text,
-                                             @NotNull Function<T, String> id) {
+    static <T> @NotNull List<String> search(@NotNull Disposable parent,
+                                            @NotNull ChooseItemPopupUI<T> ui,
+                                            @NotNull String text,
+                                            @NotNull Function<T, String> id) {
         JBPopup popup = ui.createPopup();
-        Disposer.register(getTestRootDisposable(), popup);
+        Disposer.register(parent, popup);
         @SuppressWarnings("unchecked")
         ListWithFilter<T> filter = UIUtil.findComponentOfType(popup.getContent(), ListWithFilter.class);
         assertNotNull("the popup's list has a search", filter);

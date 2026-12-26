@@ -1,6 +1,8 @@
 {
   "id": "camel-lsp-server",
   "name": "Camel Language Server",
+  "language": "Apache Camel",
+  "description": "Completion and validation of Apache Camel routes in XML, Java, YAML and properties files",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "java -jar \"$USER_HOME$/.lsp4ij/lsp/camel-lsp-server/camel-lsp-server.jar\""

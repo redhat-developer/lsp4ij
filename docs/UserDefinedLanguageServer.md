@@ -578,8 +578,13 @@ the new one gets the name with a number, as `CSS Language Server (2)`.
 #### Default template
 The `Choose template...` link, next to `Template` in the New Language Server dialog, lists the default language server
 templates (located in the `templates/lsp` directory of the classpath), pre-filled with server name, command, mappings
-and potential configuration. Its search finds a template by its name, its id, or the languages, file types and file name
-patterns of its mappings: `swift` finds `SourceKit-LSP`, and `python` finds `basedpyright`.
+and potential configuration. Each row shows the languages of a template, the name of its server, as `Metals`, and its id,
+sorted by the languages, so that the two C# language servers stand together, and its tooltip has the name of the
+template, a description, its files, whether LSP4IJ installs the language server or only finds the one you install,
+and its page. Typing searches, as the
+bottom of the popup says: the search finds a template by its languages, the name of its server, its name, its id, or the
+languages, file types and file name patterns of its mappings: `swift` finds `SourceKit-LSP`, and `python` finds
+`basedpyright`.
 
 ![New Language Server with Default Template](./images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png)
 

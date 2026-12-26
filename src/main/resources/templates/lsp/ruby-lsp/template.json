@@ -1,6 +1,9 @@
 {
   "id": "ruby-lsp",
   "name": "Ruby LSP",
+  "language": "Ruby",
+  "type": "Ruby LSP",
+  "description": "The language server of Shopify for Ruby",
   "lastChanged": "0.31.0",
   "programArgs": {
     "default": "ruby-lsp"

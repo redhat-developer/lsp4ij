@@ -1,6 +1,8 @@
 {
   "id": "cpp_ls",
   "name": "Cpp Language Server",
+  "language": "C, C++, CUDA",
+  "description": "A language server for C, C++ and CUDA which needs no clangd, libclang or build system",
   "lastChanged": "0.31.0",
   "url": "https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/cpp-ls.md",
   "programArgs": {

@@ -1,6 +1,9 @@
 {
   "id": "go-delve",
   "name": "Go - Delve",
+  "language": "Go",
+  "type": "Delve",
+  "description": "The Go debugger Delve",
   "lastChanged": "0.31.0",
   "launch": {
     "default": "dlv dap"
