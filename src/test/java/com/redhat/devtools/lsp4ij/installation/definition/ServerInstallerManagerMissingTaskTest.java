@@ -13,9 +13,13 @@ package com.redhat.devtools.lsp4ij.installation.definition;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -26,7 +30,7 @@ import static com.redhat.devtools.lsp4ij.installation.definition.InstallerContex
 /**
  * The links of the Installer tab, Check Installation, Run Installation and Check / Run Installation, say that there is
  * nothing to do when the installer has no task for them, instead of doing nothing and saying that the installation
- * completed successfully (#1229).
+ * completed successfully (#1229). Else they say how what they ran ended: a check, or an installation (#2888).
  */
 public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase {
 
@@ -73,6 +77,46 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
         assertEquals(NotificationType.WARNING, notifications.get(0).getType());
         assertEquals("Nothing to check for <code>my-server</code>.", notifications.get(0).getTitle());
         assertEquals("The installer has no <code>check</code>.", notifications.get(0).getContent());
+    }
+
+    public void testCheckInstallationSaysWhetherTheServerIsInstalled() throws Exception {
+        Path server = Files.createFile(createTempDirectory().resolve("server"));
+
+        assertNotification(install(withTask("check", server), CHECK), NotificationType.INFORMATION,
+                "<code>my-server</code> is installed.");
+        assertNotification(install(WITH_CHECK_ONLY, CHECK), NotificationType.ERROR,
+                "The check of <code>my-server</code> failed.");
+    }
+
+    public void testRunInstallationSaysHowTheInstallationEnded() throws Exception {
+        Path server = Files.createFile(createTempDirectory().resolve("server"));
+
+        for (var action : List.of(RUN, CHECK_AND_RUN)) {
+            assertNotification(install(withTask("run", server), action), NotificationType.INFORMATION,
+                    "Installation of <code>my-server</code> completed successfully.");
+            assertNotification(install(WITH_RUN_ONLY, action), NotificationType.ERROR,
+                    "Installation of <code>my-server</code> failed.");
+        }
+    }
+
+    private static void assertNotification(@NotNull List<Notification> notifications,
+                                           @NotNull NotificationType type,
+                                           @NotNull String title) {
+        assertSize(1, notifications);
+        assertEquals(title, notifications.get(0).getTitle());
+        assertEquals(type, notifications.get(0).getType());
+    }
+
+    /**
+     * Returns an installer whose given task succeeds, as the given file exists.
+     */
+    private static @NotNull String withTask(@NotNull String task, @NotNull Path file) {
+        return "{\"name\": \"my-server\", \"" + task + "\": {\"fileExists\": {\"file\": \""
+                + FileUtil.toSystemIndependentName(file.toString()) + "\"}}}";
+    }
+
+    private @NotNull Path createTempDirectory() throws IOException {
+        return FileUtil.createTempDirectory(getTestName(true), null).toPath();
     }
 
     private static boolean hasTaskToExecute(@NotNull String json, @NotNull InstallerContext.InstallerAction action) {
