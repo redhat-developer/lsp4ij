@@ -27,10 +27,16 @@ import com.redhat.devtools.lsp4ij.ui.ChooseServerTemplatePopupUI.Installation;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -189,13 +195,118 @@ public class ChooseServerTemplatePopupUITest extends BasePlatformTestCase {
 
     public void testARowWhichTheSearchFindsOnlyByItsFilesShowsTheFileWhichItMatched() {
         JList<LanguageServerTemplate> list = searched("swift");
-        List<String> harper = row(list, "harper-ls").fragments();
-        int id = harper.indexOf("harper-ls");
-        assertTrue(harper.toString(), id >= 0);
-        assertEquals("after the id, the shortest file name pattern of Harper which the search matched: " + harper,
-                "*.swift", String.join("", harper.subList(id + 1, harper.size())).trim());
+        assertEquals("after the id, the shortest file name pattern of Harper which the search matched",
+                "*.swift", hint(row(list, "harper-ls"), "harper-ls"));
         assertFalse("a row which the search finds by its languages shows no file: " + row(list, "sourcekit-lsp"),
                 row(list, "sourcekit-lsp").fragments().stream().anyMatch(fragment -> fragment.contains("*.")));
+    }
+
+    public void testARowWhichTheSearchFindsOnlyByItsNameShowsTheName() {
+        // The search matches the first letters of the words of the name, which the row doesn't show
+        JList<LanguageServerTemplate> list = searched("css");
+        assertEquals("after the id, the name of OmniSharp, which the search matched",
+                "C# Language Server (OmniSharp)", hint(row(list, "omnisharp-roslyn"), "omnisharp-roslyn"));
+        assertNull("a row which shows what the search matched has no hint",
+                hint(row(list, "vscode-css-language-server"), "vscode-css-language-server"));
+    }
+
+    public void testTheHintsFitInThePopupAsItOpensWithoutAScrollBar() {
+        // As the popup opens: as wide as its rows, before there are any hints, which the room after the id is for
+        JScrollPane languageServers = searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}),
+                "swift");
+        assertEquals("*.swift", hint(row(list(languageServers), "harper-ls"), "harper-ls"));
+        assertHintsFit(languageServers, "swift");
+        // OmniSharp's name, shortened, with what the search matched in what it keeps highlighted
+        JScrollPane css = searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}), "css");
+        assertHintsFit(css, "css");
+        // After the id and the gap, the hint in several fragments: the matches, highlighted, and the rest
+        Row omniSharp = row(list(css), "omnisharp-roslyn");
+        assertTrue("the hint of OmniSharp is highlighted where the search matched it: " + omniSharp.fragments(),
+                omniSharp.fragments().size() > omniSharp.fragments().indexOf("omnisharp-roslyn") + 3);
+        // More templates than the list shows at once, with a vertical scroll bar
+        assertHintsFit(searchedAsItShows(new ChooseLanguageServerTemplatePopupUI(template -> {}), "c"), "c");
+        // The room which the popup opens with, after its widest row, fits these file name patterns of Perl and Python
+        // for c, whatever the font: without it, *.cpy doesn't fit
+        List<String> debugAdapters = assertHintsFit(
+                searchedAsItShows(new ChooseDebugServerTemplatePopupUI(template -> {}), "c"), "c");
+        assertTrue(debugAdapters.toString(), debugAdapters.containsAll(List.of("*.cgi", "*.cpy")));
+    }
+
+    /**
+     * Asserts that the list of the given scroll pane shows no horizontal scroll bar after the given search, and that
+     * each row fits in it, and returns the hints which it shows.
+     */
+    private <T extends ServerTemplate> @NotNull List<String> assertHintsFit(@NotNull JScrollPane scrollPane,
+                                                                           @NotNull String search) {
+        JList<T> list = list(scrollPane);
+        List<String> hints = ids(list).stream()
+                .map(id -> hint(row(list, id), id))
+                .filter(Objects::nonNull)
+                .toList();
+        assertFalse(search + " finds templates with hints", hints.isEmpty());
+        assertFalse("no horizontal scroll bar for the hints of " + search + ": " + hints,
+                scrollPane.getHorizontalScrollBar().isVisible());
+        // Left of the room of the vertical scroll bar, which the insets have on Windows and Linux
+        Insets insets = list.getInsets();
+        for (int i = 0; i < list.getModel().getSize(); i++) {
+            Component row = list.getCellRenderer().getListCellRendererComponent(list, list.getModel().getElementAt(i),
+                    i, false, false);
+            assertTrue("the row of " + list.getModel().getElementAt(i).getId() + " fits in the list",
+                    row.getPreferredSize().width <= list.getVisibleRect().width - insets.left - insets.right);
+        }
+        return hints;
+    }
+
+    /**
+     * Returns the hint of the given row: what it shows after the given id, which the highlighting of the search may
+     * split in several fragments, or null if nothing.
+     */
+    private static @Nullable String hint(@NotNull Row row, @NotNull String id) {
+        String text = String.join("", row.fragments());
+        int index = text.indexOf(id);
+        assertTrue(row.fragments().toString(), index >= 0);
+        String hint = text.substring(index + id.length()).trim();
+        return hint.isEmpty() ? null : hint;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> @NotNull JList<T> list(@NotNull JScrollPane scrollPane) {
+        return (JList<T>) scrollPane.getViewport().getView();
+    }
+
+    /**
+     * Returns the scroll pane of the list of the given popup after the given search, with the popup laid out as it
+     * shows: as wide as it opens, before the search, which doesn't make it wider.
+     */
+    private <T> @NotNull JScrollPane searchedAsItShows(@NotNull ChooseItemPopupUI<T> ui, @NotNull String text) {
+        JBPopup popup = ui.createPopup();
+        Disposer.register(getTestRootDisposable(), popup);
+        JComponent content = popup.getContent();
+        JPanel window = new JPanel(new BorderLayout());
+        window.add(content, BorderLayout.CENTER);
+        window.addNotify();
+        Disposer.register(getTestRootDisposable(), window::removeNotify);
+        window.setSize(content.getPreferredSize());
+        layOut(window);
+        @SuppressWarnings("unchecked")
+        ListWithFilter<T> filter = UIUtil.findComponentOfType(content, ListWithFilter.class);
+        assertNotNull(filter);
+        filter.getSpeedSearch().type(text);
+        filter.getSpeedSearch().update();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        layOut(window);
+        JScrollPane scrollPane = UIUtil.findComponentOfType(content, JScrollPane.class);
+        assertNotNull(scrollPane);
+        return scrollPane;
+    }
+
+    private static void layOut(@NotNull Component component) {
+        component.doLayout();
+        if (component instanceof Container container) {
+            for (Component child : container.getComponents()) {
+                layOut(child);
+            }
+        }
     }
 
     public void testWithoutASearchTheTemplatesAreInTheirOrderAgain() {

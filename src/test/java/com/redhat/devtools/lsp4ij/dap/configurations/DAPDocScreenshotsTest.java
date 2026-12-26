@@ -951,14 +951,13 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         list.setSelectedIndex(index);
         JPanel window = layOutPopup(content);
         list.ensureIndexIsVisible(index);
-        // At the right of the link, at its top, as ChooseItemPopupUI shows it, and left of the edge of the dialog
+        // At the right of the link, at its top, as ChooseItemPopupUI shows it, also if it reaches past the edge of the
+        // dialog, as its window does on the screen, rather than over the link
         Rectangle linkBounds = ui.link(debugAdapter
                 ? DAPBundle.message("new.debug.adapter.dialog.choose.template")
                 : LanguageServerBundle.message("new.language.server.dialog.choose.template"));
-        Rectangle bounds = new Rectangle(linkBounds.x + linkBounds.width, linkBounds.y, window.getWidth(),
-                window.getHeight());
-        bounds.x = Math.max(MARGIN, Math.min(bounds.x, ui.root().getWidth() - MARGIN - bounds.width));
-        return new Popup(window, bounds);
+        return new Popup(window, new Rectangle(linkBounds.x + linkBounds.width, linkBounds.y, window.getWidth(),
+                window.getHeight()));
     }
 
     /**
@@ -1154,10 +1153,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         Popup popup = null;
         if (shot.chooseTemplate) {
             popup = showChooseTemplate(ui, Objects.requireNonNull(templateId), debugAdapter);
-            // With the popup, which may reach below the crop, as its window does
+            // With the popup, which may reach below the crop, or past the right edge of the dialog, as its window does
             Rectangle bounds = new Rectangle(popup.bounds());
             bounds.grow(MARGIN, MARGIN);
-            crop = crop.union(bounds).intersection(new Rectangle(0, 0, root.getWidth(),
+            crop = crop.union(bounds).intersection(new Rectangle(0, 0,
+                    Math.max(root.getWidth(), bounds.x + bounds.width),
                     Math.max(root.getHeight(), bounds.y + bounds.height)));
         }
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui, popup);
