@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "id": {
-      "description": "The name of the folder where the installer installs its server, ${serverDist}: $USER_HOME$/.lsp4ij/lsp/<id> for a language server, $USER_HOME$/.lsp4ij/dap/<id> for a debug adapter, unless the installer declares serverDist in its properties. An id which isn't a letter, a digit or _ followed only by letters, digits, _, . and -, gives no ${serverDist}.",
+      "description": "The name of the folder where the installer installs its server, ${serverDist}: $USER_HOME$/.lsp4ij/lsp/<id> for a language server, $USER_HOME$/.lsp4ij/dap/<id> for a debug adapter, unless the installer declares serverDist in its properties. An id which isn't a letter, a digit or _ followed only by letters, digits, _, . and -, which ends with ., or which is a name that Windows reserves, as con or nul.server, gives no ${serverDist}.",
       "type": "string"
     },
     "name": {

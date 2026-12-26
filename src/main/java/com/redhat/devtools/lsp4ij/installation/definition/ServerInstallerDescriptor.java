@@ -74,8 +74,15 @@ public class ServerInstallerDescriptor {
      */
     public static final @NotNull String SERVER_DIST_PROPERTY = "serverDist";
 
-    // An id which is one folder name, so that the folder of the server is a folder of ~/.lsp4ij/lsp or ~/.lsp4ij/dap
-    private static final @NotNull Pattern SERVER_DIST_ID = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9._-]*");
+    // An id which is one folder name, so that the folder of the server is a folder of ~/.lsp4ij/lsp or ~/.lsp4ij/dap,
+    // and which doesn't end with a period, which Windows drops from a folder name (#2871)
+    private static final @NotNull Pattern SERVER_DIST_ID =
+            Pattern.compile("[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?");
+
+    // The names which Windows reserves for its devices, also with an extension, as nul.server, on every system, so that
+    // the author of an installer on macOS or Linux finds out too (#2871)
+    private static final @NotNull Pattern WINDOWS_RESERVED_NAME =
+            Pattern.compile("(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?", Pattern.CASE_INSENSITIVE);
 
     /**
      * What an installer installs, which says where it installs it by default, as {@code ${serverDist}} (#2699).
@@ -118,10 +125,11 @@ public class ServerInstallerDescriptor {
      * @param kind what the installer installs.
      * @param id   the {@code id} of the installer, or null if it has none.
      * @return the folder of the server, with the macro {@code $USER_HOME$}, or null when the id is missing or isn't one
-     * folder name, as {@code ../server}, so that the installer has no default {@code ${serverDist}}.
+     * folder name, as {@code ../server}, ends with a period, as {@code my-server.}, or is a name which Windows
+     * reserves, as {@code con} or {@code nul.server}, so that the installer has no default {@code ${serverDist}}.
      */
     public static @Nullable String getDefaultServerDist(@NotNull ServerKind kind, @Nullable String id) {
-        if (id == null || !SERVER_DIST_ID.matcher(id).matches()) {
+        if (id == null || !SERVER_DIST_ID.matcher(id).matches() || WINDOWS_RESERVED_NAME.matcher(id).matches()) {
             return null;
         }
         return "$USER_HOME$/.lsp4ij/" + kind.getFolder() + "/" + id;
