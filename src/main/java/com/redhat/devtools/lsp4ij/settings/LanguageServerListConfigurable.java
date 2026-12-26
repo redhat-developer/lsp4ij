@@ -87,6 +87,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.TestOnly;
 
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JEditorPane;
@@ -384,15 +385,15 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         if (fromPopup) {
             // Between the IDE and the project, which shares a language server in .lsp4ij/lsp (G21 of #2588)
             actions.add(Separator.create());
-            actions.add(new StoreAction("language.server.action.copy.to.project",
+            actions.add(new StoreAction("language.server.action.copy.to.project", AllIcons.Actions.Copy,
                     definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
                     definition -> LanguageServerStoreActions.copyToProject(project,
                             (UserDefinedLanguageServerDefinition) definition)));
-            actions.add(new StoreAction("language.server.action.move.to.project",
+            actions.add(new StoreAction("language.server.action.move.to.project", AllIcons.Actions.MoveToButton,
                     definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
                     definition -> LanguageServerStoreActions.moveToProject(project,
                             (UserDefinedLanguageServerDefinition) definition)));
-            actions.add(new StoreAction("language.server.action.move.to.ide",
+            actions.add(new StoreAction("language.server.action.move.to.ide", AllIcons.Actions.MoveToButton,
                     definition -> definition instanceof ProjectUserDefinedLanguageServerDefinition,
                     definition -> LanguageServerStoreActions.moveToIde(project,
                             (ProjectUserDefinedLanguageServerDefinition) definition)));
@@ -421,9 +422,10 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
         private final Function<LanguageServerDefinition, ? extends @Nullable LanguageServerDefinition> run;
 
         private StoreAction(@NotNull @PropertyKey(resourceBundle = LanguageServerBundle.BUNDLE) String key,
+                            @NotNull Icon icon,
                             @NotNull Predicate<LanguageServerDefinition> appliesTo,
                             @NotNull Function<LanguageServerDefinition, ? extends @Nullable LanguageServerDefinition> run) {
-            super(LanguageServerBundle.message(key), LanguageServerBundle.message(key + ".description"), null);
+            super(LanguageServerBundle.message(key), LanguageServerBundle.message(key + ".description"), icon);
             this.appliesTo = appliesTo;
             this.run = run;
         }
@@ -449,7 +451,11 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
             e.getPresentation().setVisible(applies);
             String reason = applies ? applyChangesFirstReason(isSingleSelectedNodeModified()) : null;
             e.getPresentation().setEnabled(applies && reason == null);
-            e.getPresentation().setDescription(reason != null ? reason : getTemplatePresentation().getDescription());
+            String description = reason != null ? reason : getTemplatePresentation().getDescription();
+            e.getPresentation().setDescription(description);
+            // The settings dialog has no status bar, which would show the description: the menu shows it as the tooltip
+            // of the action since IntelliJ 2026.2 (#2864)
+            e.getPresentation().putClientProperty(ActionUtil.TOOLTIP_TEXT, description);
         }
 
         @Override

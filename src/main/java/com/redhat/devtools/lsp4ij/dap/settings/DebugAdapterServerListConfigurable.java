@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.Separator;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.options.SearchableConfigurable;
@@ -318,16 +319,19 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
             actions.add(Separator.create());
             actions.add(new StoreAction(LanguageServerBundle.message("language.server.action.copy.to.project"),
                     DAPBundle.message("debug.adapter.action.copy.to.project.description"),
+                    AllIcons.Actions.Copy,
                     definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
                     definition -> DebugAdapterStoreActions.copyToProject(project,
                             (UserDefinedDebugAdapterServerDefinition) definition)));
             actions.add(new StoreAction(LanguageServerBundle.message("language.server.action.move.to.project"),
                     DAPBundle.message("debug.adapter.action.move.to.project.description"),
+                    AllIcons.Actions.MoveToButton,
                     definition -> isOfTheIde(definition) && ServerStoreChoice.canStoreIn(project),
                     definition -> DebugAdapterStoreActions.moveToProject(project,
                             (UserDefinedDebugAdapterServerDefinition) definition)));
             actions.add(new StoreAction(LanguageServerBundle.message("language.server.action.move.to.ide"),
                     DAPBundle.message("debug.adapter.action.move.to.ide.description"),
+                    AllIcons.Actions.MoveToButton,
                     definition -> definition instanceof ProjectUserDefinedDebugAdapterServerDefinition,
                     definition -> DebugAdapterStoreActions.moveToIde(project,
                             (ProjectUserDefinedDebugAdapterServerDefinition) definition)));
@@ -398,9 +402,10 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
 
         private StoreAction(@NotNull String text,
                             @NotNull String description,
+                            @NotNull Icon icon,
                             @NotNull Predicate<DebugAdapterServerDefinition> appliesTo,
                             @NotNull Function<DebugAdapterServerDefinition, ? extends @Nullable DebugAdapterServerDefinition> run) {
-            super(text, description, null);
+            super(text, description, icon);
             this.description = description;
             this.appliesTo = appliesTo;
             this.run = run;
@@ -430,9 +435,13 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
             e.getPresentation().setVisible(applies);
             boolean modified = applies && configurable.isModified();
             e.getPresentation().setEnabled(applies && !modified);
-            e.getPresentation().setDescription(modified
+            String shown = modified
                     ? LanguageServerBundle.message("language.server.action.apply.changes.first")
-                    : description);
+                    : description;
+            e.getPresentation().setDescription(shown);
+            // The settings dialog has no status bar, which would show the description: the menu shows it as the tooltip
+            // of the action since IntelliJ 2026.2 (#2864)
+            e.getPresentation().putClientProperty(ActionUtil.TOOLTIP_TEXT, shown);
         }
 
         @Override

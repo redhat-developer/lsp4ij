@@ -623,6 +623,9 @@ still find them, and their debug configurations, which the run configurations of
    the IDE, the debug configurations take back the ids of the IDE, which the run configurations of the other projects
    select. After a restart of the IDE, they keep the ids of the project.
 
+In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or why it is disabled (since LSP4IJ
+0.31.2).
+
 The environment variables go along on this machine, as the folder doesn't have them.
 
 `-` of a debug adapter of the project deletes its folder, which the local history keeps, for everybody who uses the
