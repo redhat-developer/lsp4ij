@@ -1,7 +1,7 @@
 {
   "id": "harper-ls",
   "name": "Harper Language Server",
-  "language": "English",
+  "language": "English grammar checker",
   "type": "Harper",
   "description": "An English grammar checker for the comments of code, Markdown and other text",
   "lastChanged": "0.31.0",
