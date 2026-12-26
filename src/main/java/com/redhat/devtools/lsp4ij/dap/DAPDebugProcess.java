@@ -1501,7 +1501,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             return false;
         }
         RunContentManager.getInstance(getProject())
-                .toFrontRunContent(dapState.getEnvironment().getExecutor(), getSession().getRunContentDescriptor());
+                .toFrontRunContent(dapState.getEnvironment().getExecutor(), getProcessHandler());
         ui.selectAndFocus(content, true, true);
         return true;
     }
