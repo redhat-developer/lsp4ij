@@ -30,6 +30,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -332,6 +334,40 @@ public class UnresolvedPropertyTest {
         assertEquals("${a}/value".length(), resolved.length());
         assertEquals("${a}/value", resolved);
         assertEquals("${a}", context.getUnresolvedPropertyOfPath("${known}/${a}"));
+    }
+
+    @Test
+    public void testAPropertyWhichSeveralValuesHaveIsReplacedOnce() {
+        // Each has the next one twice: 2^28 times the last one otherwise
+        var context = context(null);
+        for (int i = 0; i < 28; i++) {
+            context.putProperty("p" + i, "${p" + (i + 1) + "}${p" + (i + 1) + "}");
+        }
+        context.putProperty("p28", "");
+
+        Duration timeout = Duration.ofSeconds(5);
+        assertEquals("/end", assertTimeoutPreemptively(timeout, () -> context.resolveValues("${p0}/end")));
+        assertNull(assertTimeoutPreemptively(timeout, () -> context.getUnresolvedPropertyOfPath("${p0}")));
+    }
+
+    @Test
+    public void testAFileExistsOfAStartReportsThePropertyRatherThanTheMessageOfItsOnFail() throws IOException {
+        var failure = startFileExists(Map.of("showMessage",
+                Map.of("name", "Not installed", "content", "Install it")));
+        assertNotNull(failure);
+        assertEquals("The installer of My server has an error", failure.title());
+        assertTrue(failure.content().contains("its file &#39;" + TYPO + "/server&#39; has " + TYPO
+                + ", which the installer doesn&#39;t have"), failure.content());
+
+        // An onFail which passes lets the server start
+        Files.createFile(dir.resolve("server"));
+        assertNull(startFileExists(Map.of("fileExists", Map.of("file", dir + "/server"))));
+    }
+
+    private static @Nullable InstallerContext.StartFailure startFileExists(@NotNull Map<String, Object> onFail) {
+        return ServerInstallerManager.checkStart(load("my-server", "start", "fileExists",
+                        Map.of("file", TYPO + "/server", "onFail", onFail)), null, "server", null, null, null,
+                List::of);
     }
 
     @Test

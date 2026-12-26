@@ -155,7 +155,8 @@ back to itself, as `"serverDist": "${serverDist}/v2"`, isn't replaced: an instal
 default of it.
 
 Since LSP4IJ 0.31.2, a task which takes a property that the installer doesn't have fails, and the console names the
-property and why it isn't replaced, as does the notification for a `download`, a `configureServer` or a `checkRuntime`:
+property and why it isn't replaced, as does the notification for a `download`, a `configureServer` or a `checkRuntime`,
+and for a `fileExists` of a `start`:
 
 * In a path, the `workingDir` of an `exec` or a `checkRuntime`, the `output.dir` of a `download` and the `file` of a
   `fileExists`, any `${name}` which isn't replaced is an error, as a mistyped `${serverDst}`, or `${serverDist}` in an

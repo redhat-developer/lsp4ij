@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.NaturalComparator;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -24,6 +25,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
 import java.util.Comparator;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
@@ -76,7 +78,18 @@ public class FileExistsTask extends InstallerTask {
         String property = context.getUnresolvedPropertyOfPath(file);
         if (property != null) {
             // Not a file which is missing: the installer has to be fixed (#2868)
-            context.printError("The file '" + file + "' has " + context.describeUnresolvedProperty(property));
+            String error = "file '" + file + "' has " + context.describeUnresolvedProperty(property);
+            context.printError("The " + error);
+            if (context.getAction() == InstallerContext.InstallerAction.START) {
+                // The start says so, as for a checkRuntime, and not what the showMessage of an onFail says, as that the
+                // server isn't installed
+                context.setInstallerError(new InstallerContext.StartFailure(
+                        StringUtil.escapeXmlEntities("The installer of " + getServerInstallerDeclaration().getName()
+                                + " has an error"),
+                        "<p>Its check <i>" + StringUtil.escapeXmlEntities(getName() != null ? getName() : "fileExists")
+                                + "</i> can't run: its " + StringUtil.escapeXmlEntities(error) + ".</p>",
+                        List.of()));
+            }
             context.removeProperty(CHECK_FILE_PROPERTY);
             return false;
         }

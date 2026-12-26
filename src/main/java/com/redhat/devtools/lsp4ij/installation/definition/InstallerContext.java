@@ -549,7 +549,7 @@ public class InstallerContext implements Reporter {
      * @return the text with its properties replaced.
      */
     public @NotNull String resolveValues(@NotNull String unresolved){
-        return Objects.requireNonNull(replaceProperties(unresolved, Set.of(), true));
+        return Objects.requireNonNull(replaceProperties(unresolved, Set.of(), new HashMap<>(), true));
     }
 
     /**
@@ -557,11 +557,14 @@ public class InstallerContext implements Reporter {
      * each other would grow until the memory is full.
      *
      * @param resolving         the properties whose value the given text is part of.
+     * @param replaced          the values of the properties which were replaced already, each with its own properties
+     *                          replaced: a property which several values have is replaced only once, as properties
+     *                          which each have the next one twice would otherwise take twice as long each.
      * @param withServerCommand false to leave out the command of the server, which isn't text of the installer.
      * @return the text with its properties replaced, or null if it leads back to one of {@code resolving}.
      */
     private @Nullable String replaceProperties(@NotNull String text, @NotNull Set<String> resolving,
-                                               boolean withServerCommand) {
+                                               @NotNull Map<String, String> replaced, boolean withServerCommand) {
         Matcher matcher = PROPERTY_NAME.matcher(text);
         StringBuilder resolved = new StringBuilder();
         while (matcher.find()) {
@@ -575,13 +578,18 @@ public class InstallerContext implements Reporter {
                 if (!withServerCommand
                         && (key.equals(SERVER_COMMAND_PROPERTY) || key.equals(SERVER_COMMAND_PROGRAM_PROPERTY))) {
                     replacement = "";
+                } else if (replaced.containsKey(key)) {
+                    replacement = replaced.get(key);
                 } else {
                     Set<String> nested = new HashSet<>(resolving);
                     nested.add(key);
-                    replacement = replaceProperties(value.toString(), nested, withServerCommand);
+                    replacement = replaceProperties(value.toString(), nested, replaced, withServerCommand);
                     if (replacement == null && !resolving.isEmpty()) {
                         // The property of the text which the caller gave stays, rather than a part of its value
                         return null;
+                    }
+                    if (replacement != null) {
+                        replaced.put(key, replacement);
                     }
                 }
             }
@@ -621,7 +629,7 @@ public class InstallerContext implements Reporter {
     @ApiStatus.Internal
     public @Nullable String getUnresolvedPropertyOfCommand(@NotNull String command) {
         return findFirst(LSP4IJ_PROPERTY,
-                Objects.requireNonNull(replaceProperties(command, Set.of(), false)));
+                Objects.requireNonNull(replaceProperties(command, Set.of(), new HashMap<>(), false)));
     }
 
     /**
