@@ -17,13 +17,16 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.ColorUtil;
+import com.intellij.ui.Gray;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.ui.speedSearch.SpeedSearchUtil;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.ApiStatus;
@@ -57,7 +60,8 @@ import java.util.stream.StreamSupport;
  * template, the name of its server and its id, in three columns, sorted by the languages, so that the templates of a
  * language stand together, rather than the name of the template, which says its language anywhere or not at all.
  * The tooltip of a row has the name and the description of the template, and a table of its languages, its files and
- * how it is installed, and the bottom of the popup says that typing searches, and how many templates the search finds.
+ * how it is installed, with what the search matched highlighted, and the bottom of the popup says that typing searches,
+ * and how many templates the search finds.
  * <p>
  * A template without {@code language}, as one of a plugin, shows its name and its id, as before, and is sorted by its
  * name.
@@ -97,6 +101,11 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
      * The space between a label of the tooltip and its value, and above the table of the tooltip, unscaled.
      */
     private static final int TOOLTIP_LABEL_GAP = 8;
+
+    /**
+     * The color of the text which the search matched, on the background of a match, as SimpleColoredComponent has it.
+     */
+    private static final JBColor MATCH_FOREGROUND = new JBColor(Gray._50, Gray._0);
 
     private static final String RUN_JSON_PROPERTY = "run";
     private static final String CONFIGURE_SERVER_JSON_PROPERTY = "configureServer";
@@ -285,18 +294,72 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         row.append(HINT_GAP, SimpleTextAttributes.GRAY_ATTRIBUTES);
         // The matches in the whole hint, which the search may no longer match once it is shortened, as "css" in
         // "C# Language Ser…", in the part which the row keeps
-        SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
-        Iterable<TextRange> matches = search != null ? search.matchingFragments(hint) : null;
+        List<TextRange> matches = getMatches(list, hint);
         if (matches == null) {
             row.append(shown.text(), SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES);
             return;
         }
-        List<TextRange> kept = StreamSupport.stream(matches.spliterator(), false)
+        List<TextRange> kept = matches.stream()
                 .filter(match -> match.getStartOffset() < shown.kept())
                 .map(match -> new TextRange(match.getStartOffset(), Math.min(match.getEndOffset(), shown.kept())))
                 .toList();
         SpeedSearchUtil.appendSpeedSearchColoredFragments(row, shown.text(), kept,
                 SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES, selected);
+    }
+
+    /**
+     * Returns what the search of the given list matches in the given text, or null if it doesn't match it, or without a
+     * search. If the text has the search as it is typed, that is it, rather than the parts of the text which have its
+     * letters: {@code c++} matches the {@code C++} of {@code C, C++, CUDA}, not its first {@code C} and the {@code ++}
+     * after the second (#2887).
+     */
+    private static @Nullable List<TextRange> getMatches(@NotNull JList<?> list, @NotNull String text) {
+        SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
+        Iterable<TextRange> fragments = search != null ? search.matchingFragments(text) : null;
+        if (fragments == null) {
+            return null;
+        }
+        List<TextRange> matches = StreamSupport.stream(fragments.spliterator(), false).toList();
+        String typed = Objects.requireNonNullElse(search.getEnteredPrefix(), "").trim();
+        int start = matches.size() > 1 && !typed.isEmpty() ? StringUtil.indexOfIgnoreCase(text, typed, 0) : -1;
+        return start >= 0 ? List.of(TextRange.from(start, typed.length())) : matches;
+    }
+
+    /**
+     * Appends the given text to the given row, with what the search matched in it highlighted.
+     */
+    private static void appendWithMatches(@NotNull SimpleColoredComponent row,
+                                          @NotNull JList<?> list,
+                                          @NotNull String text,
+                                          @NotNull SimpleTextAttributes attributes,
+                                          boolean selected) {
+        List<TextRange> matches = getMatches(list, text);
+        if (matches == null) {
+            row.append(text, attributes);
+        } else {
+            SpeedSearchUtil.appendSpeedSearchColoredFragments(row, text, matches, attributes, selected);
+        }
+    }
+
+    /**
+     * Returns the given text for the tooltip, with what the search matched in it highlighted, in the colors in which a
+     * row highlights it.
+     */
+    private static @NotNull HtmlChunk withMatches(@NotNull JList<?> list, @NotNull String text) {
+        List<TextRange> matches = getMatches(list, text);
+        if (matches == null) {
+            return HtmlChunk.text(text);
+        }
+        HtmlBuilder highlighted = new HtmlBuilder();
+        int end = 0;
+        for (TextRange match : matches) {
+            highlighted.append(text.substring(end, match.getStartOffset()))
+                    .append(HtmlChunk.text(match.substring(text)).wrapWith(HtmlChunk.tag("span")
+                            .style("background-color: #" + ColorUtil.toHex(UIUtil.getSearchMatchGradientStartColor())
+                                    + "; color: #" + ColorUtil.toHex(MATCH_FOREGROUND))));
+            end = match.getEndOffset();
+        }
+        return highlighted.append(text.substring(end)).toFragment();
     }
 
     /**
@@ -354,16 +417,14 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         // which splits a fragment and leaves the padding of its column on the first part, so that the rest of the text
         // would start in the next column
         Columns columns = getColumns(list);
-        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, language, SimpleTextAttributes.REGULAR_ATTRIBUTES, selected,
-                row);
+        appendWithMatches(row, list, language, SimpleTextAttributes.REGULAR_ATTRIBUTES, selected);
         row.appendTextPadding(columns.type());
         if (template.getType() != null) {
-            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, template.getType(),
-                    SimpleTextAttributes.REGULAR_ATTRIBUTES, selected, row);
+            appendWithMatches(row, list, template.getType(), SimpleTextAttributes.REGULAR_ATTRIBUTES, selected);
         }
         row.appendTextPadding(columns.id());
-        SpeedSearchUtil.appendFragmentsForSpeedSearch(list, Objects.requireNonNullElse(template.getId(), ""),
-                SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
+        appendWithMatches(row, list, Objects.requireNonNullElse(template.getId(), ""),
+                SimpleTextAttributes.GRAY_ATTRIBUTES, selected);
         // Why the search finds a template whose columns it doesn't match, as Harper by "*.swift"
         String hint = getHint(list, template, language);
         if (hint != null) {
@@ -415,12 +476,13 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     }
 
     @Override
-    protected @Nullable String getToolTip(@NotNull T template) {
+    protected @Nullable String getToolTip(@NotNull JList<? extends T> list, @NotNull T template) {
         // The name and the description above a table with a label before each value, so that the values start in one
         // column, of one width for every template (#2875). Not the page of the template, which the tooltip can't open:
         // the dialog has a link to it once the template is chosen
         List<HtmlChunk> rows = new ArrayList<>();
-        rows.add(spanning(HtmlChunk.text(Objects.requireNonNullElse(template.getName(), "")).bold(), 0));
+        rows.add(spanning(withMatches(list, Objects.requireNonNullElse(template.getName(), ""))
+                .wrapWith(HtmlChunk.tag("b")), 0));
         String description = template.getShortDescription();
         if (description != null && !description.isBlank()) {
             rows.add(spanning(HtmlChunk.text(description), 0));
@@ -429,13 +491,23 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         Map<String, HtmlChunk> values = new LinkedHashMap<>();
         String language = template.getLanguage();
         if (language != null && !language.isBlank()) {
-            values.put("choose.template.tooltip.languages", HtmlChunk.text(language));
+            values.put("choose.template.tooltip.languages", withMatches(list, language));
         }
         List<String> files = getFiles(template);
         if (!files.isEmpty()) {
-            String shown = files.stream().limit(TOOLTIP_FILES).collect(Collectors.joining(", "));
-            values.put("choose.template.tooltip.files",
-                    HtmlChunk.text(files.size() > TOOLTIP_FILES ? shown + ", …" : shown));
+            // Those which the search matched first, as *.swift, which isn't among the first files of Harper, and of
+            // those the shortest, which the row shows as its hint (#2887)
+            Predicate<String> matched = file -> getMatches(list, file) != null;
+            HtmlBuilder shown = new HtmlBuilder().appendWithSeparators(HtmlChunk.text(", "),
+                    Stream.concat(files.stream().filter(matched).sorted(Comparator.comparingInt(String::length)),
+                                    files.stream().filter(matched.negate()))
+                            .limit(TOOLTIP_FILES)
+                            .map(file -> withMatches(list, file))
+                            .toList());
+            if (files.size() > TOOLTIP_FILES) {
+                shown.append(", …");
+            }
+            values.put("choose.template.tooltip.files", shown.toFragment());
         }
         // How to install, as the template says it briefly: an installer which downloads or runs something installs
         // the server; one which only sets the command, as those of SourceKit-LSP and GDB, finds the server which the

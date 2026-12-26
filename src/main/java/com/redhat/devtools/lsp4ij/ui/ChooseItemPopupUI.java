@@ -131,7 +131,7 @@ public class ChooseItemPopupUI<T> {
                     @Override
                     protected void customizeCellRenderer(@NotNull JList<? extends T> list, T value, int index, boolean selected, boolean hasFocus) {
                         customizeRow(this, list, value, selected);
-                        setToolTipText(getToolTip(value));
+                        setToolTipText(getToolTip(list, value));
                     }
                 })
                 .setTitle(title)
@@ -232,11 +232,12 @@ public class ChooseItemPopupUI<T> {
     /**
      * Returns the tooltip of the row of the given item, none by default.
      *
+     * @param list the list of the popup, whose search the tooltip can show.
      * @param item the item of the row.
      * @return the tooltip, in HTML, or null for none.
      */
     @ApiStatus.Internal
-    protected @Nullable String getToolTip(@NotNull T item) {
+    protected @Nullable String getToolTip(@NotNull JList<? extends T> list, @NotNull T item) {
         return null;
     }
 

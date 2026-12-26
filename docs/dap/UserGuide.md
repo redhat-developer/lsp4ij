@@ -1473,7 +1473,8 @@ of its mappings: `rust` finds `CodeLLDB`. The search shows first the templates w
 then those which have it among their languages, then those of whose languages it finds a part, then those whose server,
 name or id it finds, and last those which it finds only by their mappings. A row whose columns don't show what the
 search matched shows it after the id: the name of the template, else a file name pattern, as `*.cgi` for `c`, else a
-file type or a language, shortened with `…` if the popup is too narrow for it. Enter chooses the first one.
+file type or a language, shortened with `…` if the popup is too narrow for it. The tooltip highlights what the search
+matched too, and shows the files which it matched first. Enter chooses the first one.
 
 ### Custom template
 
