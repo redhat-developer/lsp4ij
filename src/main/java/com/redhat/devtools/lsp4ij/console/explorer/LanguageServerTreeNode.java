@@ -13,16 +13,19 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.eclipse.lsp4j.ServerInfo;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -388,12 +391,39 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         if (error != null && error.getMessage() != null) {
             sb.append("<br/><b>Error:</b> ").append(escapeHtml(error.getMessage()));
         }
+        var update = getUpdate();
+        if (update != null) {
+            sb.append("<br/>").append(escapeHtml(LanguageServerBundle.message(
+                    "lsp.console.explorer.update.available.tooltip", update.latest(), update.installed())));
+        }
         sb.append("</html>");
         return sb.toString();
     }
 
     public @Nullable String getToolTipText() {
         return getToolTipText(null);
+    }
+
+    /**
+     * Returns the text which says that a newer release of what the installer of the language server downloaded is
+     * available, as "Update available: 0.17.1", or null if there is none (#2835).
+     *
+     * @return the text of the newer release, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getUpdateText() {
+        var update = getUpdate();
+        return update != null ? LanguageServerBundle.message("lsp.console.explorer.update.available", update.latest())
+                : null;
+    }
+
+    private @Nullable InstalledReleases.Update getUpdate() {
+        String id = serverDefinition.getId();
+        if (id == null || ApplicationManager.getApplication() == null) {
+            // Without an application, as in a unit test of the renderer, nothing was installed
+            return null;
+        }
+        return InstalledReleases.getInstance().getUpdate(InstalledReleases.languageServerKey(id));
     }
 
     private @Nullable Throwable findFirstError() {

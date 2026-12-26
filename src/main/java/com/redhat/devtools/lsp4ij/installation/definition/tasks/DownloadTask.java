@@ -28,6 +28,7 @@ import com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcher;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -250,6 +251,13 @@ public class DownloadTask extends InstallerTask {
                 }
             }
             context.addInfoMessage("Server has been downloaded correctly in '" + outputDir.toString() + "'");
+            // What was installed, for the check of a newer release (#2835): a download of its 'url' only, and a release
+            // which isn't known, as the 'url' of a fallback, leave nothing to compare, and the server shows no update
+            String lookup = assetFetcherInfo != null
+                    ? assetFetcherInfo.assetFetcher().getLookup(assetFetcherInfo.releaseMatcher(),
+                    assetFetcherInfo.assetMatcher()) : null;
+            context.addDownloadedRelease(new InstallerContext.DownloadedRelease(lookup,
+                    lookup != null ? found.release() : null));
             if (found.fallback()) {
                 // Not only a line of the output: the fixed version of the 'url' may be much older than the latest
                 // release, and nothing else would say that it was installed instead (#1961)
@@ -342,15 +350,16 @@ public class DownloadTask extends InstallerTask {
 
     private @NotNull DownloadUrl getDownloadUrl(@NotNull InstallerContext context) {
         if (assetFetcherInfo == null) {
-            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "", false);
+            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "", false, null);
         }
         AssetFetcher assetFetcher = assetFetcherInfo.assetFetcher();
         var reporter = new FailureReasonsReporter(context, new ArrayList<>());
-        String url = assetFetcher.getDownloadUrl(assetFetcherInfo.releaseMatcher(),
+        AssetFetcher.FoundAsset asset = assetFetcher.findAsset(assetFetcherInfo.releaseMatcher(),
                 assetFetcherInfo.assetMatcher(),
                 reporter);
+        String url = asset != null ? asset.downloadUrl() : null;
         if (url != null) {
-            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "", false);
+            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "", false, asset.release());
         }
         if (assetFetcher instanceof GitHubAssetFetcher github) {
             // The latest release, which GitHub serves without its API, rather than the fixed 'url', which may be much
@@ -360,7 +369,7 @@ public class DownloadTask extends InstallerTask {
                     reporter);
             if (url != null) {
                 return new DownloadUrl(url, github.getSource(), List.copyOf(reporter.failureReasons()), false, "",
-                        true);
+                        true, null);
             }
         }
         context.print("Cannot retrieve url from 'github/asset', 'maven', fallback to the 'url' JSON property");
@@ -369,7 +378,7 @@ public class DownloadTask extends InstallerTask {
                 assetFetcher.getSource(),
                 downloadUrl != null ? SecretRedactor.redact(downloadUrl) : "none");
         return new DownloadUrl(downloadUrl, "its 'url', since its 'github' or 'maven' gave none",
-                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource(), false);
+                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource(), false, null);
     }
 
     /**
@@ -383,13 +392,16 @@ public class DownloadTask extends InstallerTask {
      * @param lookup         where the asset fetcher which gave no URL looked, for the warning of a fallback.
      * @param withoutApi     true if the URL is that of the asset of the latest release on GitHub, as the GitHub API
      *                       gave no releases.
+     * @param release        the release of the asset which the asset fetcher found, as the tag of a GitHub release,
+     *                       or null if the URL comes from elsewhere, or the fetcher doesn't know it.
      */
     private record DownloadUrl(@Nullable String url,
                                @NotNull String source,
                                @NotNull List<String> failureReasons,
                                boolean fallback,
                                @NotNull String lookup,
-                               boolean withoutApi) {
+                               boolean withoutApi,
+                               @Nullable String release) {
     }
 
     /**
@@ -421,6 +433,17 @@ public class DownloadTask extends InstallerTask {
         public void checkCanceled() {
             context.checkCanceled();
         }
+    }
+
+    /**
+     * Returns how this task looks up what it downloads, which the check for a newer release looks up again (#2835),
+     * or null if it downloads its {@code url} only.
+     *
+     * @return how this task looks up what it downloads, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable AssetFetcherInfo getAssetFetcherInfo() {
+        return assetFetcherInfo;
     }
 
     public record AssetFetcherInfo(@NotNull AssetFetcher assetFetcher,

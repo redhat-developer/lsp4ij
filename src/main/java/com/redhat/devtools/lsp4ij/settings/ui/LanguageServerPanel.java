@@ -45,6 +45,7 @@ import com.redhat.devtools.lsp4ij.features.workspaceFolder.ConfigurableWorkspace
 import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -443,6 +444,19 @@ public class LanguageServerPanel implements Disposable {
     public void setCommandLineUpdater(@Nullable CommandLineUpdater commandLineUpdater) {
         if (installerPanel != null) {
             this.installerPanel.setCommandLineUpdater(commandLineUpdater);
+        }
+    }
+
+    /**
+     * Sets the language server whose installer the Installer tab runs, which shows when a newer release of what it
+     * downloaded is available (#2835).
+     *
+     * @param languageServerId the id of the language server.
+     */
+    @ApiStatus.Internal
+    public void setInstalledLanguageServer(@NotNull String languageServerId) {
+        if (installerPanel != null) {
+            installerPanel.setInstalledServerKey(InstalledReleases.languageServerKey(languageServerId));
         }
     }
 

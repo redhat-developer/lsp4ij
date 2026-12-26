@@ -1496,6 +1496,9 @@ public class LanguageServerView implements Disposable {
         if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition def) {
             languageServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def, project));
         }
+        if (languageServerDefinition.getId() != null) {
+            languageServerPanel.setInstalledLanguageServer(languageServerDefinition.getId());
+        }
         // Stop and disable the language server when installation is started
         languageServerPanel.addPreInstallAction(() -> {
             // Where it runs, and not where another language server of its id, which a project shares, replaces it

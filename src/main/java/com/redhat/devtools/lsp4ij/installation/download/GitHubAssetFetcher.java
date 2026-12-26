@@ -17,6 +17,7 @@ import com.google.gson.JsonParser;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.JSONUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -35,9 +36,12 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -104,6 +108,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
      */
     public static class AssetMatcher implements Function<JsonObject, Boolean> {
 
+        private final @NotNull String pattern;
         private final @Nullable String assertPattern;
         private final Pattern globPattern;
 
@@ -115,6 +120,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
          * @param assertPattern the pattern to match asset names against (glob or substring)
          */
         public AssetMatcher(@NotNull String assertPattern) {
+            this.pattern = assertPattern;
             if (assertPattern.contains("*")) {
                 this.assertPattern = null;
                 this.globPattern = compileGlobToRegex(assertPattern);
@@ -132,6 +138,16 @@ public class GitHubAssetFetcher implements AssetFetcher {
          */
         public @Nullable String getAssetName() {
             return assertPattern;
+        }
+
+        /**
+         * Returns the pattern of this filter, as it was given, with its {@code *} if it has one.
+         *
+         * @return the pattern.
+         */
+        @ApiStatus.Internal
+        public @NotNull String getPattern() {
+            return pattern;
         }
 
         /**
@@ -198,6 +214,9 @@ public class GitHubAssetFetcher implements AssetFetcher {
      */
     private static final int LATEST_RELEASE_TIMEOUT_MILLIS = 10_000;
 
+    // The timeout of the requests of the check for a newer release, which runs in the background (#2835)
+    private static final int CHECK_TIMEOUT_MILLIS = 30_000;
+
     /**
      * The environment variables which can hold a GitHub token, in order of precedence: {@code GITHUB_TOKEN}, and
      * {@code GH_TOKEN}, which the gh CLI reads. With a token, the GitHub API allows 5,000 requests an hour, instead of
@@ -226,9 +245,36 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private final @NotNull Function<String, String> environment;
     private final @NotNull Supplier<String> settingsToken;
     private final int timeoutMillis;
-    private @Nullable JsonArray releases;
+    // Written under this, with the number of their load; volatile for the reads without the lock: getOrLoadReleases
+    // and fetchReleasesForAudit, which load them only if there are none and else return them, and
+    // getLatestReleaseDownloadUrl, which only asks if there are some
+    private volatile @Nullable JsonArray releases;
+    // Guarded by this
+    private long releasesLoad;
+    // The releases which the check for a newer release found, by lookup ({@link #getLookup}), or those of this fetcher
+    // which a load that started later found, if the check said what they have, which the downloads of that lookup, as
+    // a reinstallation, try with those of this fetcher, and only they: the downloads of the other
+    // channel, or of another asset, of the repository, install from those loaded before, whose asset the check of
+    // theirs may not have found in the latest release, as one whose assets are still being uploaded (#2835). Guarded
+    // by this
+    private final Map<String, Checked> checked = new HashMap<>();
+    // The loads of the releases and the checks, numbered as they start, as the servers of a repository share its
+    // fetcher: the releases which a load found replace those of this fetcher only if no load which started later kept
+    // its own, and those which a check found, or said, replace those of its lookup only if none which started later
+    // were kept for the lookup. A download tries the releases of its lookup and those of this fetcher, those which
+    // started later first, and installs from the first in whose latest release of its channel it finds its asset. A
+    // load or a check which ends late then doesn't make a download install an older release than another one found
+    // (#2835)
+    private final AtomicLong loads = new AtomicLong();
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
+
+    /**
+     * The releases of a lookup, and the number of the check, or of the load, which found them, as {@link #loads} gave
+     * it when it started.
+     */
+    private record Checked(long check, @NotNull JsonArray releases) {
+    }
 
     enum LookupStatus {
         FOUND,
@@ -353,16 +399,34 @@ public class GitHubAssetFetcher implements AssetFetcher {
     public @Nullable String getDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
                                            @NotNull Function<JsonObject, Boolean> assetMatcher,
                                            @NotNull Reporter reporter) {
+        FoundAsset found = findAsset(releaseMatcher, assetMatcher, reporter);
+        return found != null ? found.downloadUrl() : null;
+    }
+
+    /**
+     * Finds the asset of the latest release which matches the given filters, as {@link #getDownloadUrl} does, with
+     * the tag of its release and when it was published, which an installation keeps (#2835).
+     *
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @param reporter       an object to report progress or status messages
+     * @return the asset, or null if none found.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                          @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                          @NotNull Reporter reporter) {
         try {
-            JsonArray releases = getOrLoadReleases(reporter);
-            if (releases == null) {
+            List<JsonArray> newestFirst = getReleasesOf(getLookup(releaseMatcher, assetMatcher), reporter);
+            if (newestFirst.isEmpty()) {
                 return null;
             }
             reporter.setText("> Searching GitHub asset to download....");
-            LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
-            if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
+            LookupResult result = findFirstMatchingAsset(newestFirst, releaseMatcher, assetMatcher);
+            if (result != null) {
                 reporter.setText("Asset found " + result.downloadUrl());
-                return result.downloadUrl();
+                return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
             }
             reporter.setText("No asset found to download....");
         } catch (CancellationException e) {
@@ -373,6 +437,177 @@ public class GitHubAssetFetcher implements AssetFetcher {
             // Exception swallowed silently (consider logging or reporting)
         }
         return null;
+    }
+
+    /**
+     * Loads the releases again, rather than those which this fetcher loaded before in this IDE session, and finds the
+     * asset of the latest one which matches the given filters, as the check for a newer release does (#2835). Loaded
+     * releases in which it found the asset replace those of the lookup of the filters ({@link #getLookup}), so that the
+     * next download of that lookup, as a reinstallation, installs the release which the check found. The check says
+     * what that download installs, which a check or a load which started later may have found.
+     *
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @param reporter       an object to report progress or status messages
+     * @return the asset, or null if the GitHub API gave no releases, as when its rate limit is reached, or the latest
+     * release has no such asset.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable FoundAsset findLatestAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                @NotNull Reporter reporter) {
+        try {
+            long check = loads.incrementAndGet();
+            // In the background, which nothing cancels: a request which hangs mustn't hold its thread
+            FetchResult fetched = fetchReleasesJsonLocal(reporter, timeoutMillis > 0 ? timeoutMillis
+                    : CHECK_TIMEOUT_MILLIS);
+            if (fetched.json() == null) {
+                return null;
+            }
+            JsonElement parsed = JsonParser.parseString(fetched.json());
+            if (!parsed.isJsonArray()) {
+                return null;
+            }
+            JsonArray latest = parsed.getAsJsonArray();
+            LookupResult result = findMatchingAsset(latest, releaseMatcher, assetMatcher);
+            if (result.status() != LookupStatus.FOUND || result.downloadUrl() == null) {
+                // As a release whose assets are still being uploaded: the releases loaded before stay, which the next
+                // download installs from
+                return null;
+            }
+            String lookup = getLookup(releaseMatcher, assetMatcher);
+            // Filters which a lookup can't name keep nothing: no download could tell which releases are its own
+            if (lookup != null) {
+                // The check says what the next download of its lookup installs, which a check or a load which started
+                // later may have found
+                result = keep(lookup, check, latest, releaseMatcher, assetMatcher);
+                if (result == null) {
+                    return null;
+                }
+            }
+            return new FoundAsset(result.downloadUrl(), result.releaseTag(), result.publishedAt());
+        } catch (CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // As a malformed answer: the check says nothing
+            LOGGER.debug("Cannot look up the latest release of {}/{}", owner, repository, e);
+            return null;
+        }
+    }
+
+    /**
+     * Returns {@code github:owner/repo:asset} for the releases that aren't prereleases, and
+     * {@code github:owner/repo:prerelease:asset} for the prereleases, with the pattern of the asset, as it was given:
+     * the latest release of each channel differs, and the latest release may have one asset and not yet another. A
+     * check keeps the latest release of each apart, also for two downloads of an installer from the same repository
+     * (#2835). Filters which aren't a {@link ReleaseMatcher} and an {@link AssetMatcher}, which a lookup can't name,
+     * have none: the download shows no newer release rather than one which another download found.
+     */
+    @Override
+    @ApiStatus.Internal
+    public @Nullable String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                      @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        if (!(releaseMatcher instanceof ReleaseMatcher release) || !(assetMatcher instanceof AssetMatcher asset)) {
+            return null;
+        }
+        return "github:" + owner + "/" + repository + (release.isPrerelease() ? ":prerelease" : "") + ":"
+                + asset.getPattern();
+    }
+
+    /**
+     * Keeps the releases which the given check found for the given lookup, unless releases which started later were
+     * kept for it, and finds the asset which the next download of the lookup installs then: in the releases of this
+     * fetcher, if a load which started later found them and they have it, else in those of the lookup. The releases of
+     * this fetcher in which it finds it are kept for the lookup then, with the number of their load: a load which
+     * starts later yet may find a release whose assets are still being uploaded, and the download then installs what
+     * the check said, rather than the older releases of the check (#2835).
+     *
+     * @param lookup         the lookup.
+     * @param check          the number of the check, as {@link #loads} gave it when the check started.
+     * @param found          the releases which the check found, which have the asset.
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @return what found the asset which the next download of the lookup installs, or null if none has it.
+     */
+    private synchronized @Nullable LookupResult keep(@NotNull String lookup, long check, @NotNull JsonArray found,
+                                                     @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                     @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        Checked kept = checked.get(lookup);
+        if (kept == null || check > kept.check()) {
+            kept = new Checked(check, found);
+            checked.put(lookup, kept);
+        }
+        JsonArray loaded = releases;
+        if (loaded != null && releasesLoad > kept.check()) {
+            LookupResult result = findFirstMatchingAsset(List.of(loaded), releaseMatcher, assetMatcher);
+            if (result != null) {
+                checked.put(lookup, new Checked(releasesLoad, loaded));
+                return result;
+            }
+        }
+        return findFirstMatchingAsset(List.of(kept.releases()), releaseMatcher, assetMatcher);
+    }
+
+    /**
+     * Keeps the releases of the given load as those of this fetcher, unless a load which started later kept its own,
+     * and returns the releases of this fetcher then.
+     *
+     * @param load   the number of the load, as {@link #loads} gave it when the load started.
+     * @param loaded the releases which the load found.
+     * @return the releases of this fetcher: those of the load, or those of a load which started later.
+     */
+    private synchronized @NotNull JsonArray keepLoaded(long load, @NotNull JsonArray loaded) {
+        JsonArray kept = releases;
+        if (kept == null || load > releasesLoad) {
+            releasesLoad = load;
+            releases = loaded;
+            return loaded;
+        }
+        return kept;
+    }
+
+    /**
+     * Returns the releases of the check of the given lookup and those of this fetcher which it has, the newest first:
+     * those of the check first if it started after the load of those of this fetcher.
+     *
+     * @param lookup the lookup.
+     * @return the releases, the newest first: none, one or both.
+     */
+    private synchronized @NotNull List<JsonArray> getKeptReleasesOf(@NotNull String lookup) {
+        Checked kept = checked.get(lookup);
+        JsonArray loaded = releases;
+        if (kept == null) {
+            return loaded != null ? List.of(loaded) : List.of();
+        }
+        if (loaded == null) {
+            return List.of(kept.releases());
+        }
+        return kept.check() > releasesLoad ? List.of(kept.releases(), loaded) : List.of(loaded, kept.releases());
+    }
+
+    /**
+     * Returns the releases which a download of the given lookup installs from, the newest first: those which the check
+     * of the lookup found, and those of this fetcher, which it loads if it has none of either. The download installs
+     * from the first in whose latest release of its channel it finds its asset: from those of the check, in which it
+     * found it, if a later load of those of this fetcher found a release whose assets are still being uploaded (#2835).
+     *
+     * @param lookup   the lookup of the download, or null if its filters have none, which installs from the releases
+     *                 of this fetcher.
+     * @param reporter an object to report progress or status messages
+     * @return the releases, the newest first, or none if loading failed
+     * @throws Exception if an error occurs during loading
+     */
+    private @NotNull List<JsonArray> getReleasesOf(@Nullable String lookup, @NotNull Reporter reporter)
+            throws Exception {
+        List<JsonArray> kept = lookup != null ? getKeptReleasesOf(lookup) : List.of();
+        if (!kept.isEmpty()) {
+            return kept;
+        }
+        JsonArray loaded = getOrLoadReleases(reporter);
+        // With those which a check found meanwhile
+        kept = lookup != null ? getKeptReleasesOf(lookup) : List.of();
+        return !kept.isEmpty() ? kept : loaded != null ? List.of(loaded) : List.of();
     }
 
     /**
@@ -428,9 +663,11 @@ public class GitHubAssetFetcher implements AssetFetcher {
     }
 
     @NotNull ReleasesResponse fetchReleasesForAudit(@NotNull Reporter reporter) {
-        if (releases != null) {
-            return new ReleasesResponse(releases, null, null, List.of());
+        JsonArray kept = releases;
+        if (kept != null) {
+            return new ReleasesResponse(kept, null, null, List.of());
         }
+        long load = loads.incrementAndGet();
         FetchResult fetched = fetchReleasesJsonLocal(reporter);
         if (fetched.json() == null) {
             return new ReleasesResponse(null,
@@ -444,15 +681,34 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 return new ReleasesResponse(null, LookupStatus.PARSE_ERROR,
                         "Expected JSON array from GitHub releases API", fetched.failureReasons());
             }
-            JsonArray array = parsed.getAsJsonArray();
-            releases = array;
-            return new ReleasesResponse(array, null, null, List.of());
+            return new ReleasesResponse(keepLoaded(load, parsed.getAsJsonArray()), null, null, List.of());
         } catch (CancellationException e) {
             throw e;
         } catch (Exception e) {
             return new ReleasesResponse(null, LookupStatus.PARSE_ERROR,
                     e.getClass().getSimpleName() + ": " + e.getMessage(), fetched.failureReasons());
         }
+    }
+
+    /**
+     * Finds the asset which matches the given filters in the first of the given releases in whose latest release of
+     * the channel of the filters it is, as {@link #findMatchingAsset} finds it.
+     *
+     * @param newestFirst    the releases, the newest first.
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @return what found the asset, with its URL, or null if none of the releases has it.
+     */
+    private static @Nullable LookupResult findFirstMatchingAsset(@NotNull List<JsonArray> newestFirst,
+                                                                 @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                                 @NotNull Function<JsonObject, Boolean> assetMatcher) {
+        for (JsonArray releases : newestFirst) {
+            LookupResult result = findMatchingAsset(releases, releaseMatcher, assetMatcher);
+            if (result.status() == LookupStatus.FOUND && result.downloadUrl() != null) {
+                return result;
+            }
+        }
+        return null;
     }
 
     static @NotNull LookupResult findMatchingAsset(@NotNull JsonArray releases,
@@ -587,14 +843,16 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @throws Exception if an error occurs during loading
      */
     private @Nullable JsonArray getOrLoadReleases(@NotNull Reporter reporter) throws Exception {
-        if (releases != null) {
-            return releases;
+        JsonArray kept = releases;
+        if (kept != null) {
+            return kept;
         }
+        long load = loads.incrementAndGet();
         String json = fetchReleasesJsonLocal(reporter).json();
         if (json == null) {
             return null;
         }
-        return releases = JsonParser.parseString(json).getAsJsonArray();
+        return keepLoaded(load, JsonParser.parseString(json).getAsJsonArray());
     }
 
     /**
@@ -714,6 +972,17 @@ public class GitHubAssetFetcher implements AssetFetcher {
      * @return the JSON string of releases, or, without it, why it couldn't be loaded
      */
     private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter) {
+        return fetchReleasesJsonLocal(reporter, timeoutMillis);
+    }
+
+    /**
+     * Fetches the raw JSON string of releases from the GitHub API, with the given timeout.
+     *
+     * @param reporter an object to report progress or status messages
+     * @param timeout  the timeout of the connection and of each read, in milliseconds, or 0 for none.
+     * @return the JSON string of releases, or, without it, why it couldn't be loaded
+     */
+    private @NotNull FetchResult fetchReleasesJsonLocal(@NotNull Reporter reporter, int timeout) {
         String urlStr = releasesUrl(apiUrl, owner, repository);
         // Read at each request, after the IDE has loaded the environment of the login shell
         Token token = findToken(reporter);
@@ -727,7 +996,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
         try {
             URL url = URI.create(urlStr).toURL();
             long start = System.nanoTime();
-            HttpURLConnection conn = get(url, token, timeoutMillis);
+            HttpURLConnection conn = get(url, token, timeout);
             int responseCode = conn.getResponseCode();
             Token refusedToken = null;
             int refusedCode = 0;
@@ -754,7 +1023,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
                 refusedCode = responseCode;
                 token = null;
                 start = System.nanoTime();
-                conn = get(url, null, timeoutMillis);
+                conn = get(url, null, timeout);
                 responseCode = conn.getResponseCode();
             }
             if (responseCode != 200) {

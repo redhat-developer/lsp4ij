@@ -38,6 +38,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
@@ -307,6 +308,20 @@ public class DebugAdapterServerPanel implements Disposable {
 
     public void setCommandLineUpdater(@Nullable CommandLineUpdater commandLineUpdater) {
         this.installerPanel.setCommandLineUpdater(commandLineUpdater);
+    }
+
+    /**
+     * Sets the debug adapter whose installer the Installer tab runs, which shows when a newer release of what it
+     * downloaded is available (#2835).
+     *
+     * @param debugAdapterId the id of the debug adapter.
+     */
+    @ApiStatus.Internal
+    public void setInstalledDebugAdapter(@NotNull String debugAdapterId) {
+        if (installerPanel != null) {
+            // Not on the page of a debug adapter which a plugin brings, which has no Installer tab
+            installerPanel.setInstalledServerKey(InstalledReleases.debugAdapterKey(debugAdapterId));
+        }
     }
 
     public void refreshLaunchConfigurations(@Nullable List<LaunchConfiguration> launchConfigurations) {

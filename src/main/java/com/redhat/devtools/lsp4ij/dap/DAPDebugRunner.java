@@ -40,6 +40,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
+import com.redhat.devtools.lsp4ij.dap.installation.DeclarativeDebugAdapterServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
@@ -446,7 +447,14 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
             }
         };
         try {
-            return startSession(env, starter);
+            RunContentDescriptor descriptor = startSession(env, starter);
+            var serverDefinition = dapState.getServerDescriptor().getServerDefinition();
+            var installer = serverDefinition != null ? serverDefinition.getServerInstaller() : null;
+            if (installer instanceof DeclarativeDebugAdapterServerInstaller declarativeInstaller) {
+                // Once a day at most, in the background (#2835)
+                declarativeInstaller.checkForNewerRelease();
+            }
+            return descriptor;
         } catch (ExecutionException | RuntimeException | Error e) {
             endFailedStart(acquired.get(), created.get(), e);
             throw e;

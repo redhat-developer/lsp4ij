@@ -785,6 +785,7 @@ public class DebugAdapterServerView implements Disposable {
                 launchingServerDefinition ? DebugAdapterServerPanel.EditionMode.EDIT_USER_DEFINED :
                         DebugAdapterServerPanel.EditionMode.EDIT_EXTENSION, project);
         this.mappingPanel = debugAdapterServerPanel.getMappingsPanel();
+        debugAdapterServerPanel.setInstalledDebugAdapter(debugAdapterServer.getId());
         if (debugAdapterServer instanceof UserDefinedDebugAdapterServerDefinition def) {
             debugAdapterServerPanel.setCommandLineUpdater(new UICommandLineUpdater(def));
             debugAdapterServerPanel.addTransportValidationListener(this::updateTransportValidation);
