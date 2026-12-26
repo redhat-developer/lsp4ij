@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install @vue/language-server typescript --force --workspaces=false",
-            "default": "npm install @vue/language-server typescript --force --workspaces=false"
+            "windows": "npm.cmd install @vue/language-server@2 typescript@6 --force --workspaces=false",
+            "default": "npm install @vue/language-server@2 typescript@6 --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {

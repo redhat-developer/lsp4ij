@@ -3,7 +3,7 @@
   "name": "Vue.js Language Server",
   "language": "Vue.js",
   "description": "The language server of Vue, from its Language Tools, for .vue files",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.2",
   "programArgs": {
     "windows": "vue-language-server.cmd --stdio",
     "default": "vue-language-server --stdio"
