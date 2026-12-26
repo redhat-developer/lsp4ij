@@ -251,25 +251,27 @@ public class GitHubAssetFetcher implements AssetFetcher {
     private volatile @Nullable JsonArray releases;
     // Guarded by this
     private long releasesLoad;
-    // The releases which the check for a newer release found, by lookup ({@link #getLookup}), which the downloads of
-    // that lookup, as a reinstallation, try with those of this fetcher, and only they: the downloads of the other
+    // The releases which the check for a newer release found, by lookup ({@link #getLookup}), or those of this fetcher
+    // which a load that started later found, if the check said what they have, which the downloads of that lookup, as
+    // a reinstallation, try with those of this fetcher, and only they: the downloads of the other
     // channel, or of another asset, of the repository, install from those loaded before, whose asset the check of
     // theirs may not have found in the latest release, as one whose assets are still being uploaded (#2835). Guarded
     // by this
     private final Map<String, Checked> checked = new HashMap<>();
     // The loads of the releases and the checks, numbered as they start, as the servers of a repository share its
     // fetcher: the releases which a load found replace those of this fetcher only if no load which started later kept
-    // its own, and those which a check found replace those of its lookup only if no check of the lookup which started
-    // later kept its own. A download tries the releases of the check of its lookup and those of this fetcher, those
-    // which started later first, and installs from the first in whose latest release of its channel it finds its
-    // asset. A load or a check which ends late then doesn't make a download install an older release than another one
-    // found (#2835)
+    // its own, and those which a check found, or said, replace those of its lookup only if none which started later
+    // were kept for the lookup. A download tries the releases of its lookup and those of this fetcher, those which
+    // started later first, and installs from the first in whose latest release of its channel it finds its asset. A
+    // load or a check which ends late then doesn't make a download install an older release than another one found
+    // (#2835)
     private final AtomicLong loads = new AtomicLong();
     // Where the releases come from, for the log: never the token
     private volatile @NotNull String source = "the GitHub API";
 
     /**
-     * The releases which a check found, and the number of the check, as {@link #loads} gave it when it started.
+     * The releases of a lookup, and the number of the check, or of the load, which found them, as {@link #loads} gave
+     * it when it started.
      */
     private record Checked(long check, @NotNull JsonArray releases) {
     }
@@ -479,7 +481,7 @@ public class GitHubAssetFetcher implements AssetFetcher {
             if (lookup != null) {
                 // The check says what the next download of its lookup installs, which a check or a load which started
                 // later may have found
-                result = findFirstMatchingAsset(keep(lookup, check, latest), releaseMatcher, assetMatcher);
+                result = keep(lookup, check, latest, releaseMatcher, assetMatcher);
                 if (result == null) {
                     return null;
                 }
@@ -514,21 +516,37 @@ public class GitHubAssetFetcher implements AssetFetcher {
     }
 
     /**
-     * Keeps the releases which the given check found for the given lookup, unless a check of the lookup which started
-     * later kept its own, and returns the releases which the next download of the lookup tries then.
+     * Keeps the releases which the given check found for the given lookup, unless releases which started later were
+     * kept for it, and finds the asset which the next download of the lookup installs then: in the releases of this
+     * fetcher, if a load which started later found them and they have it, else in those of the lookup. The releases of
+     * this fetcher in which it finds it are kept for the lookup then, with the number of their load: a load which
+     * starts later yet may find a release whose assets are still being uploaded, and the download then installs what
+     * the check said, rather than the older releases of the check (#2835).
      *
-     * @param lookup the lookup.
-     * @param check  the number of the check, as {@link #loads} gave it when the check started.
-     * @param found  the releases which the check found.
-     * @return the releases which the next download of the lookup tries, the newest first, as
-     * {@link #getKeptReleasesOf} gives them.
+     * @param lookup         the lookup.
+     * @param check          the number of the check, as {@link #loads} gave it when the check started.
+     * @param found          the releases which the check found, which have the asset.
+     * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
+     * @param assetMatcher   the filter to select the desired asset within the release
+     * @return what found the asset which the next download of the lookup installs, or null if none has it.
      */
-    private synchronized @NotNull List<JsonArray> keep(@NotNull String lookup, long check, @NotNull JsonArray found) {
+    private synchronized @Nullable LookupResult keep(@NotNull String lookup, long check, @NotNull JsonArray found,
+                                                     @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                     @NotNull Function<JsonObject, Boolean> assetMatcher) {
         Checked kept = checked.get(lookup);
         if (kept == null || check > kept.check()) {
-            checked.put(lookup, new Checked(check, found));
+            kept = new Checked(check, found);
+            checked.put(lookup, kept);
         }
-        return getKeptReleasesOf(lookup);
+        JsonArray loaded = releases;
+        if (loaded != null && releasesLoad > kept.check()) {
+            LookupResult result = findFirstMatchingAsset(List.of(loaded), releaseMatcher, assetMatcher);
+            if (result != null) {
+                checked.put(lookup, new Checked(releasesLoad, loaded));
+                return result;
+            }
+        }
+        return findFirstMatchingAsset(List.of(kept.releases()), releaseMatcher, assetMatcher);
     }
 
     /**

@@ -45,6 +45,7 @@ import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetche
 import static com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherTest.RESET;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -532,6 +533,48 @@ public class ReleaseUpdateTest {
         found = fetcher.findAsset(GitHubAssetFetcher.PRERELEASE_MATCHER, assetMatcher, new RecordingReporter());
         assertEquals("v2.0-rc1", found != null ? found.release() : null);
         assertEquals(List.of(RELEASES_PATH, RELEASES_PATH), server.requests().stream().map(Request::path).toList());
+    }
+
+    @Test
+    public void testAReinstallationInstallsThePrereleaseWhichTheCheckSaidAfterALaterLoadFoundOneStillBeingUploaded()
+            throws Exception {
+        server.answer(RELEASES_PATH, Response.ok(channels("v2.0-rc1", "v1.0")),
+                Response.ok(channels("v2.0-rc2", "v1.0")), Response.ok("""
+                        [{"tag_name": "v2.0-rc3", "prerelease": true, "assets": []},
+                         {"tag_name": "v1.0", "prerelease": false,
+                          "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}]"""
+                        .formatted(server.url() + V1_PATH)));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
+
+        // The check of the prerelease of one server, and the first installations of two other servers of the
+        // repository, which start in that order, and whose answers are held
+        var checkHold = server.hold(RELEASES_PATH);
+        var check = CompletableFuture.supplyAsync(() -> fetcher.findLatestAsset(GitHubAssetFetcher.PRERELEASE_MATCHER,
+                assetMatcher, new RecordingReporter()));
+        checkHold.awaitArrival();
+        var firstHold = server.hold(RELEASES_PATH);
+        var first = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+                assetMatcher, new RecordingReporter()));
+        firstHold.awaitArrival();
+        var secondHold = server.hold(RELEASES_PATH);
+        var second = CompletableFuture.supplyAsync(() -> fetcher.findAsset(GitHubAssetFetcher.RELEASE_MATCHER,
+                assetMatcher, new RecordingReporter()));
+        secondHold.awaitArrival();
+
+        // The first installation loads rc2, which the check then says
+        firstHold.release();
+        assertNotNull(first.get(30, TimeUnit.SECONDS));
+        checkHold.release();
+        var checked = check.get(30, TimeUnit.SECONDS);
+        assertEquals("v2.0-rc2", checked != null ? checked.release() : null);
+        // The second loads rc3, whose assets are still being uploaded
+        secondHold.release();
+        assertNotNull(second.get(30, TimeUnit.SECONDS));
+
+        // The reinstallation of the prerelease installs what the check said
+        var found = fetcher.findAsset(GitHubAssetFetcher.PRERELEASE_MATCHER, assetMatcher, new RecordingReporter());
+        assertEquals("v2.0-rc2", found != null ? found.release() : null);
     }
 
     @Test
