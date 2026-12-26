@@ -254,7 +254,8 @@ public class DownloadTask extends InstallerTask {
             // What was installed, for the check of a newer release (#2835): a download of its 'url' only, and a release
             // which isn't known, as the 'url' of a fallback, leave nothing to compare, and the server shows no update
             String lookup = assetFetcherInfo != null
-                    ? assetFetcherInfo.assetFetcher().getLookup(assetFetcherInfo.releaseMatcher()) : null;
+                    ? assetFetcherInfo.assetFetcher().getLookup(assetFetcherInfo.releaseMatcher(),
+                    assetFetcherInfo.assetMatcher()) : null;
             context.addDownloadedRelease(new InstallerContext.DownloadedRelease(lookup,
                     lookup != null ? found.release() : null));
             if (found.fallback()) {

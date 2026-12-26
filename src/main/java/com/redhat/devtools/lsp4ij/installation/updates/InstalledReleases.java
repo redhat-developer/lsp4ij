@@ -91,7 +91,7 @@ public final class InstalledReleases implements PersistentStateComponent<Install
     /**
      * A newer release of what a download of a server installed.
      *
-     * @param lookup    what the download looks up, as {@code github:owner/repo}.
+     * @param lookup    what the download looks up, as {@code github:owner/repo:asset}.
      * @param installed the release which it installed.
      * @param latest    the latest release, which the check found.
      */

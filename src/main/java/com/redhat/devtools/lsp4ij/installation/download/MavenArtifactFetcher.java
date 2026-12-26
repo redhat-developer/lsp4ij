@@ -147,7 +147,8 @@ public class MavenArtifactFetcher implements AssetFetcher {
 
     @Override
     @ApiStatus.Internal
-    public @NotNull String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher) {
+    public @NotNull String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                     @NotNull Function<JsonObject, Boolean> assetMatcher) {
         return "maven:" + groupId + ":" + artifactId;
     }
 

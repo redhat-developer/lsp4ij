@@ -79,8 +79,8 @@ public interface AssetFetcher {
     /**
      * Looks up the latest release again, rather than the one which this fetcher found before in this IDE session,
      * and finds its asset which matches the given filters, as the check for a newer release does (#2835). A lookup
-     * which finds the releases keeps them for the next download, as a reinstallation, so that it installs the release
-     * which the check found.
+     * which finds the releases keeps them for the next download of the same lookup ({@link #getLookup}), as a
+     * reinstallation, so that it installs the release which the check found.
      *
      * @param releaseMatcher the filter to select the desired release (e.g. prerelease or not)
      * @param assetMatcher   the filter to select the desired asset within the release
@@ -95,16 +95,18 @@ public interface AssetFetcher {
     }
 
     /**
-     * Returns what this fetcher looks up with the given filter of the releases, as {@code github:owner/repo} or
+     * Returns what this fetcher looks up with the given filters, as {@code github:owner/repo:asset} or
      * {@code maven:groupId:artifactId}, which an installation keeps with the release that it downloaded, or null if
-     * the fetcher doesn't say (#2835). Two lookups whose latest release can differ, as the prereleases of a
-     * repository and its other releases, differ.
+     * the fetcher doesn't say, or can't name the filters (#2835). Two lookups whose latest release can differ, as the
+     * prereleases of a repository and its other releases, or two of its assets, differ.
      *
      * @param releaseMatcher the filter of the releases of the download.
+     * @param assetMatcher   the filter of the asset of the download.
      * @return what this fetcher looks up, or null.
      */
     @ApiStatus.Internal
-    default @Nullable String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher) {
+    default @Nullable String getLookup(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                       @NotNull Function<JsonObject, Boolean> assetMatcher) {
         return null;
     }
 }

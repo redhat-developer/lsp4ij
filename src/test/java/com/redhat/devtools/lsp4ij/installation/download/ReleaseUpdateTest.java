@@ -54,7 +54,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class ReleaseUpdateTest {
 
-    private static final String GITHUB = "github:owner/repo";
+    private static final String GITHUB = "github:owner/repo:server.jar";
+    private static final String PRERELEASE = "github:owner/repo:prerelease:server.jar";
     private static final String V1_PATH = "/download/v1.0/server.jar";
     private static final String V2_PATH = "/download/v2.0/server.jar";
     private static final long DAY = InstalledReleases.CHECK_INTERVAL_MILLIS;
@@ -301,32 +302,130 @@ public class ReleaseUpdateTest {
         server.answer(V1_PATH, Response.ok("server 1"));
         server.answer("/download/v2.0-rc1/server.jar", Response.ok("server 2 rc1"));
         server.answer("/download/v2.0-rc2/server.jar", Response.ok("server 2 rc2"));
-        // As the manager of the fetchers gives them: one for the repository
-        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
-        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
-        var assetMatcher = new GitHubAssetFetcher.AssetMatcher("server.jar");
-        var prerelease = new DownloadTask(null, "download the prerelease", null, null, null,
-                new DownloadTask.AssetFetcherInfo(fetcher, GitHubAssetFetcher.PRERELEASE_MATCHER, assetMatcher),
-                new DownloadTask.OutputInfo(outputDir.toString(), "next.jar", false, false), descriptor);
-        var release = new DownloadTask(null, "download the release", null, prerelease, null,
-                new DownloadTask.AssetFetcherInfo(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, assetMatcher),
-                new DownloadTask.OutputInfo(outputDir.toString(), "server.jar", false, false), descriptor);
-        var installer = createInstaller(release);
+        var installer = createChannelsInstaller();
         var releases = InstalledReleases.getInstance();
 
         assertTrue(install(installer));
         assertEquals("server 2 rc1", Files.readString(outputDir.resolve("next.jar")));
         long claimedAt = System.currentTimeMillis() + DAY;
         List<String> lookups = releases.claimCheck(serverKey, claimedAt);
-        assertEquals(List.of(GITHUB, GITHUB + ":prerelease"), lookups);
+        assertEquals(List.of(GITHUB, PRERELEASE), lookups);
         ReleaseUpdateChecker.check(serverKey, installer, lookups, claimedAt);
 
         // Only the prerelease is newer: the release of each download is compared with the latest of its own
-        assertEquals(new Update(GITHUB + ":prerelease", "v2.0-rc1", "v2.0-rc2"), releases.getUpdate(serverKey));
+        assertEquals(new Update(PRERELEASE, "v2.0-rc1", "v2.0-rc2"), releases.getUpdate(serverKey));
         assertTrue(install(installer));
         assertEquals("server 1", Files.readString(outputDir.resolve("server.jar")));
         assertEquals("server 2 rc2", Files.readString(outputDir.resolve("next.jar")));
         assertNull(releases.getUpdate(serverKey));
+    }
+
+    @Test
+    public void testTheCheckOfTheReleasesOfARepositoryLeavesItsPrereleaseWhoseAssetIsntUploadedYetReinstallable()
+            throws Exception {
+        // The latest prerelease has no asset yet, as one whose assets are still being uploaded
+        server.answer(RELEASES_PATH, Response.ok(channels("v2.0-rc1", "v1.0")), Response.ok("""
+                [{"tag_name": "v2.0-rc2", "prerelease": true, "assets": []},
+                 {"tag_name": "v2.0", "prerelease": false,
+                  "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}]"""
+                .formatted(server.url() + V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        server.answer("/download/v2.0-rc1/server.jar", Response.ok("server 2 rc1"));
+        var installer = createChannelsInstaller();
+
+        assertTrue(install(installer));
+        check(installer);
+
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), InstalledReleases.getInstance().getUpdate(serverKey));
+        // The release which the check found, and the prerelease which the installation installed, which the check of
+        // the prerelease didn't find a newer one of
+        assertTrue(install(installer));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals("server 2 rc1", Files.readString(outputDir.resolve("next.jar")));
+        assertNull(InstalledReleases.getInstance().getUpdate(serverKey));
+    }
+
+    @Test
+    public void testTheCheckOfOneAssetOfARepositoryLeavesAnotherWhichItsLatestReleaseHasntYetReinstallable()
+            throws Exception {
+        server.answer(RELEASES_PATH, Response.ok("""
+                [{"tag_name": "v1.0", "prerelease": false,
+                  "assets": [{"name": "server.jar", "browser_download_url": "%1$s/download/v1.0/server.jar"},
+                             {"name": "tool.jar", "browser_download_url": "%1$s/download/v1.0/tool.jar"}]}]"""
+                .formatted(server.url())), Response.ok(releases("v2.0", V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        server.answer("/download/v1.0/tool.jar", Response.ok("tool 1"));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        var tool = createDownload(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, "tool.jar", "tool.jar", null,
+                descriptor);
+        var installer = createInstaller(createDownload(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, "server.jar",
+                "server.jar", tool, descriptor));
+        var releases = InstalledReleases.getInstance();
+
+        assertTrue(install(installer));
+        long claimedAt = System.currentTimeMillis() + DAY;
+        List<String> lookups = releases.claimCheck(serverKey, claimedAt);
+        assertEquals(List.of(GITHUB, "github:owner/repo:tool.jar"), lookups);
+        ReleaseUpdateChecker.check(serverKey, installer, lookups, claimedAt);
+
+        // The latest release has the asset of the server only
+        assertEquals(new Update(GITHUB, "v1.0", "v2.0"), releases.getUpdate(serverKey));
+        assertTrue(install(installer));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals("tool 1", Files.readString(outputDir.resolve("tool.jar")));
+        assertNull(releases.getUpdate(serverKey));
+    }
+
+    @Test
+    public void testTheChecksOfTwoGlobsOfARepositoryAreApart() throws Exception {
+        server.answer(RELEASES_PATH, Response.ok("""
+                [{"tag_name": "v1.0", "prerelease": false,
+                  "assets": [{"name": "server-1.0.jar", "browser_download_url": "%1$s/download/v1.0/server.jar"},
+                             {"name": "tool-1.0.jar", "browser_download_url": "%1$s/download/v1.0/tool.jar"}]}]"""
+                .formatted(server.url())), Response.ok("""
+                [{"tag_name": "v2.0", "prerelease": false,
+                  "assets": [{"name": "server-2.0.jar", "browser_download_url": "%s"}]}]"""
+                .formatted(server.url() + V2_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        server.answer(V2_PATH, Response.ok("server 2"));
+        server.answer("/download/v1.0/tool.jar", Response.ok("tool 1"));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        var tool = createDownload(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, "tool-*.jar", "tool.jar", null,
+                descriptor);
+        var installer = createInstaller(createDownload(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, "server-*.jar",
+                "server.jar", tool, descriptor));
+        var releases = InstalledReleases.getInstance();
+
+        assertTrue(install(installer));
+        long claimedAt = System.currentTimeMillis() + DAY;
+        List<String> lookups = releases.claimCheck(serverKey, claimedAt);
+        assertEquals(List.of("github:owner/repo:server-*.jar", "github:owner/repo:tool-*.jar"), lookups);
+        ReleaseUpdateChecker.check(serverKey, installer, lookups, claimedAt);
+
+        assertEquals(new Update("github:owner/repo:server-*.jar", "v1.0", "v2.0"), releases.getUpdate(serverKey));
+        assertTrue(install(installer));
+        assertEquals("server 2", Files.readString(outputDir.resolve("server.jar")));
+        assertEquals("tool 1", Files.readString(outputDir.resolve("tool.jar")));
+        assertNull(releases.getUpdate(serverKey));
+    }
+
+    @Test
+    public void testADownloadWhoseFiltersALookupCantNameRecordsNoLookup() {
+        server.answer(RELEASES_PATH, Response.ok(releases("v1.0", V1_PATH)));
+        server.answer(V1_PATH, Response.ok("server 1"));
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+
+        var context = new RecordingContext();
+        assertTrue(createTask(fetcher, GitHubAssetFetcher.RELEASE_MATCHER,
+                asset -> "server.jar".equals(asset.get("name").getAsString()), null, null).run(context),
+                context.output());
+
+        // A plugin's own filter of the asset: which other download has the same one can't be told
+        assertEquals(List.of(new DownloadedRelease(null, null)), context.getDownloadedReleases());
     }
 
     @Test
@@ -453,6 +552,38 @@ public class ReleaseUpdateTest {
                 [{"tag_name": "%s", "prerelease": false,
                   "assets": [{"name": "server.jar", "browser_download_url": "%s"}]}]"""
                 .formatted(tag, server.url() + assetPath);
+    }
+
+    /**
+     * Returns an installer which downloads the asset {@code server.jar} of the latest release of the repository, as
+     * {@code server.jar}, and then that of its latest prerelease, as {@code next.jar}, with one fetcher, as the
+     * manager of the fetchers gives it for the repository.
+     */
+    private @NotNull ServerInstallerDescriptor createChannelsInstaller() {
+        var fetcher = new GitHubAssetFetcher("owner", "repo", server.url(), name -> null, () -> null);
+        var descriptor = new ServerInstallerDescriptor("test", false, new InstallerTaskRegistry());
+        var prerelease = new DownloadTask(null, "download the prerelease", null, null, null,
+                new DownloadTask.AssetFetcherInfo(fetcher, GitHubAssetFetcher.PRERELEASE_MATCHER,
+                        new GitHubAssetFetcher.AssetMatcher("server.jar")),
+                new DownloadTask.OutputInfo(outputDir.toString(), "next.jar", false, false), descriptor);
+        return createInstaller(createDownload(fetcher, GitHubAssetFetcher.RELEASE_MATCHER, "server.jar",
+                "server.jar", prerelease, descriptor));
+    }
+
+    /**
+     * Returns a download of the asset of the given pattern of the releases of the given filter, as the given file,
+     * followed by the given task.
+     */
+    private @NotNull DownloadTask createDownload(@NotNull GitHubAssetFetcher fetcher,
+                                                 @NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                 @NotNull String assetPattern,
+                                                 @NotNull String fileName,
+                                                 @Nullable DownloadTask onSuccess,
+                                                 @NotNull ServerInstallerDescriptor descriptor) {
+        return new DownloadTask(null, "download " + fileName, null, onSuccess, null,
+                new DownloadTask.AssetFetcherInfo(fetcher, releaseMatcher,
+                        new GitHubAssetFetcher.AssetMatcher(assetPattern)),
+                new DownloadTask.OutputInfo(outputDir.toString(), fileName, false, false), descriptor);
     }
 
     /**
