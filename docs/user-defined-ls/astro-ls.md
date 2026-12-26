@@ -23,12 +23,18 @@ To enable [Astro](https://astro.build/) language support in your IDE, you can in
 
 5. Once the installation completes, the server should start automatically and provide Astro language support (autocomplete, diagnostics, etc.).
 
-The installer installs `@astrojs/language-server`, `prettier-plugin-astro` and `typescript` into
+The installer installs `@astrojs/language-server`, `prettier-plugin-astro` and `typescript@6` into
 `$USER_HOME$/.lsp4ij/lsp/astro-ls` with `npm init -y` and `npm install`, and sets the command to
 `"$USER_HOME$/.lsp4ij/lsp/astro-ls/node_modules/.bin/astro-ls" --stdio` (`astro-ls.cmd` on Windows).
 You need [Node.js](https://nodejs.org/en/download), with `npm`, on your PATH.
 
-To install the server yourself, run `npm install -g @astrojs/language-server prettier-plugin-astro typescript`, keep
+The server loads TypeScript from the `typescript.tsdk` of its initialization options, and needs TypeScript 6: TypeScript
+7 no longer has the `typescript.js` which it loads. If the template first installed the server between July and October
+2026, it installed TypeScript 7, and the server fails to start with "Can't find typescript.js or tsserverlibrary.js". To
+fix it, take the [update of its template](../UserGuide.md#template-updates), and then click `Reinstall`, or run
+`npm install typescript@6 --force` in `$USER_HOME$/.lsp4ij/lsp/astro-ls`.
+
+To install the server yourself, run `npm install -g @astrojs/language-server prettier-plugin-astro typescript@6`, keep
 the command of the template, `astro-ls --stdio` (`astro-ls.cmd --stdio` on Windows), and empty the `Installer` tab
 before you click **OK**, so that LSP4IJ doesn't install the server. Then set `typescript.tsdk` in the
 `Initialization Options` to `typescript/lib` in the directory that `npm root -g` prints, such as

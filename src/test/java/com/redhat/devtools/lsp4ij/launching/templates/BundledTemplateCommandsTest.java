@@ -524,6 +524,42 @@ public class BundledTemplateCommandsTest {
     }
 
     /**
+     * An installer which installs TypeScript installs TypeScript 6: TypeScript 7, which npm installs by default, has
+     * neither the tsserver, which typescript-language-server runs, nor the {@code typescript.js}, which the language
+     * servers of Vue.js and Astro load, so they fail to start (#2872, #2892).
+     */
+    @Test
+    void anNpmInstallOfTypeScriptInstallsTypeScript6() throws IOException, URISyntaxException {
+        List<String> installs = npmPackages().stream()
+                .filter(install -> install.contains(": typescript@") || install.endsWith(": typescript"))
+                .toList();
+        assertTrue(installs.size() >= 6, "the installs of TypeScript, on each OS: " + installs);
+        assertEquals(List.of(), installs.stream().filter(install -> !install.endsWith(": typescript@6")).toList(),
+                "install typescript@6");
+    }
+
+    /**
+     * Returns each package which an {@code npm install} of a bundled installer names, on each OS, as
+     * {@code lsp/astro-ls/installer.json: typescript@6}.
+     */
+    private static @NotNull List<String> npmPackages() throws IOException, URISyntaxException {
+        List<String> packages = new ArrayList<>();
+        bundledFiles().forEach((file, json) -> {
+            if (file.endsWith("/installer.json")) {
+                List<String> commands = new ArrayList<>();
+                collectCommands(json, commands);
+                commands.stream()
+                        .map(BundledTemplateCommandsTest::onAnyOs)
+                        .filter(command -> command.startsWith("npm install "))
+                        .flatMap(command -> Stream.of(command.substring("npm install ".length()).split(" ")))
+                        .filter(argument -> !argument.startsWith("-"))
+                        .forEach(name -> packages.add(file + ": " + name));
+            }
+        });
+        return packages;
+    }
+
+    /**
      * Collects each command of the given JSON of an installer, on each OS.
      */
     private static void collectCommands(@NotNull JsonElement json, @NotNull List<String> commands) {

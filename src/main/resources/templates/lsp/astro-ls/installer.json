@@ -30,8 +30,8 @@
           "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript --force --workspaces=false",
-            "default": "npm install @astrojs/language-server prettier-plugin-astro typescript --force --workspaces=false"
+            "windows": "npm.cmd install @astrojs/language-server prettier-plugin-astro typescript@6 --force --workspaces=false",
+            "default": "npm install @astrojs/language-server prettier-plugin-astro typescript@6 --force --workspaces=false"
           },
           "onSuccess": {
             "configureServer": {
