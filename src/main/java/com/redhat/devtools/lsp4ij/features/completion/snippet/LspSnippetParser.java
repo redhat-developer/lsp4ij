@@ -52,6 +52,8 @@ public class LspSnippetParser {
     private StringBuilder captureBuffer;
     private int captureStart;
     private int nestingLevel;
+    // What has been read of the snippet, up to the current character
+    private final StringBuilder source = new StringBuilder();
 
     /*
      * | bufferOffset v [a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|q|r|s|t] < input
@@ -129,6 +131,7 @@ public class LspSnippetParser {
         lineOffset = 0;
         current = 0;
         captureStart = -1;
+        source.setLength(0);
         handler.startSnippet();
         read();
         readAny();
@@ -177,35 +180,79 @@ public class LspSnippetParser {
      * @throws IOException
      */
     private void readElement() throws IOException {
-        switch (current) {
-            case '$':
+        if (current == '$') {
+            readOrText(getOffset(), () -> {
                 // read next character
                 read();
-                if (isDigit()) {
-                    // ex : $0, $10
-                    int index = readInt();
-                    handleTabstop(index);
-                } else if (readChar('{')) {
-                    if (isDigit()) {
-                        readIndexed();
-                    } else {
-                        // - ${name} <-- variable
-                        String name = readString('}');
-                        handleVariable(name);
-                        readRequiredChar('}');
-                    }
-
-                } else {
-                    // - $name <-- variable
-                    // In a placeholder, the name ends at the '}' of the placeholder
-                    String name = nestingLevel > 0 ? readString('$', ' ', '}') : readString('$', ' ');
-                    handleVariable(name);
-                }
-                break;
-            default:
-                handleText();
-                break;
+                readAfterDollar();
+            });
+        } else {
+            handleText();
         }
+    }
+
+    /**
+     * Reads a tab stop, a placeholder, a choice or a variable after its {@code $}.
+     *
+     * @throws IOException
+     */
+    private void readAfterDollar() throws IOException {
+        if (isDigit()) {
+            // ex : $0, $10
+            int index = readInt();
+            handleTabstop(index);
+        } else if (readChar('{')) {
+            if (isDigit()) {
+                readIndexed();
+            } else {
+                // - ${name} <-- variable
+                String name = readBracedName();
+                handleVariable(name);
+            }
+        } else if (isIdentifierPart()) {
+            // - $name <-- variable
+            // var ::= [_a-zA-Z] [_a-zA-Z0-9]*
+            startCapture();
+            while (isIdentifierPart()) {
+                read();
+            }
+            handleVariable(endCapture());
+        } else {
+            throw expected("a tab stop or a variable");
+        }
+    }
+
+    /**
+     * Reads the name of a variable after its {@code ${}, up to the character after its {@code }}.
+     */
+    private String readBracedName() throws IOException {
+        if (current == '}') {
+            throw expected("a variable");
+        }
+        String name = readString('}');
+        readRequiredChar('}');
+        return name;
+    }
+
+    /**
+     * Reads an element with the given reader, or, if the snippet has no complete one there, as at its end when it is
+     * cut off, gives what has been read of it as a text, as VS Code does (#2908). The reader gives an element to the
+     * handler once it has read it, or gives the start of a placeholder, whose elements it reads with this method too.
+     *
+     * @param start  the offset of the {@code $} of the element.
+     * @param reader reads the element.
+     * @throws IOException
+     */
+    private void readOrText(int start, ElementReader reader) throws IOException {
+        try {
+            reader.read();
+        } catch (ParseException e) {
+            handler.text(source.substring(start, getOffset()));
+        }
+    }
+
+    private interface ElementReader {
+        void read() throws IOException;
     }
 
     /**
@@ -225,16 +272,19 @@ public class LspSnippetParser {
             } else {
                 // - ${1:name} <-- placeholder
                 nestingLevel++;
-                readPlaceholder(index);
-                nestingLevel--;
+                try {
+                    readPlaceholder(index);
+                } finally {
+                    nestingLevel--;
+                }
             }
         } else if (readChar('|')) {
             // - ${1|one,two,three|} <-- choice
             handleChoice(null, index);
         } else {
             // - ${1} <-- tabstop
-            handleTabstop(index);
             readRequiredChar('}');
+            handleTabstop(index);
         }
     }
 
@@ -246,6 +296,7 @@ public class LspSnippetParser {
      */
     private void readPlaceholder(int index) throws IOException {
         if (current == '$') {
+            int start = getOffset();
             startCapture();
             read();
             boolean braced = current == '{';
@@ -257,17 +308,18 @@ public class LspSnippetParser {
                 // stop, a placeholder or a choice has no text before it
                 cancelCapture();
                 handler.startPlaceholder(index, "", nestingLevel);
-                if (braced) {
-                    readIndexed();
-                } else {
-                    handleTabstop(readInt());
-                }
+                readOrText(start, () -> {
+                    if (braced) {
+                        readIndexed();
+                    } else {
+                        handleTabstop(readInt());
+                    }
+                });
             } else if (braced) {
                 // - ${1:${name}} <-- the text of the placeholder starts with the variable, as for ${1:$name}. The '}'
                 // of the variable doesn't end the placeholder
                 cancelCapture();
-                String name = readString('}');
-                readRequiredChar('}');
+                String name = readBracedName();
                 handler.startPlaceholder(index, "$" + name, nestingLevel);
             } else {
                 // - ${1:$name} <-- the text of the placeholder starts with the variable, which the handlers resolve
@@ -311,13 +363,13 @@ public class LspSnippetParser {
                 break;
             }
         }
+        readRequiredChar('|');
+        readRequiredChar('}');
         if (name == null) {
             handler.choice(index, choices);
         } else {
             handler.choice(name, choices);
         }
-        readRequiredChar('|');
-        readRequiredChar('}');
     }
 
     private void handleTabstop(int index) {
@@ -361,6 +413,10 @@ public class LspSnippetParser {
         // here current is equals to '\'
         // read the next character
         read();
+        if (isEndOfText()) {
+            captureBuffer.append("\\");
+            return;
+        }
         switch (current) {
             case '}':
             case '|':
@@ -398,7 +454,11 @@ public class LspSnippetParser {
             while (readDigit()) {
             }
         }
-        return Integer.parseInt(endCapture());
+        try {
+            return Integer.parseInt(endCapture());
+        } catch (NumberFormatException e) {
+            throw error("Too large a number");
+        }
     }
 
     private void readRequiredChar(char ch) throws IOException {
@@ -424,6 +484,9 @@ public class LspSnippetParser {
     }
 
     private void read() throws IOException {
+        if (isEndOfText()) {
+            return;
+        }
         if (index == fill) {
             if (captureStart != -1) {
                 captureBuffer.append(buffer, captureStart, fill - captureStart);
@@ -443,6 +506,7 @@ public class LspSnippetParser {
             lineOffset = bufferOffset + index;
         }
         current = buffer[index++];
+        source.append((char) current);
     }
 
     private void startCapture() {
@@ -469,6 +533,13 @@ public class LspSnippetParser {
             return captured;
         }
         return new String(buffer, start, end - start);
+    }
+
+    /**
+     * Returns the offset of the current character in the snippet, or the length of the snippet at its end.
+     */
+    private int getOffset() {
+        return isEndOfText() ? source.length() : source.length() - 1;
     }
 
     Location getLocation() {

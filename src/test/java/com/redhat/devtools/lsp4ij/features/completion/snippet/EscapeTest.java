@@ -48,9 +48,12 @@ public class EscapeTest {
         assertEquals(actual, LspSnippetAssert.text("func() (success bool) {"), LspSnippetAssert.tabstop(0), LspSnippetAssert.text("}"));
     }
 
-    @Test(expected = ParseException.class)
+    @Test
     public void escapedMismatchEscapedClosingCurlyBracket() {
-        LspSnippetAssert.parse("func foo() {${0\\}");
+        // Without its '}', the tab stop is a text, as in VS Code (#2908)
+        LspSnippetNode[] actual = LspSnippetAssert.parse("func foo() {${0\\}");
+        assertEquals(actual,
+                LspSnippetAssert.text("func foo() {"), LspSnippetAssert.text("${0"), LspSnippetAssert.text("}"));
     }
 
     @Test
