@@ -3,7 +3,7 @@
   "name": "ESLint Language Server",
   "executeOnStartServer": false,
   "properties": {
-    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules"
+    "workingDir" : "$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted"
   },
   "check": {
     "exec": {
@@ -19,18 +19,29 @@
   },
   "run": {
     "exec": {
-      "name": "Install ESLint Language Server",
+      "name": "Create the package.json of ESLint Language Server",
       "workingDir": "${workingDir}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install vscode-langservers-extracted --force",
-        "default": "npm install vscode-langservers-extracted --force"
+        "windows": "npm.cmd init -y --init-module=.none --workspaces=false",
+        "default": "npm init -y --init-module=.none --workspaces=false"
       },
       "onSuccess": {
-        "configureServer": {
-          "name": "Configure ESlint Language Server command",
-          "command": "node \"${workingDir}/vscode-langservers-extracted/lib/eslint-language-server/eslintServer.js\" --stdio",
-          "update": true
+        "exec": {
+          "name": "Install ESLint Language Server",
+          "workingDir": "${workingDir}",
+          "ignoreStderr": true,
+          "command": {
+            "windows": "npm.cmd install vscode-langservers-extracted --force --workspaces=false",
+            "default": "npm install vscode-langservers-extracted --force --workspaces=false"
+          },
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure ESlint Language Server command",
+              "command": "node \"${workingDir}/node_modules/vscode-langservers-extracted/lib/eslint-language-server/eslintServer.js\" --stdio",
+              "update": true
+            }
+          }
         }
       }
     }

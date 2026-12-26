@@ -14,6 +14,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -82,6 +83,97 @@ public class ExecTaskTest {
     }
 
     @Test
+    public void testAnInstallerWhichRunsInTheNodeModulesFolderAndOneWhichRunsAboveItRunOneAtATime() throws Exception {
+        // As a server which was created from an earlier npm template, whose npm install runs in node_modules, and one
+        // from the template of today, which runs in the folder above: npm installs both into the same node_modules
+        // (#2870)
+        try (var workingDir = new WorkingDir()) {
+            var first = workingDir.startInstallation(() -> workingDir.holdFileTask()
+                    .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+            awaitHolds(first, workingDir.held);
+            // Its command fails if it runs while the command of the first one holds the file
+            Path nodeModules = workingDir.directory.resolve("node_modules");
+            var second = workingDir.startInstallation(() -> workingDir.holdFileTask(nodeModules)
+                    .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+            awaitWaits(second, "the command of the first installation",
+                    () -> !first.result().isDone() && Files.exists(workingDir.held));
+            workingDir.release();
+            List<Boolean> results = List.of(first.result().get(60, TimeUnit.SECONDS),
+                    second.result().get(60, TimeUnit.SECONDS));
+            assertEquals(List.of(true, true), results, "the two commands must not run at the same time");
+            // Also in two IDEs
+            assertEquals(ExecTask.getLockFile(workingDir.directory),
+                    ExecTask.getLockFile(nodeModules), "the lock file");
+        }
+    }
+
+    @Test
+    public void testAnInstallationWhichWaitedRunsNoneOfItsCommandsInTheDirectoryIfTheServerIsInstalledThen()
+            throws Exception {
+        // As npm init and then npm install, which run in the same directory (#2870)
+        try (var workingDir = new WorkingDir()) {
+            assertTrue(installAfterAnotherInstallation(workingDir, checkingAgain(), true, ""),
+                    "the commands must not run, since the check passes");
+        }
+    }
+
+    @Test
+    public void testAnInstallationWhichWaitedRunsItsCommandIfTheServerIsNotInstalledThen() throws Exception {
+        // As when the other installation only left the directory between its npm init and its npm install (#2870)
+        try (var workingDir = new WorkingDir()) {
+            var context = checkingAgain();
+            assertFalse(installAfterAnotherInstallation(workingDir, context, false, ""),
+                    "the command must run, since the check fails");
+            assertFalse(context.isInstalledMeanwhile(workingDir.locked("")),
+                    "no command after it may be skipped either");
+        }
+    }
+
+    @Test
+    public void testAnInstallationWhichWaitedStillRunsItsCommandInAnotherDirectory() throws Exception {
+        try (var workingDir = new WorkingDir()) {
+            var context = checkingAgain();
+            assertFalse(installAfterAnotherInstallation(workingDir, context, true, "other"),
+                    "the command in the other directory must run");
+            // It is the second command which failed: the first one was skipped
+            assertTrue(context.isInstalledMeanwhile(workingDir.locked("")),
+                    "the command in the directory must be skipped");
+        }
+    }
+
+    @Test
+    public void testAnInstallationRunsNoneOfItsCommandsInEachDirectoryInWhichTheServerIsInstalledMeanwhile()
+            throws Exception {
+        // As a command in one directory, one in another, and one in the first again, whose skip the second one's
+        // must not end (#2870)
+        try (var workingDir = new WorkingDir()) {
+            var context = checkingAgain();
+            context.addInstalledMeanwhileDir(workingDir.locked("one"));
+            context.addInstalledMeanwhileDir(workingDir.locked("other"));
+            for (String folder : List.of("one", "other", "one")) {
+                assertTrue(createTask(java("NoSuchProgram"), workingDir.directory.resolve(folder), descriptor())
+                        .run(context), "the command in '" + folder + "' must not run");
+            }
+        }
+    }
+
+    @Test
+    public void testTheCheckOfAnInstallationWhichWaitedRunsItsCommandInADirectoryWhoseCommandsAreSkipped()
+            throws Exception {
+        // A command which doesn't run succeeds: the check would pass, although the server isn't installed (#2870)
+        try (var workingDir = new WorkingDir()) {
+            var context = checkingAgain();
+            context.addInstalledMeanwhileDir(workingDir.locked("checked"));
+            var descriptor = descriptor();
+            descriptor.setCheck(createTask(java("NoSuchProgram"), workingDir.directory.resolve("checked"), descriptor));
+            assertFalse(installAfterAnotherInstallation(workingDir, context, descriptor, null),
+                    "the command of the check, and then that of the installation, must run");
+            assertFalse(context.isInstalledMeanwhile(workingDir.locked("")), "the check fails");
+            assertTrue(context.isCheckAgainAfterWaiting(), "the next command which waits must check again too");
+        }
+    }
+
+    @Test
     public void testAnInstallationWhichWaitedForAnotherOneDoesNotRunItsCommandIfTheServerIsInstalledThen() throws Exception {
         assertTrue(installAfterAnotherInstallation(true), "the command must not run, since the check passes");
     }
@@ -137,25 +229,68 @@ public class ExecTaskTest {
      */
     private static boolean installAfterAnotherInstallation(boolean checkAgainAfterWaiting) throws Exception {
         try (var workingDir = new WorkingDir()) {
-            // The command of the other installation holds the file until the test releases it
-            var other = workingDir.startInstallation(() -> workingDir.holdFileTask()
-                    .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
-            awaitHolds(other, workingDir.held);
-            // The other installation installs the server, which the check of the installer finds
-            Path installed = Files.createFile(workingDir.directory.resolve("installed"));
-            var descriptor = descriptor();
-            descriptor.setCheck(new FileExistsTask(null, "check", null, null, installed.toString(), descriptor));
-            var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+            var context = checkingAgain();
             context.setCheckAgainAfterWaiting(checkAgainAfterWaiting);
-            var installation = workingDir.startInstallation(() -> createTask(java("NoSuchProgram"), workingDir.directory,
-                    descriptor).run(context));
-            awaitWaits(installation, "the command of the other installation",
-                    () -> !other.result().isDone() && Files.exists(workingDir.held));
-            // The other installation ends
-            workingDir.release();
-            assertTrue(other.result().get(60, TimeUnit.SECONDS), "the other installation must succeed");
-            return installation.result().get(60, TimeUnit.SECONDS);
+            return installAfterAnotherInstallation(workingDir, context, true, null);
         }
+    }
+
+    /**
+     * Returns the context of an installation which started because its check failed, and which runs the check again
+     * once it waited for another one.
+     */
+    private static @NotNull InstallerContext checkingAgain() {
+        var context = new InstallerContext(null, InstallerContext.InstallerAction.RUN);
+        context.setCheckAgainAfterWaiting(true);
+        return context;
+    }
+
+    /**
+     * Runs an installation as {@link #installAfterAnotherInstallation(boolean)}, with the given context.
+     *
+     * @param workingDir   the directory of both installations.
+     * @param context      the context of the installation which waits.
+     * @param installs     true if the other installation installs the server, so that the check passes then.
+     * @param secondFolder the folder, relative to the directory, of a second command which runs after the first one and
+     *                     fails too if it runs, or null for one command only.
+     */
+    private static boolean installAfterAnotherInstallation(@NotNull WorkingDir workingDir,
+                                                           @NotNull InstallerContext context,
+                                                           boolean installs,
+                                                           @Nullable String secondFolder) throws Exception {
+        // The other installation installs the server, which the check of the installer finds
+        Path installed = workingDir.directory.resolve("installed");
+        if (installs) {
+            Files.createFile(installed);
+        }
+        var descriptor = descriptor();
+        descriptor.setCheck(new FileExistsTask(null, "check", null, null, installed.toString(), descriptor));
+        return installAfterAnotherInstallation(workingDir, context, descriptor, secondFolder);
+    }
+
+    /**
+     * Runs an installation as {@link #installAfterAnotherInstallation(WorkingDir, InstallerContext, boolean, String)},
+     * whose installer, with its check, is the given one.
+     */
+    private static boolean installAfterAnotherInstallation(@NotNull WorkingDir workingDir,
+                                                           @NotNull InstallerContext context,
+                                                           @NotNull ServerInstallerDescriptor descriptor,
+                                                           @Nullable String secondFolder) throws Exception {
+        // The command of the other installation holds the file until the test releases it
+        var other = workingDir.startInstallation(() -> workingDir.holdFileTask()
+                .run(new InstallerContext(null, InstallerContext.InstallerAction.RUN)));
+        awaitHolds(other, workingDir.held);
+        var second = secondFolder != null
+                ? createTask(java("NoSuchProgram"), workingDir.directory.resolve(secondFolder), descriptor) : null;
+        var task = new ExecTask(null, "install", null, second, java("NoSuchProgram"), workingDir.directory.toString(),
+                null, true, descriptor);
+        var installation = workingDir.startInstallation(() -> task.execute(context));
+        awaitWaits(installation, "the command of the other installation",
+                () -> !other.result().isDone() && Files.exists(workingDir.held));
+        // The other installation ends
+        workingDir.release();
+        assertTrue(other.result().get(60, TimeUnit.SECONDS), "the other installation must succeed");
+        return installation.result().get(60, TimeUnit.SECONDS);
     }
 
     /**
@@ -263,6 +398,13 @@ public class ExecTaskTest {
         }
 
         /**
+         * Returns the directory which a command in the given folder of this directory locks.
+         */
+        @NotNull Path locked(@NotNull String folder) {
+            return directory.resolve(folder).toAbsolutePath().normalize();
+        }
+
+        /**
          * Starts the given installation on a new thread, which the cleanup waits for.
          */
         @NotNull Installation startInstallation(@NotNull Callable<Boolean> installation) {
@@ -289,7 +431,15 @@ public class ExecTaskTest {
          * test releases it, and fails if another command or IDE holds it.
          */
         @NotNull ExecTask holdFileTask() throws Exception {
-            return createTask(java(HoldFile.class.getName(), held.toString(), release.toString()), directory, descriptor());
+            return holdFileTask(directory);
+        }
+
+        /**
+         * Returns an exec task as {@link #holdFileTask()}, whose command runs in the given directory.
+         */
+        @NotNull ExecTask holdFileTask(@NotNull Path commandDir) throws Exception {
+            return createTask(java(HoldFile.class.getName(), held.toString(), release.toString()), commandDir,
+                    descriptor());
         }
 
         /**

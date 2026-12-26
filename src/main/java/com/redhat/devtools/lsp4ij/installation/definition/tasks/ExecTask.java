@@ -107,9 +107,10 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * The locks of the working directories that exec tasks declare, by absolute path: the installers of two language
-     * servers which install into the same directory, as the CSS and ESLint language servers, which share their npm
-     * package, run there one at a time, else two {@code npm install} would break each other's install.
+     * The locks of the working directories that exec tasks declare, by the absolute path that {@link #getLockedDir}
+     * gives, so that a {@code node_modules} folder shares the lock of the folder above it: the installers of two
+     * language servers which install into the same directory, as the CSS and ESLint language servers, which share their
+     * npm package, run there one at a time, else two {@code npm install} would break each other's install.
      */
     private static final Map<Path, ReentrantLock> WORKING_DIR_LOCKS = new ConcurrentHashMap<>();
 
@@ -200,9 +201,13 @@ public class ExecTask extends InstallerTask {
             return false;
         }
         try (@Nullable WorkingDirLock workingDirLock = lockWorkingDir(context)) {
-            if (workingDirLock != null && workingDirLock.waited() && context.isCheckAgainAfterWaiting() && checkAgain(context)) {
+            if (workingDirLock != null && context.isCheckAgainAfterWaiting()
+                    && (context.isInstalledMeanwhile(workingDirLock.dir())
+                    || workingDirLock.waited() && checkAgain(context))) {
                 // As when the installers of the CSS and ESLint language servers start together: the one which waited
-                // doesn't install their npm package again (#1960)
+                // doesn't install their npm package again (#1960). Its later commands in the directory don't run
+                // either, as the npm install after an npm init (#2870)
+                context.addInstalledMeanwhileDir(workingDirLock.dir());
                 context.print("The installation which ran in the working directory meanwhile installed it: the command doesn't run");
                 return true;
             }
@@ -242,11 +247,21 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * Runs the check of the installer again, and returns true if it passes and false otherwise, or without a check.
+     * Runs the check of the installer again, and returns true if it passes and false otherwise, or without a check. The
+     * commands of the check all run, also in a directory where those of the installation don't, as a command which
+     * doesn't run succeeds, and the check would pass without checking anything.
      */
     private boolean checkAgain(@NotNull InstallerContext context) {
         InstallerTask check = getServerInstallerDeclaration().getCheck();
-        return check != null && check.execute(context);
+        if (check == null) {
+            return false;
+        }
+        context.setCheckAgainAfterWaiting(false);
+        try {
+            return check.execute(context);
+        } finally {
+            context.setCheckAgainAfterWaiting(true);
+        }
     }
 
     /**
@@ -268,7 +283,7 @@ public class ExecTask extends InstallerTask {
         if (workingDir == null) {
             return null;
         }
-        Path dir = workingDir.toAbsolutePath().normalize();
+        Path dir = getLockedDir(workingDir);
         ReentrantLock lock = WORKING_DIR_LOCKS.computeIfAbsent(dir, key -> new ReentrantLock());
         boolean waited = !lock.tryLock();
         if (waited) {
@@ -277,7 +292,7 @@ public class ExecTask extends InstallerTask {
         if (lock.getHoldCount() > 1) {
             // This thread runs in the directory already, as the check that the run of an installer runs again, and
             // holds its lock file
-            return new WorkingDirLock(lock, null, false);
+            return new WorkingDirLock(dir, lock, null, false);
         }
         @Nullable FileChannel lockFile = openLockFile(dir);
         try {
@@ -290,10 +305,10 @@ public class ExecTask extends InstallerTask {
             }
         } catch (RuntimeException e) {
             // Cancelled
-            new WorkingDirLock(lock, lockFile, false).close();
+            new WorkingDirLock(dir, lock, lockFile, false).close();
             throw e;
         }
-        return new WorkingDirLock(lock, lockFile, waited);
+        return new WorkingDirLock(dir, lock, lockFile, waited);
     }
 
     /**
@@ -312,12 +327,23 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * Returns the lock file of the given working directory, in {@link #LOCK_FILES_DIR}, or in the directory which the
-     * tests gave with {@link #setLockFilesDir(Path)}.
+     * Returns the directory whose lock the given working directory takes: the directory itself, or, for a
+     * {@code node_modules} folder, the folder above it, since an {@code npm install} in {@code node_modules} installs
+     * into the folder above, as one which runs in that folder does once it has a {@code package.json}: the installers
+     * of the npm templates before and since #2870.
+     */
+    private static @NotNull Path getLockedDir(@NotNull Path workingDir) {
+        Path dir = workingDir.toAbsolutePath().normalize();
+        return dir.endsWith("node_modules") && dir.getParent() != null ? dir.getParent() : dir;
+    }
+
+    /**
+     * Returns the lock file of the given working directory, that of {@link #getLockedDir}, in {@link #LOCK_FILES_DIR},
+     * or in the directory which the tests gave with {@link #setLockFilesDir(Path)}.
      */
     @VisibleForTesting
     static @NotNull Path getLockFile(@NotNull Path workingDir) {
-        Path dir = workingDir.toAbsolutePath().normalize();
+        Path dir = getLockedDir(workingDir);
         String name = dir.getFileName() != null ? dir.getFileName().toString() : "root";
         UUID id = UUID.nameUUIDFromBytes(dir.toString().getBytes(StandardCharsets.UTF_8));
         return Objects.requireNonNullElse(testLockFilesDir, LOCK_FILES_DIR).resolve(name + "-" + id + ".lock");
@@ -671,11 +697,13 @@ public class ExecTask extends InstallerTask {
      * The lock of a working directory that an exec task holds: the lock of the directory in this IDE, and the lock file
      * of the directory, whose file lock keeps out the exec tasks of the other IDEs, if this task holds it.
      *
+     * @param dir      the directory which is locked.
      * @param lock     the lock of the directory in this IDE.
      * @param lockFile the lock file of the directory, if this task holds it.
      * @param waited   true if the exec task waited for another one to leave the directory, and false otherwise.
      */
-    private record WorkingDirLock(@NotNull ReentrantLock lock,
+    private record WorkingDirLock(@NotNull Path dir,
+                                  @NotNull ReentrantLock lock,
                                   @Nullable FileChannel lockFile,
                                   boolean waited) implements AutoCloseable {
 

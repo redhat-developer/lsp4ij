@@ -24,7 +24,8 @@ To enable [EO](https://www.eolang.org/) language support in your IDE, you can in
 5. Once the installation completes, the server should start automatically and provide EO language support (diagnostics and semantic tokens).
 
 The installer installs the `eo-lsp-server` npm package into `$USER_HOME$/.lsp4ij/lsp/eo-lsp-server` with
-`npm install`, and sets the command to `"$USER_HOME$/.lsp4ij/lsp/eo-lsp-server/node_modules/.bin/eo-lsp-server" --stdio`
+`npm init -y` and `npm install`, and sets the command to
+`"$USER_HOME$/.lsp4ij/lsp/eo-lsp-server/node_modules/.bin/eo-lsp-server" --stdio`
 (`eo-lsp-server.cmd` on Windows). You need [Node.js](https://nodejs.org/en/download), with `npm`, on your PATH.
 
 To install the server yourself, run `npm install -g eo-lsp-server`, keep the command of the template,
