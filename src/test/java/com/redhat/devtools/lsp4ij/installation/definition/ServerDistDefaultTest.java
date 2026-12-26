@@ -67,6 +67,27 @@ public class ServerDistDefaultTest {
         }
     }
 
+    @Test
+    void anInstallerWhoseIdWindowsDoesntTakeAsAFolderNameHasNoDefaultServerDist() {
+        // Windows drops a period at the end, so that my-server. is the folder of my-server, and reserves the names of
+        // its devices, also with an extension. The check is the same on every system (#2871).
+        for (String id : List.of("my-server.", "my.server..", "_.", "con", "CON", "Aux", "prn", "NUL", "nul.server",
+                "con.tar.gz", "com1", "COM9", "lpt1", "LPT9")) {
+            for (var kind : ServerInstallerDescriptor.ServerKind.values()) {
+                assertNull(serverDist(installer(id, null), kind), id + " " + kind.name());
+            }
+        }
+    }
+
+    @Test
+    void anIdWhichOnlyStartsOrEndsLikeAReservedNameStillHasADefaultServerDist() {
+        for (String id : List.of("console", "com10", "com0", "lpt", "nul-server", "my-con", "my.server", "_server",
+                "a", "_", "my-server-", "my_server_", "v1.2")) {
+            assertEquals("$USER_HOME$/.lsp4ij/lsp/" + id,
+                    serverDist(installer(id, null), ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER), id);
+        }
+    }
+
     private static @Nullable String serverDist(@NotNull String installer,
                                                @NotNull ServerInstallerDescriptor.ServerKind kind) {
         return (String) new InstallerTaskRegistry().loadInstaller(installer, kind).getProperties()
