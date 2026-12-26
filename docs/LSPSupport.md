@@ -1209,6 +1209,20 @@ The `containerName` of a symbol, such as the class of a method, shows before the
 `Outline:Point.distance` both find `distance` in `Outline:Point`. For a symbol without a container, as before, `Go to
 Symbol` matches the query against the path of the symbol's file, and `Go to Class` against its name only.
 
+The client configuration of a user-defined language server turns its workspace symbols off, as when another plugin
+already lists the symbols of the language, for example the Scala plugin next to Metals. `Go to Symbol`, `Go to Class`
+and `Search Everywhere` then don't ask the language server, whose other features stay on (since LSP4IJ 0.31.2):
+
+```json
+{
+  "workspaceSymbol": {
+    "enabled": false
+  }
+}
+```
+
+A plugin turns them off by overriding `isEnabled` of its `LSPWorkspaceSymbolFeature`.
+
 A language server which supports [workspaceSymbol/resolve](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_symbolResolve) (`resolveProvider`) can return a symbol whose location has a URI but no range, since the client declares that it resolves `location.range`. The range is then resolved when the symbol is opened.
 
 ### Text Document Content

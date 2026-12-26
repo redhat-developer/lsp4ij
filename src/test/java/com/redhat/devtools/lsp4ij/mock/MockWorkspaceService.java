@@ -52,6 +52,7 @@ public class MockWorkspaceService implements WorkspaceService {
     private Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> workspaceSymbolResolveProcessor;
     private final List<WorkspaceSymbol> workspaceSymbolResolveRequests = new CopyOnWriteArrayList<>();
     private volatile Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> workspaceSymbols;
+    private final List<String> workspaceSymbolQueries = new CopyOnWriteArrayList<>();
 
     /**
      * Sets the answer of this server to workspace/symbol, for any query.
@@ -60,6 +61,13 @@ public class MockWorkspaceService implements WorkspaceService {
      */
     public void setWorkspaceSymbols(Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>> symbols) {
         this.workspaceSymbols = symbols;
+    }
+
+    /**
+     * @return the queries of the workspace/symbol requests this server received, in order
+     */
+    public List<String> getWorkspaceSymbolQueries() {
+        return workspaceSymbolQueries;
     }
 
     public void setWorkspaceSymbolResolveProcessor(Function<WorkspaceSymbol, CompletableFuture<WorkspaceSymbol>> processor) {
@@ -251,6 +259,7 @@ public class MockWorkspaceService implements WorkspaceService {
 	@Override
 	public CompletableFuture<Either<List<? extends SymbolInformation>, List<? extends WorkspaceSymbol>>> symbol(
 			WorkspaceSymbolParams params) {
+		workspaceSymbolQueries.add(params.getQuery());
 		var symbols = workspaceSymbols;
 		// No-op unless the test sets the symbols
 		return symbols != null ? CompletableFuture.completedFuture(symbols) : null;
