@@ -267,8 +267,9 @@ final class ProjectServersWatcher implements AsyncFileListener, Disposable {
      * folder by LSP4IJ, which marks its changes, runs then, as {@link ProjectServerFolders#isAWriteRunning()} says.
      */
     private @NotNull String describe(@NotNull VFileEvent event, @NotNull String path, @NotNull String newPath) {
+        // A move into .lsp4ij from outside of it has the whole path which it came from
         StringBuilder description = new StringBuilder(event.getClass().getSimpleName()).append(' ')
-                .append(relativePathOf(path));
+                .append(isInFolder(path) ? relativePathOf(path) : path);
         if (!newPath.equals(path)) {
             description.append(" -> ").append(isInFolder(newPath) ? relativePathOf(newPath) : newPath);
         } else if (event instanceof VFilePropertyChangeEvent property) {
