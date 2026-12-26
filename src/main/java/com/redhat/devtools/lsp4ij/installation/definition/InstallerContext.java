@@ -62,9 +62,11 @@ import java.util.regex.Pattern;
  */
 public class InstallerContext implements Reporter {
 
-    private static final Pattern ANY_PROPERTY = Pattern.compile("\\$\\{[^}]*}");
+    // A property, or the start of one without its closing brace, up to the end of its folder name
+    private static final Pattern ANY_PROPERTY = Pattern.compile("\\$\\{[^{}]*}|\\$\\{[^{}/\\\\]*");
     private static final Pattern PROPERTY_NAME = Pattern.compile("\\$\\{([^{}]*)}");
-    private static final Pattern LSP4IJ_PROPERTY = Pattern.compile("\\$\\{(?:serverDist|(?:server|runtime|output)\\.[^}]*)}");
+    private static final Pattern LSP4IJ_PROPERTY =
+            Pattern.compile("\\$\\{(?:serverDist|(?:server|runtime|output)\\.[^}]*)}");
 
     /**
      * Represents a structured status message with an associated severity level.
@@ -540,8 +542,8 @@ public class InstallerContext implements Reporter {
 
     /**
      * Replaces the properties of this context in the given text, and those in their values, as {@code ${serverDist}} in
-     * the value of a property of the installer. A property whose value leads back to a property which is being replaced,
-     * as of two which have each other, stays as it is.
+     * the value of a property of the installer. A property whose value leads back to a property which is being
+     * replaced, as of two which have each other, stays as it is.
      *
      * @param unresolved the text.
      * @return the text with its properties replaced.
@@ -592,11 +594,12 @@ public class InstallerContext implements Reporter {
     /**
      * Returns the first {@code ${...}} of the given path which this context doesn't have, as a mistyped
      * {@code ${serverDst}}, or {@code ${serverDist}} of an installer without an {@code id}: a task which used the path
-     * would create a folder with that name, or look into it (#2868). An environment variable, as {@code ${HOME}}, is one too, as
-     * nothing replaces it in a path.
+     * would create a folder with that name, or look into it (#2868). An environment variable, as {@code ${HOME}}, is
+     * one too, as nothing replaces it in a path, and so is a property without its closing brace.
      *
      * @param path a path of a task, as the installer gives it.
-     * @return the first {@code ${...}} which stays in the path, or null if none does.
+     * @return the first {@code ${...}} which stays in the path, with its closing brace if it has one, or null if none
+     * does. {@link #describeUnresolvedProperty(String)} says why it stays.
      */
     @ApiStatus.Internal
     public @Nullable String getUnresolvedPropertyOfPath(@NotNull String path) {
@@ -613,11 +616,36 @@ public class InstallerContext implements Reporter {
      *
      * @param command a command of a task, or an argument of it, as the installer gives it.
      * @return the first property of LSP4IJ which stays in the command, or null if none does.
+     * {@link #describeUnresolvedProperty(String)} says why it stays.
      */
     @ApiStatus.Internal
     public @Nullable String getUnresolvedPropertyOfCommand(@NotNull String command) {
         return findFirst(LSP4IJ_PROPERTY,
                 Objects.requireNonNull(replaceProperties(command, Set.of(), false)));
+    }
+
+    /**
+     * Returns the given property, which stayed in a path or in a command, with why it did, for the message of an error:
+     * {@code ${serverDst}, which the installer doesn't have}.
+     *
+     * @param property a property which {@link #getUnresolvedPropertyOfPath(String)} or
+     *                 {@link #getUnresolvedPropertyOfCommand(String)} found.
+     * @return the property, and why it isn't replaced.
+     */
+    @ApiStatus.Internal
+    public @NotNull String describeUnresolvedProperty(@NotNull String property) {
+        if (!property.endsWith("}")) {
+            return property + ", which has no closing }";
+        }
+        String key = property.substring("${".length(), property.length() - 1);
+        if (getProperty(key) != null) {
+            // It has a value, which leads back to a property which is being replaced
+            return property + ", whose value has a property that refers back to itself";
+        }
+        if (ServerInstallerDescriptor.SERVER_DIST_PROPERTY.equals(key)) {
+            return property + ", which the installer doesn't have: it needs an id which can be the name of a folder";
+        }
+        return property + ", which the installer doesn't have";
     }
 
     private static @Nullable String findFirst(@NotNull Pattern pattern, @NotNull String text) {
@@ -770,8 +798,9 @@ public class InstallerContext implements Reporter {
     }
 
     /**
-     * Records that the {@code start} of the installer failed as the installer has an error, which has to be fixed first:
-     * the {@code showMessage} of an {@code onFail}, as one which says that the runtime is missing, doesn't replace it.
+     * Records that the {@code start} of the installer failed as the installer has an error, which has to be fixed
+     * first: the {@code showMessage} of an {@code onFail}, as one which says that the runtime is missing, doesn't
+     * replace it.
      *
      * @param startFailure the error of the installer.
      */

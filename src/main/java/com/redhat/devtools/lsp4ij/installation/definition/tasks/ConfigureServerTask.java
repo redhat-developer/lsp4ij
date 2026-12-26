@@ -59,7 +59,7 @@ public class ConfigureServerTask extends InstallerTask {
             }
             String property = context.getUnresolvedPropertyOfCommand(command);
             if (property != null) {
-                printCommandError(context, property + ", which the installer doesn't have");
+                printCommandError(context, context.describeUnresolvedProperty(property));
                 return false;
             }
             // At INFO, as the line for the log of what the task did

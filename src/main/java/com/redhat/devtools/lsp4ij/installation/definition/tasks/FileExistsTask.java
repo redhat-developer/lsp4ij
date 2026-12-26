@@ -76,7 +76,7 @@ public class FileExistsTask extends InstallerTask {
         String property = context.getUnresolvedPropertyOfPath(file);
         if (property != null) {
             // Not a file which is missing: the installer has to be fixed (#2868)
-            context.printError("The file '" + file + "' has " + property + ", which the installer doesn't have");
+            context.printError("The file '" + file + "' has " + context.describeUnresolvedProperty(property));
             context.removeProperty(CHECK_FILE_PROPERTY);
             return false;
         }

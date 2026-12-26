@@ -193,8 +193,8 @@ public class ExecTask extends InstallerTask {
     public boolean run(@NotNull InstallerContext context) {
         String error = getUnresolvedPropertyError(context);
         if (error != null) {
-            // Before the lock of the working directory, which would create a lock file for a folder with that name. Only the
-            // console and the log say it, as for a command which fails, whose onFail can still go on
+            // Before the lock of the working directory, which would create a lock file for a folder with that name.
+            // Only the console and the log say it, as for a command which fails, whose onFail can still go on
             context.printError("The step '" + (getName() != null ? getName() : "exec") + "' can't run: " + error);
             return false;
         }
@@ -231,12 +231,12 @@ public class ExecTask extends InstallerTask {
         for (String argument : command) {
             String property = context.getUnresolvedPropertyOfCommand(argument);
             if (property != null) {
-                return "its command has " + property + ", which the installer doesn't have";
+                return "its command has " + context.describeUnresolvedProperty(property);
             }
         }
         String property = workingDir != null ? context.getUnresolvedPropertyOfPath(workingDir) : null;
         return property != null
-                ? "its workingDir '" + workingDir + "' has " + property + ", which the installer doesn't have"
+                ? "its workingDir '" + workingDir + "' has " + context.describeUnresolvedProperty(property)
                 : null;
     }
 

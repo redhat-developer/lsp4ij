@@ -150,16 +150,19 @@ LSP4IJ replaces them in the `workingDir` of an `exec` and of a `checkRuntime`, t
 a `checkRuntime`. An earlier version replaces only `${server.command}` there, and only when it is the whole command, as in
 `"command": "${server.command}"`, which still gives the command of the server split into its arguments. A property is replaced with its value as written: its macros, such as
 `$USER_HOME$`, are expanded where the value is used. The value can have other properties, as `"myDir": "${serverDist}/bin"`,
-since LSP4IJ 0.31.2: an earlier version replaces them or not, depending on their names.
+since LSP4IJ 0.31.2: an earlier version replaces them or not, depending on their names. A property whose value leads
+back to itself, as `"serverDist": "${serverDist}/v2"`, isn't replaced: an installer which declares `serverDist` has no
+default of it.
 
 Since LSP4IJ 0.31.2, a task which takes a property that the installer doesn't have fails, and the console names the
-property, as does the notification for a `download`, a `configureServer` or a `checkRuntime`:
+property and why it isn't replaced, as does the notification for a `download`, a `configureServer` or a `checkRuntime`:
 
 * In a path, the `workingDir` of an `exec` or a `checkRuntime`, the `output.dir` of a `download` and the `file` of a
   `fileExists`, any `${name}` which isn't replaced is an error, as a mistyped `${serverDst}`, or `${serverDist}` in an
-  installer without an `id`. An environment variable, as `${HOME}`, is one too, as LSP4IJ doesn't replace it there: use
-  `$USER_HOME$`. LSP4IJ 0.31.1 and earlier take it as the name of a folder: a `download` or an `exec` creates it, or
-  fails, as in `/` for an IDE started from the Dock, and a `fileExists` looks for the file in it.
+  installer without an `id`. So is a `${name` without its `}`, as in `${serverDist/bin`. An environment variable, as
+  `${HOME}`, is one too, as LSP4IJ doesn't replace it there: use `$USER_HOME$`. LSP4IJ 0.31.1 and earlier take it as
+  the name of a folder: a `download` or an `exec` creates it, or fails, as in `/` for an IDE started from the Dock, and
+  a `fileExists` looks for the file in it.
 * In the `command` of an `exec`, a `checkRuntime`, a `configureServer` or a `replaceTemplateCommand`, only
   `${serverDist}` and the names which start with `server.`, `runtime.` or `output.` are errors, and in the last two also
   a `${check.file}` that no `fileExists` found a file for. Other text in `${}` is the command's, as an environment

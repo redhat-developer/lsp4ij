@@ -132,6 +132,29 @@ public class UnresolvedPropertyTest {
                 "workingDir", "${HOME}");
     }
 
+    @Test
+    public void testAPropertyWithoutItsClosingBraceInAPathIsAnError() throws IOException {
+        String expected = "has ${serverDist, which has no closing }";
+        String path = dir + "/${serverDist/bin";
+        var exec = context(null);
+        assertFalse(run(load("my-server", "run", "exec", Map.of("command", print("hello"), "workingDir", path)), exec));
+        assertTrue(printed(exec).contains(expected), printed(exec));
+
+        var download = context(null);
+        assertFalse(run(load("my-server", "run", "download", Map.of("url", "file:///missing.txt",
+                "output", Map.of("dir", path, "file", Map.of("name", "server.txt")))), download));
+        assertTrue(printed(download).contains(expected), printed(download));
+
+        var fileExists = context(null);
+        assertFalse(run(load("my-server", "run", "fileExists", Map.of("file", path)), fileExists));
+        assertTrue(printed(fileExists).contains(expected), printed(fileExists));
+        assertEmptyDir();
+
+        // Before a property which is replaced, and at the end of the path
+        assertEquals("${dist", fileExists.getUnresolvedPropertyOfPath("${dist/${serverDist}/bin"));
+        assertEquals("${", fileExists.getUnresolvedPropertyOfPath("/bin/${"));
+    }
+
     // --- Commands: only a property of LSP4IJ which is left is an error (#2869)
 
     @Test
@@ -246,6 +269,51 @@ public class UnresolvedPropertyTest {
         assertFalse(run(installer, context));
         assertTrue(printed(context).contains("workingDir '" + dir + "/${one}' has ${"), printed(context));
         assertEmptyDir();
+    }
+
+    @Test
+    public void testAPropertyWhoseValueLeadsBackToItselfIsNotReportedAsMissing() throws IOException {
+        // As one which tries a folder in the default ${serverDist}, which the installer then doesn't get
+        for (var properties : List.of(Map.<String, Object>of("serverDist", "${serverDist}/v2"),
+                Map.<String, Object>of("serverDist", "${dir}/v2", "dir", "${serverDist}"))) {
+            var path = context(null);
+            assertFalse(run(load("my-server", "run", "exec",
+                    Map.of("command", print("hello"), "workingDir", dir + "/" + SERVER_DIST), properties), path));
+            assertRefersBackToItself("workingDir '" + dir + "/" + SERVER_DIST + "'", path);
+
+            var command = context(null);
+            assertFalse(run(load("my-server", "run", "exec", exec("dist=" + SERVER_DIST), properties), command));
+            assertRefersBackToItself("command", command);
+
+            var server = context(new Server("old"));
+            assertFalse(run(load("my-server", "run", "configureServer", Map.of("command", SERVER_DIST + "/server"),
+                    properties), server));
+            assertRefersBackToItself("command '" + SERVER_DIST + "/server'", server);
+        }
+        assertEmptyDir();
+    }
+
+    private static void assertRefersBackToItself(@NotNull String what, @NotNull InstallerContext context) {
+        String printed = printed(context);
+        assertTrue(printed.contains(what + " has " + SERVER_DIST
+                + ", whose value has a property that refers back to itself"), printed);
+        assertFalse(printed.contains("doesn't have"), printed);
+    }
+
+    @Test
+    public void testAMissingServerDistSaysThatTheInstallerNeedsAnIdWhichCanBeAFolder() {
+        String expected = "its command has " + SERVER_DIST
+                + ", which the installer doesn't have: it needs an id which can be the name of a folder";
+        for (String id : new String[]{null, "my server", "my-server.", "nul.server"}) {
+            var context = context(null);
+
+            assertFalse(run(load(id, "run", "exec", exec(SERVER_DIST)), context), id);
+            assertTrue(printed(context).contains(expected), printed(context));
+        }
+        // Another property doesn't come from the id
+        var context = context(null);
+        assertFalse(run(load(null, "run", "exec", exec("${output.dir}")), context));
+        assertFalse(printed(context).contains("needs an id"), printed(context));
     }
 
     @Test
