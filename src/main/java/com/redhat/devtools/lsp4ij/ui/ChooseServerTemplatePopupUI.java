@@ -18,6 +18,7 @@ import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.speedSearch.SpeedSearchSupply;
 import com.intellij.ui.speedSearch.SpeedSearchUtil;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -36,6 +37,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -72,6 +74,16 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     // it, or tell the user something. The tasks which follow them may install it, as may a task of another plugin
     private static final Set<String> NOT_INSTALLING_TASKS = Set.of(CONFIGURE_SERVER_JSON_PROPERTY, "showMessage",
             "checkRuntime", "fileExists", "setInput", "replaceTemplateCommand", "initialize");
+
+    // The ranks of a template for a search, by where it finds the template, the first first (#2875): the first of its
+    // languages, which is the search, another one which is, one which has the search, the name of its server, its id
+    // or its name, and else only the terms of its mappings, as the file name patterns which Harper has of most
+    // languages
+    private static final int FIRST_LANGUAGE = 0;
+    private static final int LANGUAGE = 1;
+    private static final int PART_OF_A_LANGUAGE = 2;
+    private static final int SERVER_ID_OR_NAME = 3;
+    private static final int MAPPINGS_ONLY = 4;
 
     /**
      * Where the columns of the name of the server and of the id start, for the font which they were measured in.
@@ -138,6 +150,59 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         return language == null || language.isBlank() ? null : language;
     }
 
+    /**
+     * Returns the languages of the first column of the given template, the first first: those of its languages, else
+     * its name, which the column shows then.
+     */
+    private static @NotNull List<String> getLanguages(@NotNull ServerTemplate template) {
+        return Stream.of(getSortKey(template).split(","))
+                .map(String::trim)
+                .filter(part -> !part.isEmpty())
+                .toList();
+    }
+
+    @Override
+    protected int getSearchRank(@NotNull T template, @NotNull String search, @NotNull Predicate<String> matches) {
+        String wanted = search.trim();
+        List<String> languages = getLanguages(template);
+        if (!languages.isEmpty() && languages.get(0).equalsIgnoreCase(wanted)) {
+            return FIRST_LANGUAGE;
+        }
+        if (languages.stream().anyMatch(language -> language.equalsIgnoreCase(wanted))) {
+            return LANGUAGE;
+        }
+        if (languages.stream().anyMatch(matches)) {
+            return PART_OF_A_LANGUAGE;
+        }
+        if (Stream.of(template.getType(), template.getId(), template.getName())
+                .filter(Objects::nonNull)
+                .anyMatch(matches)) {
+            return SERVER_ID_OR_NAME;
+        }
+        return MAPPINGS_ONLY;
+    }
+
+    /**
+     * Returns the first term of the mappings of the given template which the search of the given list matches, if the
+     * search finds the template only by its mappings, else null.
+     */
+    private @Nullable String getMatchedMapping(@NotNull JList<?> list, @NotNull T template) {
+        SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
+        String text = search != null ? search.getEnteredPrefix() : null;
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        Predicate<String> matches = term -> search.matchingFragments(term) != null;
+        if (getSearchRank(template, text, matches) != MAPPINGS_ONLY) {
+            return null;
+        }
+        return template.getMappingSearchTerms().stream()
+                .filter(Objects::nonNull)
+                .filter(matches)
+                .findFirst()
+                .orElse(null);
+    }
+
     @Override
     protected void customizeRow(@NotNull SimpleColoredComponent row,
                                 @NotNull JList<? extends T> list,
@@ -162,6 +227,13 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         row.appendTextPadding(columns.id());
         SpeedSearchUtil.appendFragmentsForSpeedSearch(list, Objects.requireNonNullElse(template.getId(), ""),
                 SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
+        // Why the search finds a template whose columns it doesn't match, as Harper by "*.swift"
+        String mapping = getMatchedMapping(list, template);
+        if (mapping != null) {
+            row.append("  ", SimpleTextAttributes.GRAY_ATTRIBUTES);
+            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, mapping, SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES,
+                    selected, row);
+        }
     }
 
     /**

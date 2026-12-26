@@ -1466,7 +1466,9 @@ languages of a template, the name of its DAP server, as `Delve`, and its id, sor
 has the name of the template, a description, its files, whether LSP4IJ installs the DAP server or only finds the one you
 install, and its page. Typing searches, as the bottom of the popup says: the search finds a template by its languages,
 the name of its server, its name, its id, or the languages, file types and file name patterns of its mappings: `rust`
-finds `CodeLLDB`.
+finds `CodeLLDB`. The search shows first the templates whose first language is what you typed, then those which have it
+among their languages, then those whose server, name or id it finds, and last those which it finds only by their
+mappings, with the file name pattern which it matched after the id. Enter chooses the first one.
 
 ### Custom template
 
