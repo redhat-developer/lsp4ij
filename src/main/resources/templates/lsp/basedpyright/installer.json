@@ -29,11 +29,11 @@
       "onSuccess": {
         "exec": {
           "name": "Install basedpyright",
-          "workingDir": "${serverDist}/node_modules",
+          "workingDir": "${serverDist}",
           "ignoreStderr": true,
           "command": {
-            "windows": "npm.cmd install basedpyright --force",
-            "default": "npm install basedpyright --force"
+            "windows": "npm.cmd install --prefix . basedpyright --force",
+            "default": "npm install --prefix . basedpyright --force"
           },
           "onSuccess": {
             "configureServer": {

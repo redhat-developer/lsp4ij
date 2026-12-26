@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install TypeScript Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install typescript-language-server typescript@6 --force",
-        "default": "npm install typescript-language-server typescript@6 --force"
+        "windows": "npm.cmd install --prefix . typescript-language-server typescript@6 --force",
+        "default": "npm install --prefix . typescript-language-server typescript@6 --force"
       },
       "onSuccess": {
         "configureServer": {

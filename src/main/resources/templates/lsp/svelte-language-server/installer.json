@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install Svelte Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install svelte-language-server --force",
-        "default": "npm install svelte-language-server --force"
+        "windows": "npm.cmd install --prefix . svelte-language-server --force",
+        "default": "npm install --prefix . svelte-language-server --force"
       },
       "onSuccess": {
         "configureServer": {

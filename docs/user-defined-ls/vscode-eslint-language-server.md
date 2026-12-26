@@ -25,7 +25,7 @@ To enable [ESLint](https://eslint.org/) language support in your IDE, you can in
 
 The installer installs [vscode-langservers-extracted](https://github.com/hrsh7th/vscode-langservers-extracted), which
 has the ESLint language server, into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted` with
-`npm install vscode-langservers-extracted --force`. The [CSS Language Server](./vscode-css-language-server.md) template
+`npm install --prefix . vscode-langservers-extracted --force`. The [CSS Language Server](./vscode-css-language-server.md) template
 installs the same package into the same folder. You need [Node.js](https://nodejs.org/en/download), with `npm`, on
 your PATH. The command starts the ESLint language server where the installer puts it:
 

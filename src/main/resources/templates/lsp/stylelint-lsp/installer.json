@@ -18,11 +18,11 @@
   "run": {
     "exec": {
       "name": "Install Stylelint Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install stylelint-lsp --force",
-        "default": "npm install stylelint-lsp --force"
+        "windows": "npm.cmd install --prefix . stylelint-lsp --force",
+        "default": "npm install --prefix . stylelint-lsp --force"
       },
       "onSuccess": {
         "configureServer": {

@@ -366,7 +366,7 @@ environment of its working directory, as a language server does (see
 and LSP4IJ looks the command up in the `PATH` of that environment, so that `npm` is the one of the directory's `node`.
 
 Two `exec` tasks with the same `workingDir` run one after the other, also in two IDEs, as those of the CSS and ESLint
-installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted/node_modules`.
+installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted`.
 An installation which started because its check failed, and waited, runs the check again once the other task is done,
 and skips the command if the check then passes. `Reinstall` and the links of the `Installer` tab don't skip it.
 
@@ -394,11 +394,11 @@ as the bundled template does:
   "run": {
     "exec": {
       "name": "Install TypeScript Language Server",
-      "workingDir": "${serverDist}/node_modules",
+      "workingDir": "${serverDist}",
       "ignoreStderr": true,
       "command": {
-        "windows": "npm.cmd install typescript-language-server typescript --force",
-        "default": "npm install typescript-language-server typescript --force"
+        "windows": "npm.cmd install --prefix . typescript-language-server typescript@6 --force",
+        "default": "npm install --prefix . typescript-language-server typescript@6 --force"
       },
       "onSuccess": {
         "configureServer": {
@@ -414,10 +414,9 @@ as the bundled template does:
 }
 ```
 
-`npm install` runs in the `node_modules` folder of the server, because npm installs into the first folder, from its
-working directory up, which has a `package.json` or a `node_modules` folder. Run in a new, empty folder, it would install
-into a parent folder which has one, such as the home directory. Run in `node_modules`, it installs into its parent,
-`${serverDist}`, `$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, so the command is in
+`--prefix .` makes npm install into the `workingDir`, `${serverDist}`,
+`$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, also when a parent folder, such as the home directory, has a
+`package.json` or a `node_modules` folder, into which npm would install otherwise. So the command is in
 `${serverDist}/node_modules/.bin`. As the installer doesn't declare `serverDist`, its `minLsp4ijVersion` makes an
 earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
 [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
