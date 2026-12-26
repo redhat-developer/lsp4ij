@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
@@ -19,6 +21,7 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateMana
 import com.redhat.devtools.lsp4ij.ui.FormPanelBuilder;
 import com.redhat.devtools.lsp4ij.ui.LanguageServerSuggestionEditorNotificationProvider;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -28,6 +31,7 @@ import javax.swing.SpinnerNumberModel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -44,8 +48,23 @@ final class LanguageServersConfigurationTab {
     private ActionLink suggestAgainLink;
     // Set by "Suggest them again", which Apply does
     private boolean suggestAgainRequested;
+    // The templates, null until something loaded them, and what loads them, which reads them from the JAR of LSP4IJ
+    private final @NotNull Supplier<@Nullable LanguageServerTemplateManager> loadedTemplates;
+    private final @NotNull Runnable loadTemplates;
 
-    @NotNull JComponent createComponent() {        fileOperationsTimeoutSpinner = new JSpinner(
+    LanguageServersConfigurationTab() {
+        this(() -> ApplicationManager.getApplication().getServiceIfCreated(LanguageServerTemplateManager.class),
+                LanguageServerTemplateManager::getInstance);
+    }
+
+    LanguageServersConfigurationTab(@NotNull Supplier<@Nullable LanguageServerTemplateManager> loadedTemplates,
+                                    @NotNull Runnable loadTemplates) {
+        this.loadedTemplates = loadedTemplates;
+        this.loadTemplates = loadTemplates;
+    }
+
+    @NotNull JComponent createComponent() {
+        fileOperationsTimeoutSpinner = new JSpinner(
                 new SpinnerNumberModel(
                         LanguageServerSettings.DEFAULT_FILE_OPERATIONS_TIMEOUT,
                         0, 60000, 500));
@@ -78,7 +97,23 @@ final class LanguageServersConfigurationTab {
         JPanel tab = new JPanel(new BorderLayout());
         tab.add(settingsPanel, BorderLayout.NORTH);
         reset();
+        loadTemplatesInBackground();
         return tab;
+    }
+
+    /**
+     * Loads the templates if nothing did yet, not on the UI thread, as it reads them from the JAR of LSP4IJ, and then
+     * shows the names of the dismissed ones. The New Language Server dialog of the page has them then too.
+     */
+    private void loadTemplatesInBackground() {
+        if (loadedTemplates.get() != null) {
+            return;
+        }
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            loadTemplates.run();
+            // Over the Settings dialog, which is modal
+            ApplicationManager.getApplication().invokeLater(this::updateDismissedSuggestions, ModalityState.any());
+        });
     }
 
     boolean isModified() {
@@ -123,7 +158,7 @@ final class LanguageServersConfigurationTab {
 
     /**
      * Shows the names of the templates whose suggestion the user dismissed, none once "Suggest them again" is clicked,
-     * and the link only while there are some.
+     * and the link only while there are some. Until the templates are loaded, it shows their ids.
      */
     private void updateDismissedSuggestions() {
         if (dismissedSuggestionsLabel == null || suggestAgainLink == null) {
@@ -132,12 +167,12 @@ final class LanguageServersConfigurationTab {
         List<String> ids = suggestAgainRequested
                 ? List.of()
                 : LanguageServerSuggestionEditorNotificationProvider.getDismissedTemplateIds();
-        var templates = LanguageServerTemplateManager.getInstance();
+        var templates = loadedTemplates.get();
         dismissedSuggestionsLabel.setText(ids.isEmpty()
                 ? LanguageServerBundle.message("language.server.suggest.dismissed.none")
                 : ids.stream()
                 .map(id -> {
-                    var template = templates.findTemplateById(id);
+                    var template = templates != null ? templates.findTemplateById(id) : null;
                     return template != null ? template.getName() : id;
                 })
                 .collect(Collectors.joining(", ")));
