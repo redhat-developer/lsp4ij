@@ -381,6 +381,12 @@
       "title": "Client-side workspace symbol configuration",
       "additionalProperties": false,
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Enable workspace symbols",
+          "description": "Whether or not the IDE's Go to Symbol, Go to Class and Search Everywhere list the workspace symbols of the language server. When false, they don't ask it, as when another plugin already lists the symbols of the language.",
+          "default": true
+        },
         "supportsGotoClass": {
           "type": "boolean",
           "title": "Go to class support",

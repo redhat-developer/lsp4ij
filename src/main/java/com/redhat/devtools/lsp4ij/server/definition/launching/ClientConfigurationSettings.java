@@ -322,6 +322,12 @@ public class ClientConfigurationSettings {
      */
     public static class ClientConfigurationWorkspaceSymbolSettings {
         /**
+         * Whether or not Go to Symbol, Go to Class and Search Everywhere list the workspace symbols of the language
+         * server. Defaults to true.
+         */
+        public boolean enabled = true;
+
+        /**
          * Whether or not the language server can support the IDE's Go To Class action efficiently. Defaults to false.
          */
         public boolean supportsGotoClass = false;
