@@ -53,6 +53,9 @@ public class SnippetTemplateLoader extends AbstractLspSnippetHandler {
     private static final char INVOCATION_START = '(';
     private static final char INVOCATION_END = ')';
 
+    // The name of the variable of a final tab stop with a placeholder, ex : ${0:name}
+    private static final String FINAL_TAB_STOP = "0";
+
     private final Template template;
     private final boolean useTemplateForInvocationOnlySnippet;
 
@@ -192,6 +195,19 @@ public class SnippetTemplateLoader extends AbstractLspSnippetHandler {
                 template.addEndVariable();
             }
         }
+        if (endsWithoutFinalTabStop(effectiveTemplateSegments)) {
+            template.addEndVariable();
+        }
+    }
+
+    /**
+     * Returns true if the given segments have a variable but no final tab stop, <code>$0</code>, which is then at the
+     * end of the snippet, as LSP specifies. IntelliJ doesn't move the caret at the end of an inline template without one.
+     */
+    private static boolean endsWithoutFinalTabStop(@NotNull List<SnippetTemplateSegment> segments) {
+        return segments.stream().anyMatch(segment -> segment.isVariable() || segment.isNamedVariable())
+                && segments.stream().noneMatch(segment -> segment.isEndVariable()
+                || FINAL_TAB_STOP.equals(segment.getVariableName()));
     }
 
     /**

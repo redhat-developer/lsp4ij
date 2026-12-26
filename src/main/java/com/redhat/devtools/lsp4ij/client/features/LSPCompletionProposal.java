@@ -17,11 +17,8 @@ import com.intellij.codeInsight.completion.CompletionInitializationContext;
 import com.intellij.codeInsight.completion.InsertionContext;
 import com.intellij.codeInsight.completion.LookupElementListPresenter;
 import com.intellij.codeInsight.lookup.*;
-import com.intellij.codeInsight.template.Expression;
-import com.intellij.codeInsight.template.Result;
 import com.intellij.codeInsight.template.Template;
 import com.intellij.codeInsight.template.TemplateManager;
-import com.intellij.codeInsight.template.impl.Variable;
 import com.intellij.model.Pointer;
 import com.intellij.model.Symbol;
 import com.intellij.openapi.application.ApplicationManager;
@@ -32,13 +29,11 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorModificationUtil;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
-import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.platform.backend.documentation.DocumentationResult;
 import com.intellij.platform.backend.documentation.DocumentationTarget;
 import com.intellij.platform.backend.presentation.TargetPresentation;
 import com.intellij.psi.PsiFile;
-import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -52,7 +47,6 @@ import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.ApiStatus;
-import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
@@ -66,7 +60,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-import static com.redhat.devtools.lsp4ij.features.completion.snippet.LspSnippetVariableConstants.*;
 import static com.redhat.devtools.lsp4ij.features.documentation.LSPDocumentationHelper.convertToHtml;
 import static com.redhat.devtools.lsp4ij.features.documentation.LSPDocumentationHelper.getValidMarkupContents;
 
@@ -217,12 +210,12 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         }
 
         // Just move to the first tab stop if there's a single invocation argument with no default value
-        boolean movedToTabStop = shouldMoveToFirstTabStop(template);
+        boolean movedToTabStop = SnippetTemplateFactory.shouldMoveToFirstTabStop(template);
         if (movedToTabStop) {
             int segmentOffset = template.getSegmentOffset(0);
             EditorModificationUtil.moveCaretRelatively(editor, -template.getTemplateText().length());
             EditorModificationUtil.moveCaretRelatively(editor, segmentOffset);
-        } else if (shouldStartTemplate(template)) {
+        } else if (SnippetTemplateFactory.shouldStartTemplate(template)) {
             // LSP completion with snippet syntax, activate the inline template
             context.setAddCompletionChar(false);
             EditorModificationUtil.moveCaretRelatively(editor, -template.getTemplateText().length());
@@ -355,30 +348,6 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
         // Before resolve -> bar
         // After resolve -> bar()$0
         this.item = resolved;
-    }
-
-    @Contract("null -> false")
-    private boolean shouldMoveToFirstTabStop(@Nullable Template template) {
-        // Move to the first tab stop if there are no template variables or the only template variable has no value
-        List<Variable> templateVariables = template != null ? template.getVariables() : Collections.emptyList();
-        Variable templateVariable = (templateVariables != null) && (templateVariables.size() == 1) ? ContainerUtil.getFirstItem(templateVariables) : null;
-        Expression templateVariableExpression = templateVariable != null ? templateVariable.getExpression() : null;
-        Result templateVariableResult = templateVariableExpression != null ? templateVariableExpression.calculateResult(null) : null;
-        String templateVariableValue = templateVariableResult != null ? templateVariableResult.toString() : null;
-        return (templateVariableResult != null) && StringUtil.isEmpty(templateVariableValue);
-    }
-
-    /**
-     * Returns true if the given template must be executed and false otherwise.
-     *
-     * @param template the template.
-     * @return true if the given template must be executed and false otherwise.
-     */
-    @Contract("null -> false")
-    private static boolean shouldStartTemplate(@Nullable Template template) {
-        return template != null // Completion item is a Snippet (InsertTextFormat.Snippet)
-                && (template.getSegmentsCount() > 0 // There are some tabstops, e.g. $0, $1
-                || !template.getVariables().isEmpty()); // There are some placeholders, e.g ${1:name}
     }
 
     /**
@@ -631,54 +600,7 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
      * @return the response of the resolved LSP variable and null otherwise.
      */
     private @Nullable String getVariableValue(String variableName) {
-        if (!variableName.isEmpty() && variableName.charAt(0) == '$') {
-            // Remove $
-            variableName = variableName.substring(1);
-        }
-        Document document = editor.getDocument();
-        switch (variableName) {
-            case TM_FILENAME_BASE:
-                String fileName = LSPIJUtils.getFile(document, file.getProject()).getNameWithoutExtension();
-                return fileName != null ? fileName : ""; //$NON-NLS-1$
-            case TM_FILENAME:
-                return LSPIJUtils.getFile(document, file.getProject()).getName();
-            case TM_FILEPATH:
-                return LSPIJUtils.getFile(document, file.getProject()).getPath();
-            case TM_DIRECTORY:
-                return LSPIJUtils.getFile(document, file.getProject()).getParent().getPath();
-            case TM_LINE_INDEX:
-                int lineIndex = getTextEditRange().getStart().getLine();
-                return Integer.toString(lineIndex);
-            case TM_LINE_NUMBER:
-                int lineNumber = getTextEditRange().getStart().getLine();
-                return Integer.toString(lineNumber + 1);
-            case TM_CURRENT_LINE:
-                int currentLineIndex = getTextEditRange().getStart().getLine();
-                try {
-                    int lineOffsetStart = document.getLineStartOffset(currentLineIndex);
-                    int lineOffsetEnd = document.getLineEndOffset(currentLineIndex);
-                    String line = document.getText(new TextRange(lineOffsetStart, lineOffsetEnd));
-                    return line;
-                } catch (RuntimeException e) {
-                    LOGGER.warn(e.getMessage(), e);
-                    return ""; //$NON-NLS-1$
-                }
-            case TM_SELECTED_TEXT:
-                Range selectedRange = getTextEditRange();
-                try {
-                    int startOffset = LSPIJUtils.toOffset(selectedRange.getStart(), document);
-                    int endOffset = LSPIJUtils.toOffset(selectedRange.getEnd(), document);
-                    String selectedText = document.getText(new TextRange(startOffset, endOffset));
-                    return selectedText;
-                } catch (RuntimeException e) {
-                    LOGGER.warn(e.getMessage(), e);
-                    return ""; //$NON-NLS-1$
-                }
-            case TM_CURRENT_WORD:
-                return ""; //$NON-NLS-1$
-            default:
-                return null;
-        }
+        return SnippetTemplateFactory.getVariableValue(variableName, getTextEditRange(), editor.getDocument(), file);
     }
 
     /**
