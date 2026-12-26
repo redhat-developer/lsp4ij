@@ -146,7 +146,7 @@ public class CheckRuntimeTask extends InstallerTask {
             String installerName = getServerInstallerDeclaration().getName();
             fail(context, "The installer of " + installerName + " has an error",
                     "<p>Its check <i>" + StringUtil.escapeXmlEntities(getName() != null ? getName() : "checkRuntime")
-                            + "</i> can't run: " + StringUtil.escapeXmlEntities(error) + ".</p>", List.of());
+                            + "</i> can't run: " + StringUtil.escapeXmlEntities(error) + ".</p>", List.of(), true);
             return false;
         }
         var outcome = exec.runWithoutLock(context);
@@ -184,7 +184,7 @@ public class CheckRuntimeTask extends InstallerTask {
         if (fix != null && project != null) {
             actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project));
         }
-        fail(context, runtimeName + " doesn't run", content, actions);
+        fail(context, runtimeName + " doesn't run", content, actions, false);
     }
 
     /**
@@ -195,12 +195,18 @@ public class CheckRuntimeTask extends InstallerTask {
     private static void fail(@NotNull InstallerContext context,
                              @NotNull String title,
                              @NotNull String content,
-                             @NotNull List<AnAction> actions) {
+                             @NotNull List<AnAction> actions,
+                             boolean installerError) {
         context.printError(title + ": " + ShowMessageTask.toPlainText(content));
         // The name of the runtime, or of the installer, comes from the installer, which the user can write
         String htmlTitle = StringUtil.escapeXmlEntities(title);
         if (context.getAction() == InstallerContext.InstallerAction.START) {
-            context.setStartFailure(new InstallerContext.StartFailure(htmlTitle, content, actions));
+            var failure = new InstallerContext.StartFailure(htmlTitle, content, actions);
+            if (installerError) {
+                context.setInstallerError(failure);
+            } else {
+                context.setStartFailure(failure);
+            }
             return;
         }
         // The links of the message, as the page of the runtime, are actions after the one which sets a version (#2655)

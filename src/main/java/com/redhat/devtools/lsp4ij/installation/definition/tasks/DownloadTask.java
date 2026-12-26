@@ -113,8 +113,9 @@ public class DownloadTask extends InstallerTask {
         String property = outputDirectory != null ? context.getUnresolvedPropertyOfPath(outputDirectory) : null;
         if (property != null) {
             // Before the download, which would go into a folder with the name of the property (#2868)
-            context.printError("The output.dir '" + outputDirectory + "' has " + property
-                    + ", which the installer doesn't have", true);
+            String error = "The output.dir '" + outputDirectory + "' has " + property + ", which the installer doesn't have";
+            context.printError(error);
+            context.addErrorMessage(StringUtil.escapeXmlEntities(error));
             return false;
         }
         String installer = getServerInstallerDeclaration().getName();

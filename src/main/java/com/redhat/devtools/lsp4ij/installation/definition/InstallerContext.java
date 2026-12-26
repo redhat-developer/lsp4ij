@@ -181,6 +181,7 @@ public class InstallerContext implements Reporter {
     private final @NotNull InstallerOutput output = new InstallerOutput();
     // Why a task of the start of the server failed, for the start to report it
     private volatile @Nullable StartFailure startFailure;
+    private volatile boolean installerError;
     // Starts the server again, as once an action of the message of a failed start fixed what made it fail
     private @Nullable Runnable startAgain;
     // The environment of the server, which the commands of a start run in, or null for the IDE's
@@ -536,14 +537,38 @@ public class InstallerContext implements Reporter {
     }
 
 
+    /**
+     * Replaces the properties of this context in the given text, and those in their values, as {@code ${serverDist}} in
+     * the value of a property of the installer. A property which is in its own value stays there.
+     *
+     * @param unresolved the text.
+     * @return the text with its properties replaced.
+     */
     public @NotNull String resolveValues(@NotNull String unresolved){
+        return resolveValues(unresolved, Set.of(), true);
+    }
+
+    /**
+     * @param resolving         the properties whose value the given text is part of, which it doesn't replace again.
+     * @param withServerCommand false to leave out the command of the server, which isn't text of the installer.
+     */
+    private @NotNull String resolveValues(@NotNull String unresolved, @NotNull Set<String> resolving,
+                                          boolean withServerCommand) {
         String resolved = unresolved;
-        var keys = getPropertyKeys();
-        for(var key : keys) {
+        for (var key : getPropertyKeys()) {
             Object value = getProperty(key);
-            if (value != null) {
-                resolved = resolved.replace("${" + key + "}", value.toString());
+            String property = "${" + key + "}";
+            if (value == null || resolving.contains(key) || !resolved.contains(property)) {
+                continue;
             }
+            if (!withServerCommand
+                    && (key.equals(SERVER_COMMAND_PROPERTY) || key.equals(SERVER_COMMAND_PROGRAM_PROPERTY))) {
+                resolved = resolved.replace(property, "");
+                continue;
+            }
+            Set<String> nested = new HashSet<>(resolving);
+            nested.add(key);
+            resolved = resolved.replace(property, resolveValues(value.toString(), nested, withServerCommand));
         }
         return resolved;
     }
@@ -551,7 +576,7 @@ public class InstallerContext implements Reporter {
     /**
      * Returns the first {@code ${...}} of the given path which this context doesn't have, as a mistyped
      * {@code ${serverDst}}, or {@code ${serverDist}} of an installer without an {@code id}: a task which used the path
-     * would create a folder with that name (#2868). An environment variable, as {@code ${HOME}}, is one too, as
+     * would create a folder with that name, or look into it (#2868). An environment variable, as {@code ${HOME}}, is one too, as
      * nothing replaces it in a path.
      *
      * @param path a path of a task, as the installer gives it.
@@ -566,14 +591,16 @@ public class InstallerContext implements Reporter {
      * Returns the first property of LSP4IJ in the given command which this context doesn't have, as
      * {@code ${output.dir}} without a download, or {@code ${serverDist}} of an installer without an {@code id} (#2869).
      * Other text in {@code ${}} is the command's, as an environment variable, or is replaced later, as {@code ${port}}
-     * and {@code ${input:id}} of the command of a server: a mistyped property isn't told from it.
+     * and {@code ${input:id}} of the command of a server: a mistyped property isn't told from it. Neither is
+     * {@code ${check.file}} one, which a {@code configureServer} checks itself, nor what the value of
+     * {@code ${server.command}} has, which isn't from the installer.
      *
      * @param command a command of a task, or an argument of it, as the installer gives it.
      * @return the first property of LSP4IJ which stays in the command, or null if none does.
      */
     @ApiStatus.Internal
     public @Nullable String getUnresolvedPropertyOfCommand(@NotNull String command) {
-        return findFirst(LSP4IJ_PROPERTY, resolveValues(command));
+        return findFirst(LSP4IJ_PROPERTY, resolveValues(command, Set.of(), false));
     }
 
     private static @Nullable String findFirst(@NotNull Pattern pattern, @NotNull String text) {
@@ -713,13 +740,28 @@ public class InstallerContext implements Reporter {
     /**
      * Records why a task of the {@code start} of the installer failed, for the start of the server to report it
      * (#2502). When {@link #getAction()} is {@link InstallerAction#START}, a task which says why it failed, as a
-     * {@code checkRuntime} or a {@code showMessage}, records it instead of showing a notification.
+     * {@code checkRuntime} or a {@code showMessage}, records it instead of showing a notification. An error of the
+     * installer, which {@link #setInstallerError(StartFailure)} recorded, stays.
      *
      * @param startFailure why the task failed.
      */
     @ApiStatus.Internal
     public void setStartFailure(@NotNull StartFailure startFailure) {
+        if (!installerError) {
+            this.startFailure = startFailure;
+        }
+    }
+
+    /**
+     * Records that the {@code start} of the installer failed as the installer has an error, which has to be fixed first:
+     * the {@code showMessage} of an {@code onFail}, as one which says that the runtime is missing, doesn't replace it.
+     *
+     * @param startFailure the error of the installer.
+     */
+    @ApiStatus.Internal
+    public void setInstallerError(@NotNull StartFailure startFailure) {
         this.startFailure = startFailure;
+        this.installerError = true;
     }
 
     /**

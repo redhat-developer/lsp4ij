@@ -54,6 +54,8 @@ public class UnresolvedPropertyTest {
     private static final String TYPO = "${serverDst}";
     private static final String SERVER_DIST = "${serverDist}";
 
+    private static final List<String> NAMES = List.of("bin", "dir", "home", "name", "version", "installDir", "serverBin", "a", "z");
+
     private Path dir;
 
     // The tasks resolve the macros of their paths and commands with an application service
@@ -117,10 +119,10 @@ public class UnresolvedPropertyTest {
     @Test
     public void testAPathWithAPropertyOfTheInstallerIsUsed() {
         var installer = load("my-server", "run", "exec",
-                Map.of("command", print("cwd"), "workingDir", "${myDir}/bin"), Map.of("myDir", dir.toString()));
+                Map.of("command", print("cwd"), "ignoreStderr", true, "workingDir", "${myDir}/bin"), Map.of("myDir", dir.toString()));
         var context = context(null);
 
-        assertTrue(ServerInstallerManager.getInstance().install(installer, context), printed(context));
+        assertTrue(run(installer, context), printed(context));
         assertTrue(Files.isDirectory(dir.resolve("bin")));
     }
 
@@ -134,9 +136,9 @@ public class UnresolvedPropertyTest {
 
     @Test
     public void testExecWithAnUnresolvedPropertyOfLsp4ijInAnArgumentDoesNotRun() throws IOException {
-        for (String property : List.of(SERVER_DIST, "${output.dir}")) {
+        for (String property : List.of(SERVER_DIST, "${output.dir}", "${server.workingDir}", "${runtime.program}")) {
             var context = context(null);
-            var task = load(null, "run", "exec", Map.of("command", print("touch:" + dir + "/" + property + "/server")));
+            var task = load(null, "run", "exec", exec("touch:" + dir + "/" + property + "/server"));
 
             assertFalse(run(task, context), property);
             assertTrue(printed(context).contains("its command has " + property + ", which the installer doesn't have"),
@@ -149,18 +151,20 @@ public class UnresolvedPropertyTest {
     @Test
     public void testTheOnFailOfAnExecWithAnUnresolvedPropertyRuns() {
         var task = load(null, "run", "exec", Map.of("command", List.of(SERVER_DIST + "/server"),
-                "onFail", Map.of("exec", Map.of("name", "fallback", "command", print("fallback runs")))));
+                "onFail", Map.of("exec", Map.of("name", "fallback", "command", print("fallback runs"), "ignoreStderr", true))));
         var context = context(null);
 
         assertTrue(run(task, context), printed(context));
-        assertTrue(printed(context).contains("fallback runs"), printed(context));
+        assertTrue(printed(context).contains("its command has " + SERVER_DIST + ", which the installer doesn't have"),
+                printed(context));
+        assertTrue(printed(context).lines().anyMatch("fallback runs"::equals), printed(context));
     }
 
     @Test
     public void testOtherTextInBracesOfACommandIsPassedOn() {
         var context = context(null);
 
-        assertTrue(run(load(null, "run", "exec", Map.of("command", print("shell=${NOT_OF_LSP4IJ}"))), context), printed(context));
+        assertTrue(run(load(null, "run", "exec", exec("shell=${NOT_OF_LSP4IJ}")), context), printed(context));
         assertTrue(printed(context).lines().anyMatch("shell=${NOT_OF_LSP4IJ}"::equals), printed(context));
         assertNull(start(null, Map.of("command", print("shell=${NOT_OF_LSP4IJ}"))));
     }
@@ -175,8 +179,8 @@ public class UnresolvedPropertyTest {
     public void testServerDistOfAnInstallerWithIdIsReplacedInACommand() {
         var context = context(null);
 
-        assertTrue(ServerInstallerManager.getInstance().install(
-                load("my-server", "run", "exec", Map.of("command", print("dist=" + SERVER_DIST))), context), printed(context));
+        assertTrue(run(
+                load("my-server", "run", "exec", exec("dist=" + SERVER_DIST)), context), printed(context));
         assertTrue(printed(context).lines().anyMatch(line -> line.startsWith("dist=") && line.endsWith("/.lsp4ij/lsp/my-server")),
                 printed(context));
     }
@@ -204,7 +208,117 @@ public class UnresolvedPropertyTest {
         }
     }
 
+    @Test
+    public void testAFileExistsWithAnUnknownPropertyRemovesTheFileOfAnEarlierCheck() {
+        var context = context(null);
+        context.putProperty("check.file", "earlier");
+
+        assertFalse(run(load("my-server", "run", "fileExists", Map.of("file", dir + "/" + TYPO)), context));
+        assertNull(context.getProperty("check.file"));
+    }
+
+    // --- A property whose value has another one
+
+    @Test
+    public void testAPropertyInTheValueOfAnotherOneIsReplacedWhateverTheirNames() {
+        // Several names, as the order of the properties depends on them
+        Map<String, Object> properties = new LinkedHashMap<>();
+        StringBuilder argument = new StringBuilder("values=");
+        for (String name : NAMES) {
+            properties.put(name, SERVER_DIST + "/" + name);
+            argument.append("${").append(name).append("},");
+        }
+        var context = context(null);
+
+        assertTrue(run(load("my-server", "run", "exec", exec(argument.toString()), properties), context), printed(context));
+        String values = printed(context).lines().filter(line -> line.startsWith("values=")).findFirst().orElseThrow();
+        for (String name : NAMES) {
+            assertTrue(values.contains("/.lsp4ij/lsp/my-server/" + name + ","), values);
+        }
+    }
+
+    @Test
+    public void testPropertiesWhichHaveEachOtherAreAnError() throws IOException {
+        var context = context(null);
+        var installer = load("my-server", "run", "exec",
+                Map.of("command", print("hello"), "workingDir", dir + "/${one}"), Map.of("one", "${two}", "two", "${one}"));
+
+        assertFalse(run(installer, context));
+        assertTrue(printed(context).contains("workingDir '" + dir + "/${one}' has ${"), printed(context));
+        assertEmptyDir();
+    }
+
+    @Test
+    public void testThePropertiesInTheCommandOfTheServerAreReplacedWhateverTheirNames() {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        StringBuilder argument = new StringBuilder("values=");
+        for (String name : NAMES) {
+            properties.put("output." + name, "value-" + name);
+            argument.append("${output.").append(name).append("},");
+        }
+        var context = context(new Server(commandLine(print(argument.toString()))));
+
+        assertTrue(run(load("my-server", "run", "exec", Map.of("command", "${server.command}", "ignoreStderr", true),
+                properties), context), printed(context));
+        String expected = NAMES.stream().map(name -> "value-" + name + ",").collect(Collectors.joining("", "values=", ""));
+        assertTrue(printed(context).lines().anyMatch(expected::equals), printed(context));
+    }
+
+    @Test
+    public void testTextInBracesOfTheCommandOfTheServerIsNotAnErrorOfTheInstaller() {
+        var context = context(new Server(commandLine(print("level=${output.level}"))));
+
+        assertTrue(run(load("my-server", "run", "exec", Map.of("command", "${server.command}", "ignoreStderr", true)),
+                context), printed(context));
+        assertTrue(printed(context).lines().anyMatch("level=${output.level}"::equals), printed(context));
+    }
+
+    // --- What the user sees
+
+    @Test
+    public void testAShowMessageDoesNotHideTheErrorOfTheInstallerBeforeAStart() {
+        assertInstallerError(start(null, Map.of("command", List.of(SERVER_DIST + "/bin/java", "-version"),
+                        "onFail", Map.of("showMessage", Map.of("name", "Java is missing", "content", "Install Java")))),
+                "command", SERVER_DIST);
+    }
+
+    @Test
+    public void testTheNotificationNamesThePropertyAndEscapesTheTextOfTheInstaller() {
+        for (var task : Map.of("download", Map.<String, Object>of("url", "file:///missing.txt",
+                        "output", Map.of("dir", "<b>/" + TYPO, "file", Map.of("name", "server.txt"))),
+                "configureServer", Map.<String, Object>of("command", "<b>/${output.dir}")).entrySet()) {
+            var context = context(new Server("old"));
+
+            assertFalse(run(load("my-server", "run", task.getKey(), task.getValue()), context));
+            assertEquals(1, context.getStatus().size(), task.getKey());
+            String message = context.getStatus().get(0).message();
+            assertTrue(message.contains("&lt;b&gt;/${"), message);
+            assertTrue(message.contains(", which the installer doesn&#39;t have"), message);
+            assertTrue(printed(context).contains("<b>/${"), printed(context));
+        }
+    }
+
+    @Test
+    public void testTheErrorOfAnExecWithoutANameSaysWhichTaskItIs() {
+        var context = context(null);
+        var installer = ServerInstallerManager.getInstance().loadInstaller("""
+                {"name": "My server", "run": {"exec": {"command": ["${serverDist}/server"]}}}""",
+                ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER);
+
+        assertFalse(run(installer, context));
+        assertTrue(printed(context).contains("The step 'exec' can't run"), printed(context));
+    }
+
     // --- Helpers
+
+    private static @NotNull Map<String, Object> exec(@NotNull String argument) {
+        // A JVM can write on its standard error, as with JAVA_TOOL_OPTIONS
+        return Map.of("command", print(argument), "ignoreStderr", true);
+    }
+
+    private static @NotNull String commandLine(@NotNull List<String> command) {
+        return command.stream().map(argument -> '"' + argument + '"').collect(Collectors.joining(" "));
+    }
 
     /**
      * Asserts that the given task fails, that its error names the given key and property, and that it creates nothing.
@@ -238,8 +352,8 @@ public class UnresolvedPropertyTest {
     }
 
     private static boolean run(@NotNull ServerInstallerDescriptor installer, @NotNull InstallerContext context) {
-        assertNotNull(installer.getRun());
-        return installer.getRun().execute(context);
+        // As an installation, which gives the tasks the properties of the installer, as ${serverDist} of one with an id
+        return ServerInstallerManager.getInstance().install(installer, context);
     }
 
     private static @Nullable InstallerContext.StartFailure start(@Nullable String id, @NotNull Map<String, Object> task) {

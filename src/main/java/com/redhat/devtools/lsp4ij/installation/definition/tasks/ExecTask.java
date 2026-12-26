@@ -193,9 +193,9 @@ public class ExecTask extends InstallerTask {
     public boolean run(@NotNull InstallerContext context) {
         String error = getUnresolvedPropertyError(context);
         if (error != null) {
-            // Before the lock of the working directory, whose lock file would have the name of the property. Only the
+            // Before the lock of the working directory, which would create a lock file for a folder with that name. Only the
             // console and the log say it, as for a command which fails, whose onFail can still go on
-            context.printError("The step '" + getName() + "' can't run: " + error);
+            context.printError("The step '" + (getName() != null ? getName() : "exec") + "' can't run: " + error);
             return false;
         }
         Pattern outputPattern;
@@ -224,7 +224,8 @@ public class ExecTask extends InstallerTask {
 
     /**
      * Returns which property of the command, or of the working directory, of this task the installer doesn't have, or
-     * null if it has them all: the command would get it as it is, or run in a folder with its name (#2868, #2869).
+     * null if none is found: the command would get it as it is, or run in a folder with its name (#2868, #2869). In the
+     * command, only a property of LSP4IJ is found, see {@link InstallerContext#getUnresolvedPropertyOfCommand(String)}.
      */
     @Nullable String getUnresolvedPropertyError(@NotNull InstallerContext context) {
         for (String argument : command) {

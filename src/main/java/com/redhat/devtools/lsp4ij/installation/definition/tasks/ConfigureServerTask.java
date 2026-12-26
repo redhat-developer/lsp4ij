@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -53,14 +54,12 @@ public class ConfigureServerTask extends InstallerTask {
         try {
             String resolvedCommand = context.resolveValues(command);
             if (resolvedCommand.contains(CHECK_FILE)) {
-                context.printError("The server command '" + command + "' has " + CHECK_FILE
-                        + ", but no fileExists task found a file for it", true);
+                printCommandError(context, CHECK_FILE + ", but no fileExists task found a file for it");
                 return false;
             }
             String property = context.getUnresolvedPropertyOfCommand(command);
             if (property != null) {
-                context.printError("The server command '" + command + "' has " + property
-                        + ", which the installer doesn't have", true);
+                printCommandError(context, property + ", which the installer doesn't have");
                 return false;
             }
             // At INFO, as the line for the log of what the task did
@@ -75,6 +74,13 @@ public class ConfigureServerTask extends InstallerTask {
             context.printError("", e);
             return false;
         }
+    }
+
+    private void printCommandError(@NotNull InstallerContext context, @NotNull String what) {
+        String error = "The server command '" + command + "' has " + what;
+        context.printError(error);
+        // The notification shows it as HTML
+        context.addErrorMessage(StringUtil.escapeXmlEntities(error));
     }
 
 }
