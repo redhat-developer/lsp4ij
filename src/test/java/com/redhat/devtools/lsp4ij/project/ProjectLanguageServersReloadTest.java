@@ -111,6 +111,7 @@ import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.messag
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordStatuses;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheRefreshesOfLsp4ij;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.waitForTheWritesOfSavedDocuments;
 
 /**
@@ -713,6 +714,17 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
             Disposer.dispose(view);
             NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
         }
+    }
+
+    public void testTheWaitForTheRefreshesOfLsp4ijWaitsForWhatRunsAfterThem() throws Exception {
+        var projectServer = registerWrittenServer(newMockServer());
+        var ran = new AtomicBoolean();
+
+        ProjectServerFolders.refreshThen(projectServer.getFolder(), () -> ran.set(true));
+        waitForTheRefreshesOfLsp4ij();
+
+        assertTrue("what runs after the refresh must have run", ran.get());
+        assertFalse(ProjectServerFolders.isRefreshing());
     }
 
     public void testAnEditSavedInTheIdeLoadsTheFolderAgain() throws Exception {

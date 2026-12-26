@@ -273,15 +273,38 @@ public final class ProjectServerTestSupport {
     }
 
     /**
-     * Returns the message of the error of the given Apply, which must fail.
+     * Returns the message of the error of the given Apply, which must fail, once the refreshes which the failure
+     * started ended ({@link #waitForTheRefreshesOfLsp4ij}).
      */
     public static @NotNull String messageOfFailed(@NotNull ThrowableRunnable<ConfigurationException> apply) {
+        String message = messageOfFailedBeforeItsRefresh(apply);
+        waitForTheRefreshesOfLsp4ij();
+        return message;
+    }
+
+    /**
+     * Returns the message of the error of the given Apply, which must fail, at once: before the refresh which the
+     * failure may have started ended, as a test of what an Apply says before the IDE has seen a change on disk.
+     */
+    public static @NotNull String messageOfFailedBeforeItsRefresh(
+            @NotNull ThrowableRunnable<ConfigurationException> apply) {
         try {
             apply.run();
         } catch (ConfigurationException e) {
             return e.getMessage();
         }
         throw new AssertionError("the Apply must fail");
+    }
+
+    /**
+     * Waits for the asynchronous refreshes of folders which LSP4IJ started, as the one which a write which failed as
+     * its folder changed starts, and for what runs after them: the next write of the test, whose files the IDE writes
+     * to disk in the background since 2026.3, mustn't run while one of them reads the folder, which would see the files
+     * half written, and tell a change which isn't one of the write, as it failed main once on 2026.3.
+     */
+    public static void waitForTheRefreshesOfLsp4ij() {
+        PlatformTestUtil.waitWithEventsDispatching("the refreshes of the folders which LSP4IJ started must end",
+                () -> !ProjectServerFolders.isRefreshing(), 30);
     }
 
     /**

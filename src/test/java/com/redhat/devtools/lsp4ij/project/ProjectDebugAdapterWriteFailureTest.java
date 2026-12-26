@@ -74,6 +74,7 @@ import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.change
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.dispatchTheEventsQueuedSoFar;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.keepFromBeingPutBack;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.messageOfFailed;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.messageOfFailedBeforeItsRefresh;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordFailureNotifications;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordLogs;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordNotifications;
@@ -494,7 +495,7 @@ public class ProjectDebugAdapterWriteFailureTest extends ProjectDebugAdaptersTes
                     }
                 });
         assertEquals(DAPBundle.message("dap.project.write.changed.apply", projectAdapter.getFolder()),
-                messageOfFailed(view::apply));
+                messageOfFailedBeforeItsRefresh(view::apply));
 
         // Applied again at once, before the VFS has seen the change, which the write asked it to refresh: the folder
         // on disk is the one which the user was told of
