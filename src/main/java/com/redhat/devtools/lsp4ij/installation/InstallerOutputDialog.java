@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.CommonBundle;
 import com.intellij.execution.filters.TextConsoleBuilderFactory;
+import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.execution.ui.ConsoleView;
 import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.project.Project;
@@ -61,6 +62,11 @@ final class InstallerOutputDialog extends DialogWrapper {
                 : LanguageServerBundle.message("server.installer.output.dialog.title", serverName));
         setCancelButtonText(CommonBundle.getCloseButtonText());
         init();
+        // The console, whose editor init() made, writes its text to it later, once no modal dialog shows: over the
+        // Settings dialog, the window would stay empty (#2896)
+        if (console instanceof ConsoleViewImpl consoleView) {
+            consoleView.flushDeferredText();
+        }
     }
 
     @Override

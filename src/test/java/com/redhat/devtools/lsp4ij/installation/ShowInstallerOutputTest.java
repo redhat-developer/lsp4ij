@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.execution.impl.ConsoleViewImpl;
+import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -21,6 +22,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.impl.LaterInvocator;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LeakHunter;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -30,6 +32,7 @@ import com.intellij.ui.UiInterceptors;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.InstallerOutput.PrintedText;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
@@ -173,9 +176,7 @@ public class ShowInstallerOutputTest extends BasePlatformTestCase {
         try {
             assertEquals(LanguageServerBundle.message("server.installer.output.dialog.title", "Test server"),
                     dialog.getTitle());
-            var console = assertInstanceOf(dialog.getConsole(), ConsoleViewImpl.class);
-            console.flushDeferredText();
-            String text = console.getText();
+            String text = shownText(dialog);
             assertTrue(text, text.contains("added 1 package: test-server@1.2.3\n"));
             assertTrue(text, text.contains("npm warn deprecated test-dependency@0.1.0\n"));
             assertFalse("the progress of a task, which a console shows in its last line, isn't kept: " + text,
@@ -183,6 +184,36 @@ public class ShowInstallerOutputTest extends BasePlatformTestCase {
         } finally {
             Disposer.dispose(dialog.getDisposable());
         }
+    }
+
+    /**
+     * The window opens over the Settings dialog, which is modal, and shows the text at once, not only once the Settings
+     * dialog is closed (#2896).
+     */
+    public void testTheWindowShowsWhatTheInstallationPrintedWhileAModalDialogShows() {
+        Object settingsDialog = new Object();
+        LaterInvocator.enterModal(settingsDialog);
+        try {
+            var dialog = InstallerOutputDialogs.create(getProject(), "Test server",
+                    List.of(new PrintedText("added 1 package\n", ConsoleViewContentType.NORMAL_OUTPUT)));
+            try {
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+                assertEquals("added 1 package\n", shownText((InstallerOutputDialog) dialog));
+            } finally {
+                Disposer.dispose(dialog.getDisposable());
+            }
+        } finally {
+            LaterInvocator.leaveModal(settingsDialog);
+        }
+    }
+
+    /**
+     * Returns the text which the window shows, without the text which its console still has to write.
+     */
+    private static @NotNull String shownText(@NotNull InstallerOutputDialog dialog) {
+        var editor = assertInstanceOf(dialog.getConsole(), ConsoleViewImpl.class).getEditor();
+        assertNotNull(editor);
+        return editor.getDocument().getText();
     }
 
     private @NotNull Notification install() {
