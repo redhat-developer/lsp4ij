@@ -1468,8 +1468,9 @@ install, and its page. Typing searches, as the bottom of the popup says: the sea
 the name of its server, its name, its id, or the languages, file types and file name patterns of its mappings: `rust`
 finds `CodeLLDB`. The search shows first the templates whose first language is what you typed, then those which have it
 among their languages, then those of whose languages it finds a part, then those whose server, name or id it finds, and
-last those which it finds only by their mappings, with what it matched after the id: a file name pattern, else a file
-type or a language. Enter chooses the first one.
+last those which it finds only by their mappings. A row whose columns don't show what the search matched shows it after
+the id: the name of the template, else a file name pattern, as `*.cgi` for `c`, else a file type or a language,
+shortened with `…` if the popup is too narrow for it. Enter chooses the first one.
 
 ### Custom template
 

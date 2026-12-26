@@ -34,6 +34,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -62,6 +63,16 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     private static final int COLUMN_GAP = 16;
 
     /**
+     * What a row shows between the id and the hint which says why the search finds it.
+     */
+    private static final String HINT_GAP = "  ";
+
+    /**
+     * What a row shows at the end of a hint which is too wide for the list.
+     */
+    private static final String ELLIPSIS = "\u2026";
+
+    /**
      * The most files which the tooltip names: some templates have dozens of patterns.
      */
     private static final int TOOLTIP_FILES = 10;
@@ -86,9 +97,10 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     private static final int MAPPINGS_ONLY = 4;
 
     /**
-     * Where the columns of the name of the server and of the id start, for the font which they were measured in.
+     * Where the columns of the name of the server and of the id start, and where the room for a hint after the id
+     * ends, for the font which they were measured in.
      */
-    private record Columns(@NotNull Font font, int type, int id) {
+    private record Columns(@NotNull Font font, int type, int id, int end) {
     }
 
     /**
@@ -184,33 +196,81 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     }
 
     /**
-     * Returns what the search of the given list matches in the mappings of the given template, if it finds the template
-     * only by them: its shortest file name pattern which the search matches, as {@code *.swift} rather than
-     * {@code *.swiftinterface}, else the first other term of its mappings which it matches, as a language. Null if the
-     * search finds the template by its columns.
+     * Returns why the search of the given list finds the given template, if the row, which shows the given language,
+     * the name of the server and the id, doesn't show what it matched: the name of the template, as
+     * {@code C# Language Server (OmniSharp)} for {@code css}, else the shortest file name pattern of its mappings which
+     * the search matches, as {@code *.swift} rather than {@code *.swiftinterface}, else the first other term of its
+     * mappings which it matches, as a language. Null if the row shows what the search matched, or without a search.
      */
-    private @Nullable String getMatchedMapping(@NotNull JList<?> list, @NotNull T template) {
+    private static @Nullable String getHint(@NotNull JList<?> list,
+                                            @NotNull ServerTemplate template,
+                                            @NotNull String language) {
         SpeedSearchSupply search = SpeedSearchSupply.getSupply(list);
         String text = search != null ? search.getEnteredPrefix() : null;
         if (text == null || text.isBlank()) {
             return null;
         }
         Predicate<String> matches = term -> search.matchingFragments(term) != null;
-        if (getSearchRank(template, text, matches) != MAPPINGS_ONLY) {
+        if (Stream.of(language, template.getType(), template.getId())
+                .filter(Objects::nonNull)
+                .anyMatch(matches)) {
             return null;
         }
-        return template.getAllMappings().stream()
-                .map(mapping -> mapping.getFileNamePatterns())
-                .filter(Objects::nonNull)
-                .flatMap(List::stream)
-                .filter(Objects::nonNull)
-                .filter(matches)
-                .min(Comparator.comparingInt(String::length))
+        String name = template.getName();
+        if (name != null && matches.test(name)) {
+            return name;
+        }
+        return getShortestFileNamePattern(template, matches)
                 .or(() -> template.getMappingSearchTerms().stream()
                         .filter(Objects::nonNull)
                         .filter(matches)
                         .findFirst())
                 .orElse(null);
+    }
+
+    /**
+     * Returns the shortest file name pattern of the mappings of the given template which the given predicate accepts.
+     */
+    private static @NotNull Optional<String> getShortestFileNamePattern(@NotNull ServerTemplate template,
+                                                                        @NotNull Predicate<String> accepted) {
+        return template.getAllMappings().stream()
+                .map(mapping -> mapping.getFileNamePatterns())
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .filter(Objects::nonNull)
+                .filter(accepted)
+                .min(Comparator.comparingInt(String::length));
+    }
+
+    /**
+     * Returns the given hint, shortened with an ellipsis to what fits in the list after what the given row shows
+     * already, or null if not even the ellipsis fits. The list shows then no part of the hint out of sight, and no
+     * horizontal scroll bar for it. The hint is whole if the list isn't laid out yet.
+     */
+    private static @Nullable String fitHint(@NotNull SimpleColoredComponent row,
+                                            @NotNull JList<?> list,
+                                            @NotNull String hint) {
+        int visible = list.getVisibleRect().width;
+        if (visible <= 0) {
+            return hint;
+        }
+        Font font = Objects.requireNonNullElse(row.getFont(), list.getFont());
+        FontMetrics metrics = row.getFontMetrics(font);
+        int room = visible - row.getPreferredSize().width - metrics.stringWidth(HINT_GAP);
+        FontMetrics italic = row.getFontMetrics(font.deriveFont(Font.ITALIC));
+        if (italic.stringWidth(hint) <= room) {
+            return hint;
+        }
+        for (int end = hint.length() - 1; end > 0; end--) {
+            if (Character.isLowSurrogate(hint.charAt(end))) {
+                continue;
+            }
+            String shortened = hint.substring(0, end).stripTrailing() + ELLIPSIS;
+            if (italic.stringWidth(shortened) <= room) {
+                return shortened;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -238,17 +298,21 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
         SpeedSearchUtil.appendFragmentsForSpeedSearch(list, Objects.requireNonNullElse(template.getId(), ""),
                 SimpleTextAttributes.GRAY_ATTRIBUTES, selected, row);
         // Why the search finds a template whose columns it doesn't match, as Harper by "*.swift"
-        String mapping = getMatchedMapping(list, template);
-        if (mapping != null) {
-            row.append("  ", SimpleTextAttributes.GRAY_ATTRIBUTES);
-            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, mapping, SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES,
+        String hint = getHint(list, template, language);
+        String shown = hint != null ? fitHint(row, list, hint) : null;
+        if (shown != null) {
+            row.append(HINT_GAP, SimpleTextAttributes.GRAY_ATTRIBUTES);
+            SpeedSearchUtil.appendFragmentsForSpeedSearch(list, shown, SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES,
                     selected, row);
         }
+        // Room for a hint, in the width of the list as the popup opens, before there are any
+        row.appendTextPadding(columns.end());
     }
 
     /**
-     * Returns where the columns start: after the widest languages, and after the widest name of a server, for the font
-     * of the given list.
+     * Returns where the columns start: after the widest languages, and after the widest name of a server, and where the
+     * room for a hint ends: after the widest id of a template with room for its shortest file name pattern, for the
+     * font of the given list.
      */
     private @NotNull Columns getColumns(@NotNull JList<?> list) {
         Font font = list.getFont();
@@ -258,8 +322,18 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
             int gap = JBUI.scale(COLUMN_GAP);
             int language = getWidth(metrics, ChooseServerTemplatePopupUI::getLanguage);
             int type = getWidth(metrics, ServerTemplate::getType);
+            // The id of each template with room for its shortest file name pattern, which a hint shows most often
+            int hintGap = metrics.stringWidth(HINT_GAP);
+            int idAndHint = getItems().stream()
+                    .mapToInt(template -> metrics.stringWidth(Objects.requireNonNullElse(template.getId(), ""))
+                            + getShortestFileNamePattern(template, term -> true)
+                            .map(pattern -> hintGap + metrics.stringWidth(pattern))
+                            .orElse(0))
+                    .max()
+                    .orElse(0);
             int typeColumn = language + gap;
-            current = new Columns(font, typeColumn, type > 0 ? typeColumn + type + gap : typeColumn);
+            int idColumn = type > 0 ? typeColumn + type + gap : typeColumn;
+            current = new Columns(font, typeColumn, idColumn, idColumn + idAndHint);
             columns = current;
         }
         return current;
