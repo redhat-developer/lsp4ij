@@ -107,7 +107,8 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * The locks of the working directories that exec tasks declare, by absolute path: the installers of two language
+     * The locks of the working directories that exec tasks declare, by the absolute path that {@link #getLockedDir}
+     * gives, so that a {@code node_modules} folder shares the lock of the folder above it: the installers of two language
      * servers which install into the same directory, as the CSS and ESLint language servers, which share their npm
      * package, run there one at a time, else two {@code npm install} would break each other's install.
      */
@@ -204,8 +205,8 @@ public class ExecTask extends InstallerTask {
                     && (workingDirLock.dir().equals(context.getInstalledMeanwhileDir())
                     || workingDirLock.waited() && checkAgain(context))) {
                 // As when the installers of the CSS and ESLint language servers start together: the one which waited
-                // doesn't install their npm package again (#1960), neither with the commands after this one, as the
-                // npm install after an npm init (#2870)
+                // doesn't install their npm package again (#1960). Its later commands in the directory don't run
+                // either, as the npm install after an npm init (#2870)
                 context.setInstalledMeanwhileDir(workingDirLock.dir());
                 context.print("The installation which ran in the working directory meanwhile installed it: the command doesn't run");
                 return true;
@@ -317,8 +318,9 @@ public class ExecTask extends InstallerTask {
 
     /**
      * Returns the directory whose lock the given working directory takes: the directory itself, or, for a
-     * {@code node_modules} folder, the folder above it, since an {@code npm install} which runs in either of them
-     * installs into the same {@code node_modules}, as the installers of the npm templates before and since #2870.
+     * {@code node_modules} folder, the folder above it, since an {@code npm install} in {@code node_modules} installs
+     * into the folder above, as one which runs in that folder does once it has a {@code package.json}: the installers
+     * of the npm templates before and since #2870.
      */
     private static @NotNull Path getLockedDir(@NotNull Path workingDir) {
         Path dir = workingDir.toAbsolutePath().normalize();
@@ -326,8 +328,8 @@ public class ExecTask extends InstallerTask {
     }
 
     /**
-     * Returns the lock file of the given working directory, in {@link #LOCK_FILES_DIR}, or in the directory which the
-     * tests gave with {@link #setLockFilesDir(Path)}.
+     * Returns the lock file of the given working directory, that of {@link #getLockedDir}, in {@link #LOCK_FILES_DIR},
+     * or in the directory which the tests gave with {@link #setLockFilesDir(Path)}.
      */
     @VisibleForTesting
     static @NotNull Path getLockFile(@NotNull Path workingDir) {

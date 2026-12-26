@@ -9,7 +9,8 @@ https://svelte.dev/
 2. **Select `Svelte Language Server` as the template** from the available options.
    This will populate the command field with a default command, `svelteserver --stdio` (`svelteserver.cmd --stdio` on
    Windows). When a `.svelte` file is opened the first time, the installer installs the `svelte-language-server` npm
-   package into `$USER_HOME$/.lsp4ij/lsp/svelte-language-server` with `npm install`, and sets the command to
+   package into `$USER_HOME$/.lsp4ij/lsp/svelte-language-server` with `npm init -y` and `npm install`, and sets
+   the command to
    `"$USER_HOME$/.lsp4ij/lsp/svelte-language-server/node_modules/.bin/svelteserver" --stdio` (`svelteserver.cmd` on
    Windows). Then Svelte support should be available. You need [Node.js](https://nodejs.org/en/download), with `npm`,
    on your PATH.

@@ -234,7 +234,7 @@ link of the balloon of the page, which still fades after a success, and the wind
 which hides the LSP console. The LSP
 console has the output of an installation only once it shows the language server, while the window has it in any case.
 
-![The window of Show Installer Output, with what a Reinstall of the TypeScript language server printed](./images/user-defined-ls/InstallerOutput.png)
+![The window of Show Installer Output, with what the first installation of the TypeScript language server with Reinstall printed](./images/user-defined-ls/InstallerOutput.png)
 
 The IDE's log, `idea.log` (*Help | Show Log in Finder*, *Explorer* or *Files*), has what an installer does, also when no
 console shows it, as when the installer runs at the start of a language server whose console was never opened: the
@@ -379,10 +379,12 @@ environment of its working directory, as a language server does (see
 and LSP4IJ looks the command up in the `PATH` of that environment, so that `npm` is the one of the directory's `node`.
 
 Two `exec` tasks with the same `workingDir` run one after the other, also in two IDEs, as those of the CSS and ESLint
-installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted`. A `node_modules`
-folder counts as the folder above it, since `npm install` installs into the same place from both.
-An installation which started because its check failed, and waited, runs the check again once the other task is done,
-and skips the command if the check then passes. `Reinstall` and the links of the `Installer` tab don't skip it.
+installers, which install one npm package into `$USER_HOME$/.lsp4ij/lsp/vscode-langservers-extracted`. Since
+LSP4IJ 0.31.2, a `node_modules` folder counts as the folder above it: an `npm install` in `node_modules` installs into
+the folder above, as one in that folder does once it has a `package.json`.
+An installation which started because its check failed, and waited, runs the check again once the other task is done.
+If the check then passes, it skips the command and, since LSP4IJ 0.31.2, its later `exec` commands in that folder too,
+as the `npm install` after an `npm init`. `Reinstall` and the links of the `Installer` tab skip none of them.
 
 Example using `npm` to install [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server),
 as the bundled template does:
@@ -439,12 +441,13 @@ as the bundled template does:
 }
 ```
 
-`npm init -y` creates a `package.json` in the folder of the server, `${serverDist}`,
-`$USER_HOME$/.lsp4ij/lsp/typescript-language-server`, because npm installs into the first folder, from its working
-directory up, which has a `package.json` or a `node_modules` folder. Run in a new, empty folder, `npm install` alone
-would install into a parent folder which has one, such as the home directory. So the command is in
-`${serverDist}/node_modules/.bin`. Don't use `npm install --prefix .` instead: npm then ignores the global `npmrc` of
-the user, which can have the registry or the proxy of a company. As the installer doesn't declare `serverDist`, its
+npm installs into the first folder, from its working directory up, which has a `package.json` or a `node_modules`
+folder. Run in a new, empty folder, `npm install` alone would install into a parent folder which has one, such as the
+home directory. That's why `npm init -y` first creates a `package.json` in the folder of the server, `${serverDist}`,
+`$USER_HOME$/.lsp4ij/lsp/typescript-language-server`. `npm install` then installs there, and the command is in
+`${serverDist}/node_modules/.bin`. Don't use `npm install --prefix .` instead: npm still reads `~/.npmrc` then, but
+ignores its global config file, `etc/npmrc` in the folder of the global packages, which can have the registry or the
+proxy of a company. As the installer doesn't declare `serverDist`, its
 `minLsp4ijVersion` makes an earlier LSP4IJ, which has no default `${serverDist}`, refuse it, see
 [A minimum version of LSP4IJ](#a-minimum-version-of-lsp4ij).
 

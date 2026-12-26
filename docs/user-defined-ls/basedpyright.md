@@ -23,8 +23,8 @@ and an example.
 3. **Click OK**.
 
 When a Python file or a notebook is opened the first time, the installer checks that the command starts basedpyright. If it doesn't,
-the installer installs the `basedpyright` npm package into `$USER_HOME$/.lsp4ij/lsp/basedpyright` with `npm install`,
-and sets the command to
+the installer installs the `basedpyright` npm package into `$USER_HOME$/.lsp4ij/lsp/basedpyright` with
+`npm init -y` and `npm install`, and sets the command to
 `"$USER_HOME$/.lsp4ij/lsp/basedpyright/node_modules/.bin/basedpyright-langserver" --stdio`
 (`basedpyright-langserver.cmd` on Windows). You need [Node.js](https://nodejs.org/en/download), with `npm`, on your
 PATH for that; without Node.js, the installation says so.

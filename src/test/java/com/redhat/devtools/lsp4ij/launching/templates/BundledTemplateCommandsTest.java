@@ -418,8 +418,8 @@ public class BundledTemplateCommandsTest {
      * {@code node_modules} folder there. npm installs into the first folder, from its working directory up, that has a
      * {@code package.json} or a {@code node_modules} folder: without its own {@code package.json}, one in the home
      * directory would take the install, and the command that the installer gives the language server wouldn't find it
-     * (#1960, #2870). {@code --prefix .} would name the folder too, but npm then ignores the global {@code npmrc} of the
-     * user, as the registry of a company.
+     * (#1960, #2870). {@code --prefix .} would name the folder too, but npm then ignores its global config file,
+     * {@code etc/npmrc}, which can have the registry of a company.
      */
     @Test
     void anNpmInstallRunsInTheFolderOfItsServerAfterNpmInit() throws IOException, URISyntaxException {
@@ -430,7 +430,7 @@ public class BundledTemplateCommandsTest {
                 collectNpmInstalls(json, null, file, installerProperties(file, json), installs, problems);
             }
         });
-        assertTrue(installs.size() > 5, "the npm installs of the installers: " + installs);
+        assertTrue(installs.size() >= 10, "the npm installs of the installers: " + installs);
         assertEquals(List.of(), problems, "run npm init -y and then npm install in the folder of the server");
     }
 
@@ -453,7 +453,13 @@ public class BundledTemplateCommandsTest {
             collectByOs(object.get("command"), commands);
             String workingDir = object.has("workingDir")
                     ? resolve(object.get("workingDir").getAsString(), properties) : "no workingDir";
-            initDir = commands.stream().allMatch(command -> command.matches("npm(\\.cmd)? init -y")) ? workingDir : null;
+            boolean npmInit = !commands.isEmpty()
+                    && commands.stream().allMatch(command -> command.matches("npm(\\.cmd)? init -y"));
+            initDir = npmInit ? workingDir : null;
+            // npm writes its notices, as of a new version, to its standard error
+            if (npmInit && !(object.has("ignoreStderr") && object.get("ignoreStderr").getAsBoolean())) {
+                problems.add(file + ": npm init -y without ignoreStderr");
+            }
             if (commands.stream().anyMatch(command -> command.matches("npm(\\.cmd)? install .*"))) {
                 installs.add(file + ": " + workingDir);
                 if (!NPM_WORKING_DIR.matcher(workingDir).matches()) {
@@ -475,7 +481,9 @@ public class BundledTemplateCommandsTest {
             }
         }
         for (var entry : object.entrySet()) {
-            collectNpmInstalls(entry.getValue(), initDir, file, properties, installs, problems);
+            // The onFail of an npm init runs without its package.json
+            boolean afterTask = !object.has("command") || entry.getKey().equals("onSuccess");
+            collectNpmInstalls(entry.getValue(), afterTask ? initDir : null, file, properties, installs, problems);
         }
     }
 
