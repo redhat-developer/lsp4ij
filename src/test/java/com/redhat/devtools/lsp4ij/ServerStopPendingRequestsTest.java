@@ -20,16 +20,21 @@ import com.intellij.testFramework.fixtures.TestFixtureBuilder;
 import com.redhat.devtools.lsp4ij.features.documentation.LSPHoverParams;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightTestFixture;
 import com.redhat.devtools.lsp4ij.fixtures.LSPTestFixtureFactory;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
+import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
+import com.redhat.devtools.lsp4ij.server.ServerWasStoppedException;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.Hover;
 import org.eclipse.lsp4j.HoverParams;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
@@ -70,6 +75,48 @@ public class ServerStopPendingRequestsTest extends UsefulTestCase {
         serverDefinition.crash();
 
         assertCompletedAndRequestedAgain(file, hover);
+    }
+
+    public void testCrashIsReportedToTheListeners() throws Exception {
+        var file = myFixture.configureByText("main.foo", "content");
+        var wrapper = connect(file);
+        var errors = new CopyOnWriteArrayList<Throwable>();
+        var lifecycleManager = LanguageServerLifecycleManager.getInstance(file.getProject());
+        var listener = new LanguageServerLifecycleListener() {
+            @Override
+            public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
+                // The test waits for the error
+            }
+
+            @Override
+            public void handleLSPMessage(@NotNull Message message,
+                                         @NotNull MessageConsumer consumer,
+                                         @NotNull LanguageServerWrapper languageServer) {
+                // The test waits for the error
+            }
+
+            @Override
+            public void handleError(@NotNull LanguageServerWrapper languageServer, @NotNull Throwable exception) {
+                if (languageServer == wrapper) {
+                    errors.add(exception);
+                }
+            }
+
+            @Override
+            public void dispose() {
+                // Nothing to dispose
+            }
+        };
+        lifecycleManager.addLanguageServerLifecycleListener(listener);
+        try {
+            serverDefinition.crash();
+
+            // The LSP console shows it in its tab "Errors", also for a process which ended without a word (#2910).
+            // A message which was still on its way fails too, as its connection closed
+            assertOneElement(errors.stream().filter(ServerWasStoppedException.class::isInstance).toList());
+        } finally {
+            lifecycleManager.removeLanguageServerLifecycleListener(listener);
+        }
     }
 
     private void assertCompletedAndRequestedAgain(@NotNull PsiFile file,

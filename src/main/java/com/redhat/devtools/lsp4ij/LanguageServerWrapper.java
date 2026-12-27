@@ -780,10 +780,13 @@ public class LanguageServerWrapper implements Disposable {
                             // 2. the start command takes some times and fails
                             // -->
                             // Stop the language server
-                            serverError = new ServerWasStoppedException("The server was stopped unexpectedly.");
+                            var error = new ServerWasStoppedException("The server was stopped unexpectedly.");
+                            serverError = error;
                             stop(initializingContext);
                             // Show a notification error with "The server was stopped unexpectedly." error message.
                             showNotificationStartServerError();
+                            // The LSP console shows it too, for a process which ended without a word (#2910)
+                            getLanguageServerLifecycleManager().onError(LanguageServerWrapper.this, error);
                         });
 
                         this.currentProcessId = null;
