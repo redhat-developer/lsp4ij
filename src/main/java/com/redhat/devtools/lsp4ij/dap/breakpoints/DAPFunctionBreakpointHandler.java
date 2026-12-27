@@ -69,11 +69,11 @@ public class DAPFunctionBreakpointHandler extends BreakpointHandlerBase<XBreakpo
         }
     }
 
-    // Takes turns with sendBreakpoints, which is synchronized too, so the DAP server gets the requests in the order
-    // in which they read the breakpoints. Unlike sendBreakpoints, it sends a request when none are left, which
-    // removes the last one from the DAP server.
-    private synchronized CompletableFuture<@Nullable Void> sendFunctionBreakpoints() {
-        return doSendBreakpoints(null, null);
+    // Takes turns with sendBreakpoints, so the DAP server gets the requests in the order in which they read the
+    // breakpoints. Unlike sendBreakpoints, it sends a request when none are left, which removes the last one from the
+    // DAP server.
+    private CompletableFuture<@Nullable Void> sendFunctionBreakpoints() {
+        return inTurn(() -> doSendBreakpoints(null, null));
     }
 
     @Override
