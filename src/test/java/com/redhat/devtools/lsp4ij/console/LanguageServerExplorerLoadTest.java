@@ -16,10 +16,12 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.ServerStatus;
+import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeRenderer;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -47,6 +49,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -101,6 +105,80 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         } finally {
             Disposer.dispose(panel);
         }
+    }
+
+    public void testALanguageServerIsSelectedWhileTheViewOpens() {
+        // The view selects the last language server that it shows, unless it is asked for another
+        var selected = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        selected.updateStatus(ServerStatus.started);
+        var other = addDefinition("explorer-other-server");
+        LanguageServiceAccessor.getInstance(project).forceCreateServer(other).updateStatus(ServerStatus.started);
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            var explorer = panel.getExplorer();
+            var done = new AtomicBoolean();
+            explorer.whenServersAreShown(() -> {
+                explorer.selectAndExpand(explorer.findNodeForServer(definition).findProcessTreeNode(selected));
+                done.set(true);
+            });
+            assertFalse("The view is still empty", done.get());
+            PlatformTestUtil.waitWithEventsDispatching("The view must show the language servers", done::get, 10);
+
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSelected(explorer, definition);
+        } finally {
+            Disposer.dispose(panel);
+            LanguageServersRegistry.getInstance().removeServerDefinition(project, other);
+        }
+    }
+
+    public void testALanguageServerWhichIsStartedAgainAfterItFailedDoesNotTakeTheSelection() {
+        var error = new AtomicReference<LanguageServerException>();
+        var failing = addDefinition("explorer-failing-server");
+        var languageServer = new LanguageServerWrapper(project, failing) {
+            @Override
+            public LanguageServerException getServerError() {
+                return error.get();
+            }
+        };
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            var explorer = panel.getExplorer();
+            var shown = new AtomicBoolean();
+            explorer.whenServersAreShown(() -> shown.set(true));
+            PlatformTestUtil.waitWithEventsDispatching("The view must show the language servers", shown::get, 10);
+            languageServer.updateStatus(ServerStatus.starting);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSelected(explorer, failing);
+            languageServer.updateStatus(ServerStatus.stopped);
+
+            explorer.selectAndExpand(explorer.findNodeForServer(definition));
+            error.set(new LanguageServerException("The last start failed"));
+            languageServer.updateStatus(ServerStatus.starting);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSelected(explorer, definition);
+        } finally {
+            Disposer.dispose(panel);
+            Disposer.dispose(languageServer);
+            LanguageServersRegistry.getInstance().removeServerDefinition(project, failing);
+        }
+    }
+
+    private @NotNull MockLanguageServerDefinition addDefinition(@NotNull String id) {
+        var added = new MockLanguageServerDefinition(id, false);
+        LanguageServersRegistry.getInstance().addServerDefinition(project, added, List.of(
+                ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*." + id), "plaintext")));
+        return added;
+    }
+
+    /**
+     * Asserts that the node of the given language server is selected, or one of its instances.
+     */
+    private static void assertSelected(@NotNull LanguageServerExplorer explorer,
+                                       @NotNull MockLanguageServerDefinition expected) {
+        var path = explorer.getTree().getSelectionPath();
+        assertNotNull("A language server must be selected", path);
+        assertSame(explorer.findNodeForServer(expected), path.getPathComponent(1));
     }
 
     public void testTheViewShowsALanguageServerStartedBeforeItOpened() {

@@ -275,7 +275,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
      */
     public static void selectLogTab(@NotNull LanguageServerDefinition serverDefinition,
                                     @NotNull Project project) {
-        invokeOnPanel(project, panel -> panel.selectLogTab(serverDefinition));
+        invokeOnPanel(project, panel -> panel.explorer.whenServersAreShown(
+                () -> panel.selectLogTab(serverDefinition)));
     }
 
     /**
@@ -289,7 +290,36 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     public static void selectLogTab(@NotNull LanguageServerDefinition serverDefinition,
                                     @Nullable WorkspaceFolder instanceRoot,
                                     @NotNull Project project) {
-        invokeOnPanel(project, panel -> panel.selectLogTab(serverDefinition, instanceRoot));
+        invokeOnPanel(project, panel -> panel.explorer.whenServersAreShown(
+                () -> panel.selectLogTab(serverDefinition, instanceRoot)));
+    }
+
+    /**
+     * Opens the Language Servers tool window on the language server instance with the given root, or on the given
+     * definition if it has none.
+     *
+     * @param serverDefinition the language server definition.
+     * @param instanceRoot     the root of the language server instance, or null for a language server without one.
+     * @param project          the project.
+     * @param log              true to select the "Log" tab, as for a language server which failed, and false to leave the
+     *                         tab as it is.
+     */
+    @ApiStatus.Internal
+    public static void showServer(@NotNull LanguageServerDefinition serverDefinition,
+                                  @Nullable WorkspaceFolder instanceRoot,
+                                  @NotNull Project project,
+                                  boolean log) {
+        var toolWindow = ToolWindowManager.getInstance(project).getToolWindow(LANGUAGE_SERVERS_TOOL_WINDOW_ID);
+        if (toolWindow == null) {
+            return;
+        }
+        toolWindow.activate(null);
+        if (log) {
+            selectLogTab(serverDefinition, instanceRoot, project);
+        } else {
+            invokeOnPanel(project, panel -> panel.explorer.whenServersAreShown(
+                    () -> panel.selectServer(serverDefinition, instanceRoot)));
+        }
     }
 
     private static void invokeOnPanel(@NotNull Project project,
@@ -835,6 +865,19 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
         var processTreeNode = serverNode.findProcessTreeNode(instanceRoot);
         selectLogTab(processTreeNode != null ? processTreeNode : serverNode.getActiveProcessTreeNode());
+    }
+
+    private void selectServer(@NotNull LanguageServerDefinition serverDefinition,
+                              @Nullable WorkspaceFolder instanceRoot) {
+        if (isDisposed()) {
+            return;
+        }
+        LanguageServerTreeNode serverNode = explorer.findNodeForServer(serverDefinition);
+        if (serverNode == null) {
+            return;
+        }
+        var processTreeNode = serverNode.findProcessTreeNode(instanceRoot);
+        explorer.selectAndExpand(processTreeNode != null ? processTreeNode : serverNode);
     }
 
     private void selectLogTab(@Nullable LanguageServerProcessTreeNode processTreeNode) {
