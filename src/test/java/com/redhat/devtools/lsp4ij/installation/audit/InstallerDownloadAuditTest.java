@@ -1908,7 +1908,9 @@ public class InstallerDownloadAuditTest {
                     try {
                         Socket client = slow.accept();
                         clients.add(client);
-                        Thread.ofVirtual().start(() -> {
+                        // Not a virtual thread: the first one in the JVM which waits to write starts a thread of the
+                        // JDK that never ends, "Write-Updater", which the IDE's test framework takes for a leak
+                        Thread answering = new Thread(() -> {
                             try (client; OutputStream out = client.getOutputStream()) {
                                 for (byte b : answer.getBytes(StandardCharsets.US_ASCII)) {
                                     out.write(b);
@@ -1918,7 +1920,9 @@ public class InstallerDownloadAuditTest {
                             } catch (IOException | InterruptedException ignored) {
                                 // The check closed the connection, or the test ended
                             }
-                        });
+                        }, "slow-answer-client");
+                        answering.setDaemon(true);
+                        answering.start();
                     } catch (IOException e) {
                         return;
                     }

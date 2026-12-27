@@ -104,6 +104,8 @@ class LSPInlineCompletionTestDSL(
             InlineCompletionHandler.unRegisterTestHandler()
 
             mockServer.waitBeforeTearDown()
+            // Answers its shutdown at once: a late answer finds its connection closed, which LSP4J logs as an error
+            mockServer.setTimeToProceedQueries(0)
             LanguageServersRegistry.getInstance().removeServerDefinition(fixture.project, definition)
         }
     }
