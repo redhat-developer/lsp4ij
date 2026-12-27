@@ -728,6 +728,21 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         assertSame(serverNode(), selectedNode());
     }
 
+    public void testTheConsoleWhichShowsIsTheOneOfTheLastSelection() {
+        startBoth();
+        waitForTheConsolePanels();
+
+        // Each selection shows its console from the background, where the earlier one can be the later one to end
+        for (int i = 0; i < 200; i++) {
+            var last = i % 2 == 0 ? second : first;
+            explorer.selectAndExpand(processNode(last == first ? second : first));
+            explorer.selectAndExpand(serverNode());
+            explorer.selectAndExpand(processNode(last));
+            waitForTheConsolePanels();
+            assertSame("Selection " + i, processNode(last), panel.getShownNode());
+        }
+    }
+
     private void waitForTabTitles(@NotNull LanguageServerWrapper languageServer, @NotNull String... titles) {
         PlatformTestUtil.waitWithEventsDispatching("The titles of the tabs must be " + List.of(titles),
                 () -> panel.getTabTitles(processNode(languageServer)).equals(List.of(titles)), TIMEOUT);
