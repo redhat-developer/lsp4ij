@@ -15,6 +15,8 @@ import com.intellij.formatting.service.AsyncFormattingRequest;
 import com.intellij.lang.LanguageFormattingRestriction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -22,9 +24,8 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
-import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
-import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.client.features.LSPFormattingFeature;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -112,7 +113,9 @@ public abstract class AbstractLSPFormattingService extends AsyncDocumentFormatti
 
     @Override
     public final boolean canFormat(@NotNull PsiFile file) {
-        if (ProjectIndexingManager.canExecuteLSPFeature(file) != ExecuteLSPFeatureStatus.NOW) {
+        // Also while the IDE indexes: a format, as of Actions on Save, comes once, so that one which is refused is
+        // lost, and it needs none of the indexes of the IDE, as the language server has the document (#2914)
+        if (!LanguageServersRegistry.getInstance().isFileSupported(file)) {
             // The file is not associated to a language server
             return false;
         }
@@ -121,8 +124,18 @@ public abstract class AbstractLSPFormattingService extends AsyncDocumentFormatti
             return false;
         }
         Project project = file.getProject();
-        return LanguageServiceAccessor.getInstance(project)
-                .hasAny(file, ls -> canSupportFormatting(ls, file));
+        var accessor = LanguageServiceAccessor.getInstance(project);
+        if (DumbService.isDumb(project) && accessor.isMatchedAsynchronously(file)) {
+            // The format would wait until the IDE has indexed, which a format on the UI thread, as one which a plugin
+            // makes synchronous, would keep from ending
+            return false;
+        }
+        try {
+            return accessor.hasAny(file, ls -> canSupportFormatting(ls, file));
+        } catch (IndexNotReadyException e) {
+            // The plugin of a language server asks an index whether its language server formats the file
+            return false;
+        }
     }
 
     /**
