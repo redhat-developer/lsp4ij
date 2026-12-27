@@ -23,7 +23,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Select "log" tab (for a given language server or language server definition) action.
+ * Opens the Language Servers tool window on the log of a language server, or on its errors if it logged nothing since
+ * it started.
  */
 public class ShowErrorLogAction extends AnAction {
 
