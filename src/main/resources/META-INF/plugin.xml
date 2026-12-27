@@ -9,6 +9,13 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.31.3</h3>
+    <ul>
+      <li>The status bar widget <code>Language Services</code> of the IDE shows the language servers of LSP4IJ, those of the current file first, with a mark on one which failed. A click on a language server shows it in the Language Servers tool window, and its buttons restart it and open its settings (#212)</li>
+      <li><code>Show Logs</code>, in the notification of a language server which failed to start, opens the Language Servers tool window, if it is closed, on the log of that language server, rather than doing nothing visible or selecting another one. A language server which keeps failing to start no longer takes the selection each time LSP4IJ tries again (#2910)</li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
+
     <h3>0.31.2</h3>
     <ul>
       <li><strong>Installers</strong>: LSP4IJ says when a newer release of an installed language server or debug adapter is available, with a <code>Reinstall</code> link. The installers still get the latest release when the GitHub API gives none, as at its rate limit</li>
@@ -194,6 +201,9 @@
         <!-- Sends the errors which the IDE attributes to LSP4IJ to JetBrains Marketplace, where the plugin's developers
              see them, as they see its freezes -->
         <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
+        <!-- The language servers in the status bar widget "Language Services" of the IDE (#212) -->
+        <platform.lang.lsWidget.itemsProvider
+                implementation="com.redhat.devtools.lsp4ij.ui.widget.LanguageServersWidgetItemsProvider"/>
         <!-- $ProjectLocationHash$, for a folder of each project outside it, as the data of the JDT Language Server -->
         <macro implementation="com.redhat.devtools.lsp4ij.server.definition.launching.ProjectLocationHashMacro"/>
         <applicationService
