@@ -48,7 +48,12 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
     @Override
     public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
         ServerStatus serverStatus = languageServer.getServerStatus();
-        boolean selectProcess = (serverStatus == ServerStatus.starting || serverStatus ==  ServerStatus.installing);
+        // Not the start which LSP4IJ tries again by itself after a failed one: it would take the selection from the
+        // language server that the user looks at, each time
+        // It keeps the error of the failed start until it succeeds
+        boolean triesAgain = languageServer.getServerError() != null;
+        boolean selectProcess = (serverStatus == ServerStatus.starting && !triesAgain)
+                || serverStatus == ServerStatus.installing;
         @Nullable LanguageServerProcessTreeNode processTreeNode = updateServerStatus(languageServer, serverStatus, selectProcess);
         if (processTreeNode != null && languageServer.hasTraces()) {
             // The traces from before the node, as from before the LSP console opened (#19)
