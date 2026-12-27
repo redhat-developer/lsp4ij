@@ -462,12 +462,13 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /**
-     * Returns true if the user can stop the language server in LSP console from the context menu and false otherwise.
+     * Returns true if the user can stop or disable the language server from the context menu of the LSP console, and
+     * restart it from the status bar while it starts or runs, and false otherwise.
      * <p>
      * By default, user can stop the server.
      * </p>
      *
-     * @return true if the user can stop the language server in LSP console from the context menu and false otherwise.
+     * @return true if the user can stop the language server, and false otherwise.
      */
     public boolean canStopServerByUser() {
         return true;
