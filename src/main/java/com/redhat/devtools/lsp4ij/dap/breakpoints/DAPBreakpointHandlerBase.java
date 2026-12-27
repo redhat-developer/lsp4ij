@@ -318,38 +318,54 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                     if (breakpoints == null) {
                         return;
                     }
-                    // The token of a source is replaced while sending the breakpoints, which holds this lock: checking
-                    // it and applying the response under the same lock keeps an older response from writing after
-                    // a newer one
-                    synchronized (this) {
-                        // A later request of this DAP server for this source replaced this one: its breakpoints may
-                        // have changed or moved to another source since, so this response must not override the state
-                        // of the later one
-                        if (latestRequests.get(new ServerSource(debugProtocolServer, arguments.getSource())) != token) {
-                            return;
-                        }
-                        for (int i = 0; i < breakpoints.length; i++) {
-                            Breakpoint breakpointResponse = breakpoints[i];
-                            B ijBreakpoint;
-                            if (breakpoints.length == ijBreakpoints.size()) {
-                                // The response has a breakpoint per source breakpoint, in the same order: when two
-                                // are on the same line, such as a breakpoint and the temporary breakpoint, each keeps
-                                // its own id
-                                ijBreakpoint = ijBreakpoints.get(i);
-                            } else {
-                                ijBreakpoint = findBreakpoint(breakpointResponse, arguments, i);
-                            }
-                            // A native breakpoint shadowed since the request was sent is not sent anymore:
-                            // a late response must not give it back the DAP id it had
-                            if (ijBreakpoint != null && !shadowedBreakpoints.contains(ijBreakpoint)) {
-                                setBreakpointId(debugProtocolServer, ijBreakpoint, breakpointResponse.getId());
-                                // Forget a line which an earlier response reported, when this one reports none
-                                setBreakpointLine(debugProtocolServer, ijBreakpoint, breakpointResponse.getLine());
-                                updateBreakpoint(debugProtocolServer, breakpointResponse, ijBreakpoint);
-                            }
-                        }
-                    }
+                    inTurn(() -> {
+                        applyAnswer(debugProtocolServer, arguments, ijBreakpoints, token, breakpoints);
+                        return null;
+                    });
                 });
+    }
+
+    /**
+     * Gives each IJ breakpoint the id, the line and the status of its DAP breakpoint of the given answer, unless a
+     * later request replaced its request. The token of a source is replaced while sending the breakpoints: as that and
+     * this take turns, an older answer doesn't write after a newer one.
+     *
+     * @param debugProtocolServer the DAP server which answered.
+     * @param arguments           the 'setBreakpoints' arguments of the request.
+     * @param ijBreakpoints       the IJ breakpoint of each source breakpoint of the arguments, in the same order, and
+     *                            null for the temporary breakpoint.
+     * @param token               the token of the request in {@link #latestRequests}.
+     * @param breakpoints         the DAP breakpoints of the answer.
+     */
+    private void applyAnswer(@NotNull IDebugProtocolServer debugProtocolServer,
+                             @NotNull SetBreakpointsArguments arguments,
+                             @NotNull List<@Nullable B> ijBreakpoints,
+                             @NotNull Object token,
+                             @NotNull Breakpoint @NotNull [] breakpoints) {
+        // A later request of this DAP server for this source replaced this one: its breakpoints may have changed or
+        // moved to another source since, so this response must not override the state of the later one
+        if (latestRequests.get(new ServerSource(debugProtocolServer, arguments.getSource())) != token) {
+            return;
+        }
+        for (int i = 0; i < breakpoints.length; i++) {
+            Breakpoint breakpointResponse = breakpoints[i];
+            B ijBreakpoint;
+            if (breakpoints.length == ijBreakpoints.size()) {
+                // The response has a breakpoint per source breakpoint, in the same order: when two are on the same
+                // line, such as a breakpoint and the temporary breakpoint, each keeps its own id
+                ijBreakpoint = ijBreakpoints.get(i);
+            } else {
+                ijBreakpoint = findBreakpoint(breakpointResponse, arguments, i);
+            }
+            // A native breakpoint shadowed since the request was sent is not sent anymore: a late response must not
+            // give it back the DAP id it had
+            if (ijBreakpoint != null && !shadowedBreakpoints.contains(ijBreakpoint)) {
+                setBreakpointId(debugProtocolServer, ijBreakpoint, breakpointResponse.getId());
+                // Forget a line which an earlier response reported, when this one reports none
+                setBreakpointLine(debugProtocolServer, ijBreakpoint, breakpointResponse.getLine());
+                updateBreakpoint(debugProtocolServer, breakpointResponse, ijBreakpoint);
+            }
+        }
     }
 
     /**
@@ -383,12 +399,13 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                 // The breakpoint is not sent anymore: forget what the DAP servers answered for it before
                 forgetAnswers(breakpoint);
                 // Not an error: the inactive dependent icon instead of the invalid one
-                updateBreakpointPresentation(breakpoint,
-                        lineBreakpoint.getType().getInactiveDependentIcon(), DAPBundle.message("dap.breakpoints.shadowed"));
+                show(() -> updateBreakpointPresentation(breakpoint,
+                        lineBreakpoint.getType().getInactiveDependentIcon(),
+                        DAPBundle.message("dap.breakpoints.shadowed")));
             }
         } else if (shadowedBreakpoints.remove(breakpoint)) {
             // Reset the presentation; the response of the debug adapter updates it when the breakpoint is sent
-            updateBreakpointPresentation(breakpoint, null, null);
+            show(() -> updateBreakpointPresentation(breakpoint, null, null));
         }
     }
 

@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
@@ -46,6 +47,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -56,7 +59,9 @@ public class DAPFunctionBreakpointHandlerTest extends HeavyPlatformTestCase {
 
     private final List<SetFunctionBreakpointsArguments> requests = new ArrayList<>();
     // What the IJ breakpoints were shown as, in order
-    private final List<String> shown = new ArrayList<>();
+    private final List<String> shown = new CopyOnWriteArrayList<>();
+    // What another thread does with the handler as the session shows the next breakpoint as verified, and waits for it
+    private volatile @Nullable Runnable meanwhile;
     private final List<XDebugSessionListener> sessionListeners = new ArrayList<>();
     // the capabilities which the handler got in initialize(server, Capabilities), as a subclass overriding it sees them
     private final List<Capabilities> initializedWith = new ArrayList<>();
@@ -178,6 +183,67 @@ public class DAPFunctionBreakpointHandlerTest extends HeavyPlatformTestCase {
             assertEquals(List.of("cleared twice"), shown);
         } finally {
             handler.dispose();
+        }
+    }
+
+    /**
+     * IntelliJ holds its lock of the breakpoints while it unregisters one, and takes it to show one (#2917): a debug
+     * adapter which answers at once doesn't make the handler show a breakpoint while it holds a lock.
+     */
+    public void testABreakpointIsRemovedWhileAnAnswerIsShown() throws Exception {
+        var twice = breakpoint("twice");
+        var thrice = breakpoint("thrice");
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(twice);
+            handler.registerBreakpoint(thrice);
+            handler.initialize(server(DAPFunctionBreakpointHandlerTest::verified), supported()).join();
+            shown.clear();
+
+            meanwhile = () -> handler.unregisterBreakpoint(thrice, false);
+            handler.unregisterBreakpoint(twice, false);
+
+            assertNull("thrice must have been shown", meanwhile);
+            assertEquals(List.of("verified thrice"), shown);
+            assertEquals(List.of(List.of("twice", "thrice"), List.of("thrice"), List.of()), names());
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    public void testTheIconsAreClearedAfterTheAnswerWhichIsShownAsTheSessionEnds() throws Exception {
+        var twice = breakpoint("twice");
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(twice);
+
+            meanwhile = () -> sessionListeners.forEach(XDebugSessionListener::sessionStopped);
+            handler.initialize(server(DAPFunctionBreakpointHandlerTest::verified), supported()).join();
+
+            assertNull("twice must have been shown", meanwhile);
+            assertEquals(List.of("verified twice", "cleared twice"), shown);
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    private static Breakpoint[] verified(SetFunctionBreakpointsArguments arguments) {
+        return Arrays.stream(arguments.getBreakpoints())
+                .map(breakpoint -> answer(1, true, null))
+                .toArray(Breakpoint[]::new);
+    }
+
+    private void waitForTheOtherThread() {
+        var other = meanwhile;
+        if (other == null) {
+            return;
+        }
+        meanwhile = null;
+        try {
+            ApplicationManager.getApplication().executeOnPooledThread(other).get(60, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            // Recorded, as the handler logs what the session throws
+            shown.add("another thread waited for the handler, or failed: " + e);
         }
     }
 
@@ -405,6 +471,7 @@ public class DAPFunctionBreakpointHandlerTest extends HeavyPlatformTestCase {
 
             @Override
             protected void setBreakpointVerified(XBreakpoint<DAPFunctionBreakpointProperties> ijBreakpoint) {
+                waitForTheOtherThread();
                 shown.add("verified " + ijBreakpoint.getProperties().getName());
             }
 

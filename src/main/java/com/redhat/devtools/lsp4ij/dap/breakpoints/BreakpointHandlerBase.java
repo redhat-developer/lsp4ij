@@ -11,6 +11,8 @@
 package com.redhat.devtools.lsp4ij.dap.breakpoints;
 
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.util.containers.ContainerUtil;
@@ -37,9 +39,13 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 /**
@@ -84,7 +90,13 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
     private static final Object UNKNOWN_SESSION = new Object();
     // The temporary breakpoint, as of "Run to Cursor", from when it is registered until it is unregistered: each
     // 'setBreakpoints' request for its source keeps it, as when the user adds a breakpoint to the source meanwhile
-    private @Nullable XSourcePosition registeredTemporaryBreakpoint;
+    private volatile @Nullable XSourcePosition registeredTemporaryBreakpoint;
+    // Held while the breakpoints are sent, and while an answer is applied, which take turns: see inTurn
+    private final ReentrantLock turns = new ReentrantLock();
+    // What the session is to show of the breakpoints, in the order in which it was decided, and whether a thread shows
+    // it now: see showUpdates
+    private final Queue<Runnable> updates = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean showingUpdates = new AtomicBoolean();
 
     public BreakpointHandlerBase(@NotNull Class<? extends XBreakpointType<B, ?>> breakpointTypeClass,
                                  @NotNull XDebugSession debugSession,
@@ -97,7 +109,96 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
         debugSession.addSessionListener(new XDebugSessionListener() {
             @Override
             public void sessionStopped() {
-                clearIconsOfNonLineBreakpoints();
+                show(BreakpointHandlerBase.this::clearIconsOfNonLineBreakpoints);
+            }
+        });
+    }
+
+    /**
+     * Runs the given action in turn with the other ones, and then shows what it decided.
+     *
+     * @param action the action.
+     * @param <T>    the type of its result.
+     * @return the result of the action.
+     */
+    final <T> T inTurn(@NotNull Supplier<T> action) {
+        turns.lock();
+        try {
+            return action.get();
+        } finally {
+            turns.unlock();
+            showUpdates();
+        }
+    }
+
+    /**
+     * Shows a breakpoint in the session with the given update, after the updates which were decided before it. To call
+     * without the lock of the answers of a breakpoint.
+     *
+     * @param update the update, which calls the session.
+     */
+    final void show(@NotNull Runnable update) {
+        updates.add(update);
+        showUpdates();
+    }
+
+    /**
+     * Shows what was decided, unless this thread is in a turn, which shows it as it ends, or another thread shows it
+     * now, which then shows this too.
+     * <p>
+     * IntelliJ holds its lock of the breakpoints while it registers and unregisters one here, and takes that lock when
+     * the session shows one. So the session is called without a lock of this handler, and without waiting for another
+     * thread which calls it: otherwise two threads could wait for each other, and the IDE would freeze (#2917).
+     */
+    private void showUpdates() {
+        if (turns.isHeldByCurrentThread()) {
+            return;
+        }
+        // Again, for an update which was added after the last one was shown, before this thread said that it ended
+        while (!updates.isEmpty() && showingUpdates.compareAndSet(false, true)) {
+            try {
+                Runnable update;
+                while ((update = updates.poll()) != null) {
+                    showUpdate(update);
+                }
+            } finally {
+                showingUpdates.set(false);
+            }
+        }
+    }
+
+    private static void showUpdate(@NotNull Runnable update) {
+        // It can be the update of another thread, which the cancellation, or the interrupt, of what this one does must
+        // not drop: IntelliJ stops waiting for its lock of the breakpoints for both
+        boolean interrupted = Thread.interrupted();
+        try {
+            ProgressManager.getInstance().executeNonCancelableSection(update);
+        } catch (ProcessCanceledException e) {
+            // The project closes
+            LOGGER.debug("A breakpoint isn't shown in the debug session: {}", e.toString());
+        } catch (RuntimeException | LinkageError e) {
+            // The updates after it are still to show
+            LOGGER.warn("Error while showing a breakpoint in the debug session", e);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Decides how the session shows the given breakpoint, for the answers which are kept in the given set: not anymore
+     * once the breakpoint was unregistered, as when it is registered again as it changed, which waits for its own
+     * answer. To call under the lock of the set, and to show with {@link #showUpdates()} without it.
+     *
+     * @param ijBreakpoint the IJ breakpoint.
+     * @param sessions     the sessions which report the breakpoint as bound, of {@link #verifiedBy}.
+     * @param update       the update, which calls the session.
+     */
+    private void decide(@NotNull B ijBreakpoint, @NotNull Set<Object> sessions, @NotNull Runnable update) {
+        updates.add(() -> {
+            if (verifiedBy.get(ijBreakpoint) == sessions) {
+                update.run();
             }
         });
     }
@@ -194,7 +295,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
                 String message = sourcePosition == null
                     ? DAPBundle.message("dap.breakpoints.location.not.available")
                     : DAPBundle.message("dap.breakpoints.file.not.debuggable");
-                setBreakpointInvalid(breakpoint, message);
+                show(() -> setBreakpointInvalid(breakpoint, message));
             }
             return;
         }
@@ -254,18 +355,21 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
 
     // Sends take turns, so the debug adapter gets them in the order in which they read the breakpoints: a request
     // which still has the temporary breakpoint cannot follow the one which removes it
-    protected synchronized CompletableFuture<@Nullable Void> sendBreakpoints(@Nullable IDebugProtocolServer debugProtocolServer,
-                                                                             @Nullable TemporaryBreakpoint temporaryBreakpoint) {
-        if (breakpoints.isEmpty() && temporaryBreakpoint == null && registeredTemporaryBreakpoint == null && !hasSentBreakpoints()) {
-            // No breakpoints to send, and none to clear
-            return CompletableFuture.completedFuture(null);
-        }
-        if (debugProtocolServers.isEmpty()) {
-            // DAP server not yet initialized - breakpoints are stored and will be sent
-            // when initialize() is called (which calls sendBreakpoints with the server)
-            return CompletableFuture.completedFuture(null);
-        }
-        return doSendBreakpoints(debugProtocolServer, temporaryBreakpoint);
+    protected CompletableFuture<@Nullable Void> sendBreakpoints(@Nullable IDebugProtocolServer debugProtocolServer,
+                                                                @Nullable TemporaryBreakpoint temporaryBreakpoint) {
+        return inTurn(() -> {
+            if (breakpoints.isEmpty() && temporaryBreakpoint == null && registeredTemporaryBreakpoint == null
+                    && !hasSentBreakpoints()) {
+                // No breakpoints to send, and none to clear
+                return CompletableFuture.completedFuture(null);
+            }
+            if (debugProtocolServers.isEmpty()) {
+                // DAP server not yet initialized - breakpoints are stored and will be sent
+                // when initialize() is called (which calls sendBreakpoints with the server)
+                return CompletableFuture.completedFuture(null);
+            }
+            return doSendBreakpoints(debugProtocolServer, temporaryBreakpoint);
+        });
     }
 
     /**
@@ -319,8 +423,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
         }
         Object session = session(debugProtocolServer);
         Set<Object> sessions = verifiedBy.computeIfAbsent(ijBreakpoint, key -> ConcurrentHashMap.newKeySet());
-        // The answers of the sessions arrive on their own threads: the answer, the check and the presentation of
-        // one session must not interleave with those of another
+        // The answers of the sessions arrive on their own threads: the answer, the check and the order of the
+        // presentation of one session must not interleave with those of another
         synchronized (sessions) {
             if (endedSessions.contains(session)) {
                 // The answer of a session which has terminated since: forgetSession() has dropped its answers
@@ -332,11 +436,12 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
                 sessions.remove(session);
             }
             if (!sessions.isEmpty()) {
-                setBreakpointVerified(ijBreakpoint);
+                decide(ijBreakpoint, sessions, () -> setBreakpointVerified(ijBreakpoint));
             } else {
-                setBreakpointInvalid(ijBreakpoint, breakpoint.getMessage());
+                decide(ijBreakpoint, sessions, () -> setBreakpointInvalid(ijBreakpoint, breakpoint.getMessage()));
             }
         }
+        showUpdates();
     }
 
     /**
@@ -344,6 +449,9 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * <p>
      * The session shows a line breakpoint. Handlers of other breakpoints override this method and show the
      * breakpoint with {@link #updateBreakpointPresentation}.
+     * <p>
+     * It is called without a lock of this handler, on any thread, as the EDT, or one for which IntelliJ holds its lock
+     * of the breakpoints: it must not wait for another thread.
      *
      * @param ijBreakpoint the IJ breakpoint.
      */
@@ -359,6 +467,9 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * <p>
      * The session shows a line breakpoint. Handlers of other breakpoints override this method and show the
      * breakpoint with {@link #updateBreakpointPresentation}.
+     * <p>
+     * It is called without a lock of this handler, on any thread, as the EDT, or one for which IntelliJ holds its lock
+     * of the breakpoints: it must not wait for another thread.
      *
      * @param ijBreakpoint the IJ breakpoint.
      * @param message      the message, or null.
@@ -404,7 +515,9 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
             Set<Object> sessions = entry.getValue();
             synchronized (sessions) {
                 if (sessions.remove(debugProtocolServer) && sessions.isEmpty()) {
-                    setBreakpointInvalid(entry.getKey(), DAPBundle.message("dap.breakpoints.session.ended"));
+                    B ijBreakpoint = entry.getKey();
+                    decide(ijBreakpoint, sessions, () -> setBreakpointInvalid(ijBreakpoint,
+                            DAPBundle.message("dap.breakpoints.session.ended")));
                 }
             }
         }
@@ -414,6 +527,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
             }
         });
         breakpointLines.values().forEach(lines -> lines.remove(debugProtocolServer));
+        showUpdates();
     }
 
     /**
@@ -618,9 +732,11 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * @param sourcePosition the temporary breakpoint.
      * @return the completable future.
      */
-    public synchronized CompletableFuture<@Nullable Void> registerTemporaryBreakpoint(@NotNull XSourcePosition sourcePosition) {
-        registeredTemporaryBreakpoint = sourcePosition;
-        return sendBreakpoints(null, null);
+    public CompletableFuture<@Nullable Void> registerTemporaryBreakpoint(@NotNull XSourcePosition sourcePosition) {
+        return inTurn(() -> {
+            registeredTemporaryBreakpoint = sourcePosition;
+            return sendBreakpoints(null, null);
+        });
     }
 
     /**
@@ -629,11 +745,13 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * @param sourcePosition the temporary breakpoint, as given to {@link #registerTemporaryBreakpoint(XSourcePosition)}.
      * @return the completable future.
      */
-    public synchronized CompletableFuture<@Nullable Void> unregisterTemporaryBreakpoint(@NotNull XSourcePosition sourcePosition) {
-        if (registeredTemporaryBreakpoint == sourcePosition) {
-            registeredTemporaryBreakpoint = null;
-        }
-        return sendBreakpoints(null, new TemporaryBreakpoint(sourcePosition, false));
+    public CompletableFuture<@Nullable Void> unregisterTemporaryBreakpoint(@NotNull XSourcePosition sourcePosition) {
+        return inTurn(() -> {
+            if (registeredTemporaryBreakpoint == sourcePosition) {
+                registeredTemporaryBreakpoint = null;
+            }
+            return sendBreakpoints(null, new TemporaryBreakpoint(sourcePosition, false));
+        });
     }
 
     /**
@@ -641,7 +759,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      *
      * @return the registered temporary breakpoint, and null if there is none.
      */
-    protected synchronized @Nullable XSourcePosition getRegisteredTemporaryBreakpoint() {
+    protected @Nullable XSourcePosition getRegisteredTemporaryBreakpoint() {
         return registeredTemporaryBreakpoint;
     }
 
@@ -651,6 +769,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * A line breakpoint is shown with {@link XDebugSession#updateBreakpointPresentation}. IntelliJ up to 2026.2 takes
      * only line breakpoints there, so for other breakpoints the presentation which the session keeps for each of its
      * breakpoints is set here.
+     * <p>
+     * It is called as {@link #setBreakpointVerified} is, on any thread: it must not wait for another one.
      *
      * @param ijBreakpoint the IJ breakpoint.
      * @param icon         the icon, or null.

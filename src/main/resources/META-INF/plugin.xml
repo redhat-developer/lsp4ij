@@ -20,6 +20,7 @@
       <li>The settings page of the language servers and the LSP Consoles have the same actions, in the same order, and ask before they delete a server. The tree of the LSP Consoles scrolls</li>
       <li>Inline completion inserts a suggestion which replaces existing text right, starts a snippet as a live template, and runs the command of an accepted suggestion. Tab at the last tab stop of a snippet goes to its end</li>
       <li>A file is formatted by its language server also while the IDE indexes, as by Actions on Save, rather than staying as it is without a message</li>
+      <li>The IDE no longer freezes when a breakpoint is added while a debug adapter answers for an earlier one</li>
       <li>Signature help highlights no parameter when the argument at the caret matches none. Imports and exports open IntelliJ's own file chooser on every operating system</li>
       <li>For plugin developers: the DAP API, <code>DebugAdapterDescriptorFactory</code> and <code>DefaultDebugAdapterDescriptor</code>, <code>LanguageServerManager#getLanguageServers(PsiFile, Predicate, Predicate)</code>, <code>LSPInlineCompletionFeature</code> and <code>LSPCodeActionFeature#getDocumentation</code> are stable, no longer experimental</li>
     </ul>
