@@ -128,6 +128,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         return splitter;
     }
 
+    // The node whose detail or console was asked for last, which the right side shows. Each one is shown later, from
+    // the background, so that one which was asked for before can come after it (#2910). Used on the EDT only
+    private @Nullable DefaultMutableTreeNode nodeToShow;
+
     // The tabs of the console of a process node
     private static final int TRACES_TAB = 0;
     private static final int LOGS_TAB = 1;
@@ -436,6 +440,16 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
+     * Returns the node whose detail or console the right side shows.
+     *
+     * @return the node whose detail or console shows, or null if none does.
+     */
+    @TestOnly
+    @Nullable DefaultMutableTreeNode getShownNode() {
+        return consoles.getKey();
+    }
+
+    /**
      * Returns the title of the selected tab of the given process node.
      *
      * @param processTreeNode the process node.
@@ -567,6 +581,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         if (consoles == null || isDisposed()) {
             return;
         }
+        nodeToShow = treeNode;
 
         // Check if panel already exists in cache
         boolean panelExists = consoles.getValue(treeNode, false) != null;
@@ -583,7 +598,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         .expireWith(this)
         .finishOnUiThread(ModalityState.defaultModalityState(), (node) -> {
             try {
-                if (consoles != null && !isDisposed() && isInTree(node)) {
+                if (consoles != null && !isDisposed() && isInTree(node) && node == nodeToShow) {
                     consoles.select(node, true);
                 }
             } finally {
@@ -623,6 +638,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         if (consoles == null || isDisposed()) {
             return;
         }
+        nodeToShow = processTreeNode;
 
         // Check if panel already exists in cache
         boolean panelExists = consoles.getValue(processTreeNode, false) != null;
@@ -639,7 +655,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         .expireWith(this)
         .finishOnUiThread(ModalityState.defaultModalityState(), (node) -> {
             try {
-                if (consoles != null && !isDisposed() && isInTree(node)) {
+                if (consoles != null && !isDisposed() && isInTree(node) && node == nodeToShow) {
                     consoles.select(node, true);
                 }
             } finally {
