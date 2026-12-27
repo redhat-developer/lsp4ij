@@ -8,9 +8,16 @@
 package com.redhat.devtools.lsp4ij.console;
 
 import com.intellij.execution.impl.ConsoleViewImpl;
+import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.intellij.testFramework.TestActionEvent;
+import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl;
+import com.intellij.ui.content.ContentFactory;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -21,10 +28,12 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeRenderer;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.settings.actions.ShowErrorLogAction;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
@@ -39,6 +48,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 import org.eclipse.lsp4j.jsonrpc.services.GenericEndpoint;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
@@ -50,6 +60,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
@@ -132,6 +143,52 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         }
     }
 
+    public void testShowLogsWhichOpensTheToolWindowShowsTheErrorFromBefore() {
+        var accessor = LanguageServiceAccessor.getInstance(project);
+        var failed = accessor.forceCreateServer(definition);
+        failed.setServerError(new CannotStartProcessException("Cannot run program \"missing\""));
+        failed.updateStatus(ServerStatus.stopped);
+        // The view selects the last language server that it shows, unless it is asked for another
+        var other = addDefinition("explorer-other-server");
+        accessor.forceCreateServer(other).updateStatus(ServerStatus.started);
+        var activations = new AtomicInteger();
+        var toolWindow = new ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
+            @Override
+            public void activate(@Nullable Runnable runnable, boolean autoFocusContents, boolean forced) {
+                activations.incrementAndGet();
+            }
+        };
+        var replacement = Disposer.newDisposable(getTestRootDisposable());
+        ServiceContainerUtil.replaceService(project, ToolWindowManager.class, new ToolWindowHeadlessManagerImpl(project) {
+            @Override
+            public ToolWindow getToolWindow(@Nullable String id) {
+                return LSPConsoleToolWindowPanel.LANGUAGE_SERVERS_TOOL_WINDOW_ID.equals(id) ? toolWindow : null;
+            }
+        }, replacement);
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            toolWindow.getContentManager().addContent(ContentFactory.getInstance().createContent(panel, "", false));
+            var explorer = panel.getExplorer();
+            assertNull("The view is still empty", explorer.findNodeForServer(definition));
+
+            var action = new ShowErrorLogAction(failed);
+            action.actionPerformed(TestActionEvent.createTestEvent(action, DataContext.EMPTY_CONTEXT));
+
+            assertEquals("Show Logs must open the tool window", 1, activations.get());
+            PlatformTestUtil.waitWithEventsDispatching("Show Logs must select the tab with the error", () -> {
+                var serverNode = explorer.findNodeForServer(definition);
+                var node = serverNode != null ? serverNode.getActiveProcessTreeNode() : null;
+                return node != null && "Errors (1)".equals(panel.getSelectedTabTitle(node));
+            }, 10);
+            assertSelected(explorer, definition);
+        } finally {
+            Disposer.dispose(panel);
+            Disposer.dispose(toolWindow.getContentManager());
+            Disposer.dispose(replacement);
+            LanguageServersRegistry.getInstance().removeServerDefinition(project, other);
+        }
+    }
+
     public void testALanguageServerWhichIsStartedAgainAfterItFailedDoesNotTakeTheSelection() {
         var error = new AtomicReference<LanguageServerException>();
         var failing = addDefinition("explorer-failing-server");
@@ -157,6 +214,13 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
             languageServer.updateStatus(ServerStatus.starting);
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
             assertSelected(explorer, definition);
+
+            // A restart by the user, which forgets the error, takes it
+            languageServer.updateStatus(ServerStatus.stopped);
+            error.set(null);
+            languageServer.updateStatus(ServerStatus.starting);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSelected(explorer, failing);
         } finally {
             Disposer.dispose(panel);
             Disposer.dispose(languageServer);

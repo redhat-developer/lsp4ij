@@ -486,6 +486,17 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         panel.showPendingLogs(processTreeNode, languageServer);
     }
 
+    /**
+     * Tells the console of the given process node that its language server starts, see
+     * {@link LSPConsoleToolWindowPanel#startsAnew(LanguageServerProcessTreeNode)}.
+     *
+     * @param processTreeNode the process node.
+     */
+    @ApiStatus.Internal
+    public void startsAnew(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        panel.startsAnew(processTreeNode);
+    }
+
     public void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {
         panel.showError(processTreeNode, exception);
     }

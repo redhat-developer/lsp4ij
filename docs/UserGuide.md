@@ -18,19 +18,22 @@ this page, and `Add a language server`, which opens the `Language Servers (LSP4I
 
 ## Language servers in the status bar
 
-While a language server runs in the project, the status bar of the IDE shows the icon of each language server of the
-current file, with a red mark on one which failed, or `{}` if only other files have one. It is IntelliJ's own widget
-`Language Services`, which shows the language servers of the IDE too.
+The status bar of the IDE shows the icon of each language server of the current file, with a red mark on one which
+failed, or `{}` if only other files have one. It is IntelliJ's own widget `Language Services`, which shows the language
+servers of the IDE too, and which goes when there is no language server to show.
 
-A click on it lists the language servers with their version: first those of the current file, and then those of other
-files.
+A click on it lists the language servers, with the version number which they report: first those of the current file, and
+then those of other files.
 
 ![Language servers in the status bar](./images/LanguageServersInStatusBar.png)
 
 * `Starting…`, `Installing…`, `Not installed` or `Failed` after the name tells the state of a language server which
-  doesn't run. One which is stopped, or switched off in its settings, isn't listed.
-* A click on a language server selects it in the [LSP console](#lsp-console), with its log if it failed.
-* The buttons of a language server restart it, and open its settings.
+  doesn't run. One which you stopped or disabled, or which stopped after its last file closed, isn't listed. One which
+  too many failed starts disabled is listed as `Failed`.
+* A click on a language server selects it in the [LSP console](#lsp-console). If it failed, its log shows, or its
+  errors if it logged nothing since it started.
+* The buttons of the selected language server restart it, and open its settings. One which isn't installed yet can't be
+  restarted there, nor can one which runs and whose plugin doesn't let you stop it.
 
 To hide the icon, turn `Language Services` off in the context menu of the status bar.
 

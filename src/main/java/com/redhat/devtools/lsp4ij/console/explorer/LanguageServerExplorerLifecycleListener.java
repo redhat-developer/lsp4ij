@@ -49,8 +49,8 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
     public void handleStatusChanged(@NotNull LanguageServerWrapper languageServer) {
         ServerStatus serverStatus = languageServer.getServerStatus();
         // Not the start which LSP4IJ tries again by itself after a failed one: it would take the selection from the
-        // language server that the user looks at, each time
-        // It keeps the error of the failed start until it succeeds
+        // language server that the user looks at, each time. The language server keeps the error of a failed start, or
+        // of a crash, until a start succeeds, or until the user restarts it
         boolean triesAgain = languageServer.getServerError() != null;
         boolean selectProcess = (serverStatus == ServerStatus.starting && !triesAgain)
                 || serverStatus == ServerStatus.installing;
@@ -164,6 +164,8 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
     private @Nullable LanguageServerProcessTreeNode updateServerStatus(@NotNull LanguageServerWrapper languageServer,
                                                                        @Nullable ServerStatus serverStatus,
                                                                        boolean selectProcess) {
+        // Not one which LSP4IJ tries again by itself: what the language server logged as it failed tells why
+        boolean startsAnew = selectProcess && serverStatus == ServerStatus.starting;
         LanguageServerTreeNode serverNode = explorer.findNodeForServer(languageServer.getServerDefinition());
         if (serverNode == null) {
             // Should never occur.
@@ -229,6 +231,9 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                 boolean statusChanged = hasStatus && newStatus != node.getServerStatus();
                 if ((statusChanged || replaced) && node.getLanguageServer() == languageServer) {
                     node.setServerStatus(newStatus);
+                    if (startsAnew) {
+                        explorer.startsAnew(node);
+                    }
                     // A stop or start changes the enabled flag of the definition, which the other nodes show too
                     refreshProcessNodes(serverNode);
                 }

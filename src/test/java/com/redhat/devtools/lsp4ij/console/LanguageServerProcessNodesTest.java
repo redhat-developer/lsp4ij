@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
+import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
@@ -650,6 +651,86 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
 
         LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
         assertSame(processNode(second), selectedNode());
+    }
+
+    public void testTheLogTabOfALanguageServerWhichCouldNotStartIsTheTabErrors() {
+        startBoth();
+        // Its process never ran, so that it wrote no log
+        LanguageServerLifecycleManager.getInstance(project).onError(second, new Exception("Cannot run program"));
+        waitForTabTitles(second, "Traces", "Logs", "Errors (1)");
+
+        LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
+        assertEquals("Errors (1)", panel.getSelectedTabTitle(processNode(second)));
+
+        // The log says more once there is one
+        ServerMessageHandler.logStandardError(second, "A line of the standard error of the second");
+        waitForTabTitles(second, "Traces", "Logs (1)", "Errors (1)");
+        LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
+        assertEquals("Logs (1)", panel.getSelectedTabTitle(processNode(second)));
+
+        // Without a log and an error, it is the empty log
+        LSPConsoleToolWindowPanel.selectLogTab(definition, first.getInstanceRoot(), project);
+        assertEquals("Logs", panel.getSelectedTabTitle(processNode(first)));
+    }
+
+    public void testTheLogFromBeforeTheLastStartDoesNotHideItsError() {
+        startBoth();
+        ServerMessageHandler.logStandardError(second, "A line of the start which succeeded");
+        waitForTabTitles(second, "Traces", "Logs (1)", "Errors");
+        second.updateStatus(ServerStatus.started);
+
+        // Started again by the user, once its command is gone
+        second.updateStatus(ServerStatus.stopped);
+        second.updateStatus(ServerStatus.starting);
+        LanguageServerLifecycleManager.getInstance(project).onError(second, new Exception("Cannot run program"));
+        waitForTabTitles(second, "Traces", "Logs (1)", "Errors (1)");
+
+        LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
+        assertEquals("Errors (1)", panel.getSelectedTabTitle(processNode(second)));
+    }
+
+    public void testTheLogOfAFailedStartStaysTheOneToShowWhileLSP4IJTriesAgain() {
+        startBoth();
+        ServerMessageHandler.logStandardError(second, "The reason, which the language server wrote itself");
+        second.setServerError(new LanguageServerException("The start failed"));
+        LanguageServerLifecycleManager.getInstance(project).onError(second, second.getServerError());
+        waitForTabTitles(second, "Traces", "Logs (1)", "Errors (1)");
+
+        // LSP4IJ tries again by itself, with the error of the failed start
+        second.updateStatus(ServerStatus.stopped);
+        second.updateStatus(ServerStatus.starting);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
+        assertEquals("Logs (1)", panel.getSelectedTabTitle(processNode(second)));
+    }
+
+    public void testALanguageServerWhichRunsIsShownWithTheTabAsItIs() {
+        startBoth();
+
+        LSPConsoleToolWindowPanel.showServer(definition, first.getInstanceRoot(), project, false);
+        assertSame(processNode(first), selectedNode());
+        assertEquals("Traces", panel.getSelectedTabTitle(processNode(first)));
+
+        LSPConsoleToolWindowPanel.showServer(definition, second.getInstanceRoot(), project, false);
+        assertSame(processNode(second), selectedNode());
+    }
+
+    public void testALanguageServerWithoutAProcessIsSelectedByItsDefinition() {
+        explorer.getTree().clearSelection();
+
+        // As one which went before the tool window opened: neither has a node
+        LSPConsoleToolWindowPanel.showServer(definition, first.getInstanceRoot(), project, true);
+        assertSame(serverNode(), selectedNode());
+
+        explorer.getTree().clearSelection();
+        LSPConsoleToolWindowPanel.showServer(definition, first.getInstanceRoot(), project, false);
+        assertSame(serverNode(), selectedNode());
+    }
+
+    private void waitForTabTitles(@NotNull LanguageServerWrapper languageServer, @NotNull String... titles) {
+        PlatformTestUtil.waitWithEventsDispatching("The titles of the tabs must be " + List.of(titles),
+                () -> panel.getTabTitles(processNode(languageServer)).equals(List.of(titles)), TIMEOUT);
     }
 
     public void testShowLogsInAnErrorNotificationSelectsTheProcessNodeOfItsLanguageServer() {

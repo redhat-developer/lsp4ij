@@ -268,7 +268,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Select the "Log tab" the LSP console of the given server definition.
+     * Selects the tab "Logs" in the LSP console of the given server definition, or its tab "Errors" if the language
+     * server logged nothing since it started and there are errors. It doesn't open the tool window.
      *
      * @param serverDefinition the language server definition.
      * @param project          the project.
@@ -280,8 +281,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Select the "Log tab" of the LSP console of the language server instance with the given root, or of the given
-     * definition if it has none.
+     * Selects the tab "Logs" in the LSP console of the language server instance with the given root, or of the given
+     * definition if it has none, or the tab "Errors" if the language server logged nothing since it started and there
+     * are errors. It doesn't open the tool window.
      *
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
@@ -301,7 +303,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
      * @param project          the project.
-     * @param log              true to select the "Log" tab, as for a language server which failed, and false to leave the
+     * @param log              true to select the tab "Logs", or the tab "Errors" if the language server logged nothing
+     *                         since it started and there are errors, as for one which failed, and false to leave the
      *                         tab as it is.
      */
     @ApiStatus.Internal
@@ -430,6 +433,19 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         return tabbedPane != null ?
                 IntStream.range(0, tabbedPane.getTabCount()).mapToObj(tabbedPane::getTitleAt).toList() :
                 List.of();
+    }
+
+    /**
+     * Returns the title of the selected tab of the given process node.
+     *
+     * @param processTreeNode the process node.
+     * @return the title of the selected tab of the given process node, or null if it has no tabs.
+     */
+    @TestOnly
+    @Nullable String getSelectedTabTitle(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
+        var tabbedPane = consoleOrErrorPanel != null ? consoleOrErrorPanel.tabbedPane : null;
+        return tabbedPane != null ? tabbedPane.getTitleAt(tabbedPane.getSelectedIndex()) : null;
     }
 
     /**
@@ -820,6 +836,23 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
     }
 
+    /**
+     * Tells the console of the given process node that its language server starts: what the tab "Logs" has is from
+     * before, and doesn't say why this start fails, if it does (#2910).
+     *
+     * @param processTreeNode the process node.
+     */
+    @ApiStatus.Internal
+    public void startsAnew(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        if (isDisposed()) {
+            return;
+        }
+        var consoleOrErrorPanel = consoles.getValue(processTreeNode, false);
+        if (consoleOrErrorPanel != null) {
+            consoleOrErrorPanel.logCountAtStart = consoleOrErrorPanel.logCount;
+        }
+    }
+
     private void showLog(@NotNull MessageParams params,
                          boolean error,
                          @Nullable LanguageServerProcessTreeNode processTreeNode) {
@@ -833,9 +866,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Select "Log" tab for the given language server definition.
+     * Selects the tab "Logs", or "Errors", for the given language server definition, see {@link #showServer}.
      *
-     * @param serverDefinition the language server deinition.
+     * @param serverDefinition the language server definition.
      */
     private void selectLogTab(@NotNull LanguageServerDefinition serverDefinition) {
         if (isDisposed()) {
@@ -845,11 +878,12 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         if (serverNode == null) {
             return;
         }
-        selectLogTab(serverNode.getActiveProcessTreeNode());
+        selectLogTab(serverNode, serverNode.getActiveProcessTreeNode());
     }
 
     /**
-     * Select "Log" tab for the language server instance with the given root, or for the definition if it has none.
+     * Selects the tab "Logs", or "Errors", for the language server instance with the given root, or for the definition
+     * if it has none, see {@link #showServer}.
      *
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
@@ -864,7 +898,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             return;
         }
         var processTreeNode = serverNode.findProcessTreeNode(instanceRoot);
-        selectLogTab(processTreeNode != null ? processTreeNode : serverNode.getActiveProcessTreeNode());
+        selectLogTab(serverNode, processTreeNode != null ? processTreeNode : serverNode.getActiveProcessTreeNode());
     }
 
     private void selectServer(@NotNull LanguageServerDefinition serverDefinition,
@@ -880,13 +914,16 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         explorer.selectAndExpand(processTreeNode != null ? processTreeNode : serverNode);
     }
 
-    private void selectLogTab(@Nullable LanguageServerProcessTreeNode processTreeNode) {
+    private void selectLogTab(@NotNull LanguageServerTreeNode serverNode,
+                              @Nullable LanguageServerProcessTreeNode processTreeNode) {
         if (processTreeNode == null) {
+            // Without a process there is no log, as of a language server which went before the tool window opened
+            explorer.selectAndExpand(serverNode);
             return;
         }
         // Select the language server process node
         explorer.selectAndExpand(processTreeNode);
-        // Select the "Log" tab
+        // Select the tab "Logs", or "Errors"
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         if (consoleOrErrorPanel != null) {
             consoleOrErrorPanel.selectLogTab();
@@ -971,6 +1008,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private int traceCount;
         private int logCount;
         private int errorCount;
+        // The log messages of them from before the last start of the language server
+        private int logCountAtStart;
         // true while an update of the titles of the tabs waits to run
         private boolean titlesUpdatePending;
 
@@ -1038,7 +1077,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
                 // Clearing a tab sets its number back to 0
                 onClear(tracesConsoleView, () -> traceCount = 0);
-                onClear(logsConsoleView, () -> logCount = 0);
+                onClear(logsConsoleView, () -> {
+                    logCount = 0;
+                    logCountAtStart = 0;
+                });
                 onClear(errorsConsoleView, () -> errorCount = 0);
 
                 showConsole();
@@ -1149,11 +1191,14 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             scheduleTitlesUpdate();
         }
 
+        /**
+         * Selects the tab "Logs", or the tab "Errors" if the language server logged nothing since it started and there
+         * are errors, as when its process can't start: it wrote no log, and its exception says why (#2910).
+         */
         public void selectLogTab() {
             // Select "Console" tab
             showConsole();
-            // Select "Log" tab
-            tabbedPane.setSelectedIndex(LOGS_TAB);
+            tabbedPane.setSelectedIndex(logCount == logCountAtStart && errorCount > 0 ? ERRORS_TAB : LOGS_TAB);
         }
 
         /**
