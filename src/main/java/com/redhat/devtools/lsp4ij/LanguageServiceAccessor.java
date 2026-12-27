@@ -67,6 +67,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Language server accessor.
@@ -573,6 +574,26 @@ public class LanguageServiceAccessor implements Disposable {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns true if a language server which the given file is mapped to can only be matched with it asynchronously,
+     * as one whose document matcher waits for the indexes while the IDE builds them, so that the language servers of
+     * the file are known later only.
+     *
+     * @param file the file.
+     * @return true if a language server which the file is mapped to is matched with it asynchronously.
+     */
+    @ApiStatus.Internal
+    public boolean isMatchedAsynchronously(@NotNull PsiFile file) {
+        var registry = LanguageServersRegistry.getInstance();
+        return Stream.of(
+                        registry.findLanguageServerDefinitionFor(project, LSPIJUtils.getFileLanguage(file), null,
+                                file.getName()),
+                        registry.findLanguageServerDefinitionFor(project, null, file.getFileType(), file.getName()))
+                .flatMap(Collection::stream)
+                .anyMatch(mapping -> mapping != null && mapping.isEnabled(project)
+                        && mapping.shouldBeMatchedAsynchronously(project));
     }
 
     /**
