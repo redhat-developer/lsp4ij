@@ -433,7 +433,7 @@ public class LanguageServersRegistry implements Disposable {
         //  - otherwise if the file is associated (by default) to plain/text file type
         // the language received in InlayHintProviders
         // is "textmate" / "TEXT" language, we add them to support
-        // LSP codeLens, inlayHint, color for a file which is not linked to a language.
+        // LSP inlayHint, color for a file which is not linked to a language.
         distinctLanguages.addAll(SimpleLanguageUtils.getSupportedSimpleLanguages());
         // When a file is not linked to a language (just with a file type) and not linked to a textmate,
         // the language received in InlayHintProviders is plain/text, we add it to support
@@ -1465,7 +1465,7 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     /**
-     * @return the LSP codeLens / color inlay hint providers for all languages which are associated with a language server.
+     * @return the LSP color inlay hint providers for all languages which are associated with a language server.
      */
     public List<ProviderInfo<?>> getInlayHintProviderInfos() {
         return inlayHintsProviders;

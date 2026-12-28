@@ -23,13 +23,13 @@ import java.util.List;
  * Dummy code vision provider which does nothing.
  *
  * <p>
- * As IJ CodeVision cannot support showing several CodeVisionEntry for a given line, we create 10
- * DummyCodeVisionProvider registered with 'LSPCodelensProvider0', 'LSPCodelensProvider1', etc... providerId since
- * {@link LSPCodeLensProvider} creates CodeVision entries with providerId 'LSPCodelensProvider0', 'LSPCodelensProvider1'
+ * As IJ CodeVision cannot support showing several CodeVisionEntry for a given line, we create several
+ * DummyCodeVisionProvider registered with 'LSPCodeLensProvider0', 'LSPCodeLensProvider1', etc... providerId since
+ * {@link LSPCodeLensProvider} creates CodeVision entries with providerId 'LSPCodeLensProvider0', 'LSPCodeLensProvider1'
  * when there are several LSP Codelens in the same line.
- * Those dummy code vision provider are just used to register 'LSPCodelensProvider0', 'LSPCodelensProvider1' in
+ * Those dummy code vision provider are just used to register 'LSPCodeLensProvider0', 'LSPCodeLensProvider1' in
  * IJ CodeVision support and provides the capability to update (remove if necessary) correctly
- * previous CodeVisions created by providerId 'LSPCodelensProvider0', 'LSPCodelensProvider1', etc. which is done
+ * previous CodeVisions created by providerId 'LSPCodeLensProvider0', 'LSPCodeLensProvider1', etc. which is done
  * here <a href="https://github.com/JetBrains/intellij-community/blob/f18aa7b9d65ab4b03d75a26aaec1e726821dc4d7/platform/lang-impl/src/com/intellij/codeInsight/codeVision/CodeVisionHost.kt#L348">...</a>
  * </p>
  */

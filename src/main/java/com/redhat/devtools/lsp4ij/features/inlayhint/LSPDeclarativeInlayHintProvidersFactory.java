@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 /**
  * {@link InlayHintsProviderFactory inlay hint factory} implementation
  * to register all languages mapped with a language server with {@link LSPInlayHintsProvider}
- * to avoid for the external plugin to declare in plugin.xml the 'codeInsight.inlayProvider'.
+ * to avoid for the external plugin to declare in plugin.xml the 'codeInsight.declarativeInlayProvider'.
  */
 public class LSPDeclarativeInlayHintProvidersFactory implements InlayHintsProviderFactory {
     @Override

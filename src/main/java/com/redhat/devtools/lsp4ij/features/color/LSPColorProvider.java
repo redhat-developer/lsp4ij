@@ -52,7 +52,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.ignoreAllEx
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
 
 /**
- * LSP textDocument/colorInformation support.
+ * LSP textDocument/documentColor support.
  */
 public class LSPColorProvider extends AbstractLSPInlayHintsProvider {
 

@@ -55,9 +55,9 @@ The [GitHub releases](https://github.com/redhat-developer/lsp4ij/releases) of LS
 - Inline completion: the `command` of a suggestion runs once the suggestion is accepted, as the Copilot language server needs to know that it was ([#2905](https://github.com/redhat-developer/lsp4ij/issues/2905))
 - Completion: Tab after the last tab stop of a snippet without `$0` goes to the end of the snippet, as LSP specifies, as after the `)` of `log(${1:value})`, rather than staying before it, and a snippet which has only a variable, as `$TM_FILENAME`, leaves the caret after it, rather than before it ([#2907](https://github.com/redhat-developer/lsp4ij/issues/2907))
 - Snippets of completion items and of code actions: a `$` which starts no complete tab stop, placeholder, choice or variable is inserted as text, as VS Code does, also when the snippet is cut off in one, as `cost 5$` or `log(${1`, rather than failing, and the name of a variable ends where LSP says, so that `($TM_FILENAME)` gives the name of the file ([#2908](https://github.com/redhat-developer/lsp4ij/issues/2908))
+- A file is formatted by its language server also while the IDE indexes, as by `Actions on Save | Reformat code` for a file which is saved right after files were added or changed, rather than staying as it is, without a message ([#2914](https://github.com/redhat-developer/lsp4ij/issues/2914))
 
 See the full list of changes in the [changelog](https://github.com/redhat-developer/lsp4ij/milestone/38?closed=1).
-- A file is formatted by its language server also while the IDE indexes, as by `Actions on Save | Reformat code` for a file which is saved right after files were added or changed, rather than staying as it is, without a message ([#2914](https://github.com/redhat-developer/lsp4ij/issues/2914))
 
 ## 0.31.1
 

@@ -431,7 +431,7 @@
                 handlerId="LSP4IJ"
                 implementationClass="com.redhat.devtools.lsp4ij.features.inlayhint.LSPDeclarativeInlayActionHandler"/>
 
-        <!-- LSP textDocument/colorInformation requests support -->
+        <!-- LSP textDocument/documentColor requests support -->
         <codeInsight.inlayProviderFactory
                 id="LSPInlayHintProvidersFactory"
                 implementation="com.redhat.devtools.lsp4ij.features.LSPInlayHintProvidersFactory"/>

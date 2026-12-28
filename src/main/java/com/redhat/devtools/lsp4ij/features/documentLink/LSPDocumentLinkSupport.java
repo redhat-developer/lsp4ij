@@ -85,7 +85,7 @@ public class LSPDocumentLinkSupport extends AbstractLSPDocumentFeatureSupport<Do
                         .documentLink(params), languageServer, LSPRequestConstants.TEXT_DOCUMENT_DOCUMENT_LINK)
                 .thenApplyAsync(documentLink -> {
                     if (documentLink == null) {
-                        // textDocument/colorInformation may return null
+                        // textDocument/documentLink may return null
                         return Collections.emptyList();
                     }
                     return documentLink.stream()
