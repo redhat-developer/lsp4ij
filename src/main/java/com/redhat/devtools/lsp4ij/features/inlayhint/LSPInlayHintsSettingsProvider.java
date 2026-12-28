@@ -88,8 +88,8 @@ public class LSPInlayHintsSettingsProvider implements InlaySettingsProvider {
         }
 
         @Override
-        public @Nullable String getDescription() {
-            return null;
+        public @NotNull String getDescription() {
+            return InlayHintsSettingsDescriptions.getHintsDescription(getLanguage());
         }
 
         @Override

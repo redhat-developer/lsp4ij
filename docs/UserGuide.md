@@ -347,6 +347,14 @@ A position chosen in the preferences above comes first.
 
 ### LSP Inlay Hints
 
+`Settings | Editor | Inlay Hints` has two entries for each language that a language server is mapped to, and always for
+`Plain text` and, when the TextMate plugin of the IDE is enabled, for `textmate`, in the group `Other`: `Language Server
+Hints (LSP4IJ)` and `Language Server Colors (LSP4IJ)`. Each checkbox turns the inlay hints, or the color previews, of
+the language servers that are connected through LSP4IJ on or off, for the files of its language. The entries under
+`textmate` are for all files that are highlighted by a TextMate bundle, and those under `Plain text` also for other
+files whose type has no language of its own in the IDE. So the files of a language server which is mapped to a file name
+pattern can have their entries there.
+
 IntelliJ cuts each part of an inlay hint's label that is longer than 30 characters. A language server whose inlay hints
 fill a line, as type hints after each variable, can also limit the length of the inlay hints of a line, all together,
 as VS Code's `editor.inlayHints.maximumLength` does: the hint which goes over the limit is cut with `…`, its tooltip

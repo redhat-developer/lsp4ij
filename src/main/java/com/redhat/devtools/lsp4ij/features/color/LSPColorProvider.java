@@ -14,6 +14,7 @@ import com.intellij.codeInsight.hints.InlayHintsSink;
 import com.intellij.codeInsight.hints.presentation.InlayPresentation;
 import com.intellij.codeInsight.hints.presentation.PresentationFactory;
 import com.intellij.codeInsight.hints.presentation.SequencePresentation;
+import com.intellij.lang.Language;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
@@ -29,6 +30,7 @@ import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPInlayHintsProvider;
+import com.redhat.devtools.lsp4ij.features.inlayhint.InlayHintsSettingsDescriptions;
 import org.eclipse.lsp4j.Color;
 import org.eclipse.lsp4j.ColorPresentation;
 import org.eclipse.lsp4j.ColorPresentationParams;
@@ -58,10 +60,43 @@ public class LSPColorProvider extends AbstractLSPInlayHintsProvider {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPColorProvider.class);
 
+    private final @Nullable Language language;
+
+    /**
+     * Creates a provider without a description in the settings.
+     */
+    public LSPColorProvider() {
+        this(null);
+    }
+
+    /**
+     * @param language the language whose entry in Settings | Editor | Inlay Hints this provider describes, as IntelliJ
+     *                 asks for the description without saying for which language, or null for a provider without a
+     *                 description.
+     */
+    public LSPColorProvider(@Nullable Language language) {
+        this.language = language;
+    }
+
     @NotNull
     @Override
     public String getName() {
         return LanguageServerBundle.message("lsp.color.provider.name");
+    }
+
+    @Nullable
+    @Override
+    public String getDescription() {
+        return language != null ? InlayHintsSettingsDescriptions.getColorsDescription(language) : null;
+    }
+
+    /**
+     * Returns null, as the colors come from a running language server: there is nothing to show in a preview.
+     */
+    @Nullable
+    @Override
+    public String getPreviewText() {
+        return null;
     }
 
     private enum ColorFormatType {

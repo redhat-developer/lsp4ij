@@ -464,10 +464,10 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     private void updateInlayHintsProviders(Set<Language> distinctLanguages) {
-        LSPColorProvider lspColorProvider = new LSPColorProvider();
         List<ProviderInfo<?>> next = new ArrayList<>(distinctLanguages.size());
         for (Language language : distinctLanguages) {
-            next.add(new ProviderInfo<>(language, lspColorProvider));
+            // One provider per language, as its description in the settings depends on the language
+            next.add(new ProviderInfo<>(language, new LSPColorProvider(language)));
         }
         inlayHintsProviders = List.copyOf(next);
     }
