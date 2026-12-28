@@ -58,7 +58,9 @@ java.lang.LinkageError: loader constraint violation: loader com.intellij.ide.plu
 To avoid that, put each client into a content module of its own. A content module has its own class loader, which gets
 LSP4J only from the client that the module depends on.
 
-In `plugin.xml`, declare the two modules, in place of the two optional `<depends>`:
+In `plugin.xml`, declare the two modules, and remove each `<depends>` on one of the two clients, optional or not. If
+`plugin.xml` keeps the `<depends>` on LSP4IJ of [the first step](#pluginxml), the `LinkageError` still occurs, and the
+plugin doesn't load without LSP4IJ:
 
 ```xml
 <idea-plugin>
