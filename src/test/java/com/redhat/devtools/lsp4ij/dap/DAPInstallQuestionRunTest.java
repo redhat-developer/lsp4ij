@@ -40,6 +40,7 @@ import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
@@ -97,10 +98,14 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
     private volatile @Nullable CompletableFuture<Void> runRelease;
     private final CompletableFuture<Void> runStarted = new CompletableFuture<>();
     private volatile boolean installed;
+    // A check waits until it is released, after it read whether the debug adapter is installed, when set
+    private volatile @Nullable CompletableFuture<Void> checkRelease;
     // The run of the installer fails, and installs nothing, when set
     private volatile boolean runFails;
     // The answer to the questions, which the user gives as soon as they are asked, before a run ends at them, when set
     private volatile @Nullable Boolean answerAtOnce;
+    // What happens as the first question is asked, before a run ends at it, when set
+    private volatile @Nullable Runnable atFirstQuestion;
     private UserDefinedDebugAdapterServerDefinition debugAdapter;
     private DAPRunConfiguration configuration;
 
@@ -136,7 +141,12 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
                                 return false;
                             }
                             default -> {
-                                return installed;
+                                boolean passes = installed;
+                                var release = checkRelease;
+                                if (release != null) {
+                                    release.join();
+                                }
+                                return passes;
                             }
                         }
                     }
@@ -147,6 +157,10 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
         InstallQuestion.setAsker((question, project) -> {
             var answer = new CompletableFuture<Boolean>();
             questions.add(answer);
+            var atFirst = atFirstQuestion;
+            if (atFirst != null && questions.size() == 1) {
+                atFirst.run();
+            }
             var atOnce = answerAtOnce;
             if (atOnce != null) {
                 answer.complete(atOnce);
@@ -205,9 +219,10 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
-            var release = runRelease;
-            if (release != null) {
-                release.complete(null);
+            for (var release : Arrays.asList(runRelease, checkRelease)) {
+                if (release != null) {
+                    release.complete(null);
+                }
             }
             questions.forEach(question -> question.complete(false));
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
@@ -247,6 +262,104 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
             assertTrue("The link answers the question with Install", questions.get(0).getNow(false));
             startsAgainOnce();
         });
+    }
+
+    public void testACommandWhichIsInstalledStartsTheConfigurationAgain() throws Throwable {
+        inBackground(() -> {
+            debug();
+            endsAtTheQuestion();
+
+            // As with the command of a debug adapter which is installed somewhere else (#2924)
+            installed = true;
+            change(true, false);
+
+            startsAgainOnce(List.of("check", "check", "start"));
+            assertTrue("The question goes", questions.get(0).isDone());
+            assertSize(1, questions);
+        });
+    }
+
+    public void testAChangedInstallerAsksAgainAndInstallStartsTheConfigurationAgain() throws Throwable {
+        inBackground(() -> {
+            debug();
+            endsAtTheQuestion();
+
+            change(false, true);
+
+            PlatformTestUtil.waitWithEventsDispatching("the changed installer asks", () -> questions.size() == 2,
+                    BOUND_SECONDS);
+            assertTrue("The question of the old installer goes", questions.get(0).isDone());
+            questions.get(1).complete(true);
+            startsAgainOnce(List.of("check", "check", "run", "start"));
+        });
+    }
+
+    public void testARunWhichStartsWhileTheChangedCommandIsCheckedEndsAtItsQuestion() throws Throwable {
+        inBackground(() -> {
+            debug();
+            endsAtTheQuestion();
+            var release = new CompletableFuture<Void>();
+            checkRelease = release;
+            change(true, false);
+
+            // As the user debugs right after OK in the settings
+            debug();
+            PlatformTestUtil.waitWithEventsDispatching("The second run starts", () -> scheduled.size() == 2,
+                    BOUND_SECONDS);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSize(1, notStartedCauses);
+            release.complete(null);
+
+            PlatformTestUtil.waitWithEventsDispatching("The second run ends, rather than wait for the answer",
+                    () -> questions.size() == 2 && notStartedCauses.size() == 2, BOUND_SECONDS);
+            assertFalse("The question waits for the answer", questions.get(1).isDone());
+        });
+    }
+
+    public void testARunWhoseQuestionGoesBeforeItEndsAtItEndsAtTheNextOne() throws Throwable {
+        inBackground(() -> {
+            var release = new CompletableFuture<Void>();
+            // As a change in the settings, which are modal, so that the run hears of the question only after them
+            atFirstQuestion = () -> {
+                checkRelease = release;
+                change(true, false);
+            };
+
+            debug();
+            PlatformTestUtil.waitWithEventsDispatching("The changed command is checked", () -> runs.size() == 2,
+                    BOUND_SECONDS);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEmpty("No question waits for its answer", notStartedCauses);
+            release.complete(null);
+
+            PlatformTestUtil.waitWithEventsDispatching("The run ends, rather than wait for the answer",
+                    () -> questions.size() == 2 && notStartedCauses.size() == 1, BOUND_SECONDS);
+            assertFalse("The question waits for the answer", questions.get(1).isDone());
+        });
+    }
+
+    public void testARemovedDebugAdapterWithdrawsTheQuestionWithoutAnotherRun() throws Throwable {
+        inBackground(() -> {
+            debug();
+            endsAtTheQuestion();
+
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
+
+            assertTrue("The question goes", questions.get(0).isDone());
+            PlatformTestUtil.waitWithEventsDispatching("The installation ends", () -> !isInstalling(), BOUND_SECONDS);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertSize(1, scheduled);
+            assertSize(1, questions);
+            assertNoBalloon();
+        });
+    }
+
+    /**
+     * Tells that the user changed the command or the installer of the debug adapter in its settings.
+     */
+    private void change(boolean command, boolean installer) {
+        DebugAdapterManager.getInstance().handleChangeEvent(new DebugAdapterServerListener.ChangedEvent(debugAdapter,
+                false, command, false, false, false, false, false, false, false, false, false, installer));
     }
 
     public void testNotNowAfterTheRunEndedShowsNoBalloonAndTheLinkAsksAgain() throws Throwable {
@@ -385,10 +498,14 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
      * that no third one comes.
      */
     private void startsAgainOnce() {
+        startsAgainOnce(List.of("check", "run", "start"));
+    }
+
+    private void startsAgainOnce(@NotNull List<String> expectedRuns) {
         PlatformTestUtil.waitWithEventsDispatching(() -> "A second run gets to the start of the debug session: " + runs,
                 () -> notStartedCauses.size() == 2 && startNotifications() == 1, BOUND_SECONDS);
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals(List.of("check", "run", "start"), runs);
+        assertEquals(expectedRuns, runs);
         assertEquals("The configuration starts once again", 2, scheduled.size());
         assertEquals(1, startNotifications());
     }

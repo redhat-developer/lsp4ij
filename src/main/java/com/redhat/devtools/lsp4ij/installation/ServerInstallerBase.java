@@ -102,6 +102,16 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private @Nullable CompletableFuture<Void> installAsking;
 
     /**
+     * The number of changes of the settings which the check of the installation depends on, as the command of the
+     * server (#2924): a check which started before the last one may have checked the settings from before it, and runs
+     * again.
+     */
+    private final AtomicInteger settingsChanges = new AtomicInteger();
+
+    // Whether the server of this installer was removed: nothing asks whether to install it anymore (#2924)
+    private volatile boolean serverRemoved;
+
+    /**
      * The error with which the installation ended when the user answered Not now to the question which asks whether to
      * install the server (#1958), or when the installer showed what is missing (#2481), until a reset.
      */
@@ -200,47 +210,75 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Before the task, so that a reset from now on finds this installation and ends it: before its task starts,
             // while the task checks or installs, or while it asks whether to install the server
             this.installFuture = installFuture;
-            var asking = new CompletableFuture<Void>();
-            this.installAsking = asking;
-            // An installation which ends without asking, as one which finds the server installed, lets go of what
-            // waits for its question, as a debug run with its project
-            installFuture.whenComplete((status, error) -> asking.cancel(false));
+            expectQuestion(installFuture);
         }
         // Without the monitor of this installer, which the task takes at its start and at its end, as the one before it
         // which it may wait for does: the thread which starts a task can run it, or wait for its end, as in the tests
-        runInBackground(context, installFuture, indicator -> {
-            if (status == ServerInstallationStatus.NOT_INSTALLED) {
-                progressCheckingServerInstalled(indicator);
-                updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
-            }
-            // Check if user has canceled the server installer task
-            ProgressManager.checkCanceled();
-
-            if (!context.isForceInstall()) {
-                // Checking if the server is installed
-                if (checkServerInstalled(indicator)) {
-                    if (context.isUserInitiated()) {
-                        notifyAlreadyInstalled(context);
-                    }
-                    markAsInstalled(context, installFuture);
-                    return;
-                }
-            }
-
-            // Check if user has canceled the server installer task
-            ProgressManager.checkCanceled();
-
-            // An installer which installs the server into the user's environment outside LSP4IJ asks the user first,
-            // unless the user asked for the installation (#1958)
-            var question = context.isAskBeforeGlobalInstall() ? getInstallQuestion() : null;
-            if (question != null) {
-                ask(question, context, installFuture);
-                return;
-            }
-
-            installServer(context, installFuture, indicator);
-        });
+        runInBackground(context, installFuture, indicator -> checkAndInstallServer(context, installFuture, indicator));
         return installFuture;
+    }
+
+    /**
+     * Has {@link #whenAsking} wait for the next question of the given installation, which is the one of this installer.
+     * Called with the monitor of this installer.
+     */
+    private void expectQuestion(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        var asking = new CompletableFuture<Void>();
+        installAsking = asking;
+        // An installation which ends without asking, as one which finds the server installed, lets go of what waits for
+        // its question, as a debug run with its project
+        installFuture.whenComplete((status, error) -> asking.cancel(false));
+    }
+
+    /**
+     * Checks whether the server is installed, unless its installation is forced, and ends the given installation if it
+     * is. A change of the settings meanwhile, which the check may not have seen, checks it again (#2924). Otherwise
+     * asks the user whether to install it, if its installer has a question, or installs it.
+     */
+    private void checkAndInstallServer(@NotNull ServerInstallationContext context,
+                                       @NotNull CompletableFuture<ServerInstallationStatus> installFuture,
+                                       @NotNull ProgressIndicator indicator) throws Exception {
+        if (status == ServerInstallationStatus.NOT_INSTALLED) {
+            progressCheckingServerInstalled(indicator);
+            updateStatus(ServerInstallationStatus.CHECKING_INSTALLED);
+        }
+        // Check if user has canceled the server installer task
+        ProgressManager.checkCanceled();
+
+        int changes = settingsChanges.get();
+        while (!context.isForceInstall()) {
+            // Checking if the server is installed
+            boolean installed = checkServerInstalled(indicator);
+            // Check if user has canceled the server installer task
+            ProgressManager.checkCanceled();
+            int checkedChanges = changes;
+            changes = settingsChanges.get();
+            if (changes != checkedChanges) {
+                continue;
+            }
+            if (!installed) {
+                break;
+            }
+            if (context.isUserInitiated()) {
+                notifyAlreadyInstalled(context);
+            }
+            markAsInstalled(context, installFuture);
+            return;
+        }
+
+        // An installer which installs the server into the user's environment outside LSP4IJ asks the user first,
+        // unless the user asked for the installation (#1958)
+        var question = context.isAskBeforeGlobalInstall() ? getInstallQuestion() : null;
+        if (question != null) {
+            if (isQuestionWanted()) {
+                ask(question, changes, context, installFuture);
+            } else {
+                endWithoutQuestion(installFuture);
+            }
+            return;
+        }
+
+        installServer(context, installFuture, indicator);
     }
 
     /**
@@ -407,8 +445,12 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * question doesn't hold a background task while it waits: the server counts as not installed meanwhile, and the
      * checks of the installation until the answer get the given installation, which waits for it, so that the question
      * is asked once.
+     *
+     * @param changes the number of changes of the settings which the check and the question have seen: another one,
+     *                before the question can be answered, checks again.
      */
     private void ask(@NotNull InstallQuestion question,
+                     int changes,
                      @NotNull ServerInstallationContext context,
                      @NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
         // The status of the server until the answer, and after Not now
@@ -431,11 +473,19 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             answer.cancel(true);
             return;
         }
-        if (asking != null) {
+        boolean takenBack = changes != settingsChanges.get()
+                ? checkAgainIfAsking()
+                : !isQuestionWanted() && withdrawQuestion();
+        if (asking != null && !takenBack) {
             // Before the answer, which may be there already, so that what waits for the question hears of it first
             asking.complete(null);
         }
         answer.whenComplete((install, error) -> answered(answer, install, error, context, installFuture));
+        if (asking != null && takenBack) {
+            // Only once the question is gone, so that what waits for it, as a debug run, waits for the next one
+            // instead of ending at this one
+            asking.complete(null);
+        }
     }
 
     /**
@@ -464,9 +514,20 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                     // The server isn't installed, as its status says since the question, and doesn't start until the
                     // user installs it, or starts it again, which asks again
                     declined = notInstalled;
+                } else if (installNow || error instanceof CheckAgainException) {
+                    // The installation goes on, and asks again if a check which runs again fails: together with the
+                    // question which goes, for a debug run, which ends at a question
+                    expectQuestion(installFuture);
                 }
             }
-            if (installNow) {
+            if (error instanceof CheckAgainException) {
+                // The settings which the check and the question depend on changed (#2924): what waits for the
+                // installation, as the start of the server or a debug run, goes on waiting
+                runInBackground(context, installFuture,
+                        indicator -> checkAndInstallServer(context, installFuture, indicator));
+            } else if (error instanceof QuestionWithdrawnException) {
+                endWithoutQuestion(installFuture);
+            } else if (installNow) {
                 // Unless a reset came since the answer, see runInBackground
                 runInBackground(context, installFuture, indicator -> installServer(context, installFuture, indicator));
             } else if (notInstalled != null) {
@@ -491,6 +552,23 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             LOGGER.warn("Error after the answer to the question whether to install the server", e);
             installFuture.completeExceptionally(e);
         }
+    }
+
+    /**
+     * Ends the given installation, whose question no user needs to answer anymore, as the server was switched off or
+     * removed (#2924), so that the next check of the installation asks again.
+     */
+    private void endWithoutQuestion(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
+        synchronized (this) {
+            // Not another installation, which a reset meanwhile left room for
+            if (this.installFuture == installFuture) {
+                this.installFuture = null;
+                installAsking = null;
+                status = ServerInstallationStatus.NOT_INSTALLED;
+            }
+        }
+        // Not cancelled, as an installation which the user cancelled counts as done, and wouldn't ask again
+        installFuture.completeExceptionally(new ServerNotInstalledException(getNotInstalledMessage()));
     }
 
     /**
@@ -679,7 +757,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      */
     @ApiStatus.Internal
     public boolean isAskingToInstall() {
-        return pendingQuestion != null;
+        var answer = pendingQuestion;
+        // Not once it has its answer, which the installation goes on with, or is taken back, while that is handled
+        return answer != null && !answer.isDone();
     }
 
     /**
@@ -716,6 +796,124 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     public boolean installIfAsking() {
         var answer = pendingQuestion;
         return answer != null && answer.complete(true);
+    }
+
+    /**
+     * Checks the installation again while the question which asks the user whether to install the server waits for its
+     * answer, as when the user changes the command or the installer of the server in its settings (#2924): the question
+     * goes, and if the check passes now, as the new command starts a server which is installed already, the
+     * installation ends as installed. Otherwise the user is asked again, with the commands of the installer as it is
+     * now, which are those that Install runs. The installation goes on, with what waits for it.
+     *
+     * @return true if the question waited for its answer, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean checkAgainIfAsking() {
+        var answer = pendingQuestion;
+        // An answer which the user gives meanwhile wins: Install then runs the installer as it is now
+        return answer != null && answer.completeExceptionally(new CheckAgainException());
+    }
+
+    /**
+     * Withdraws the question which asks the user whether to install the server, while it waits for its answer, as when
+     * the user switches the server off or removes it (#2924): the server isn't installed, without a message which says
+     * so, and the next check of the installation asks again.
+     *
+     * @return true if the question waited for its answer, false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean withdrawQuestion() {
+        var answer = pendingQuestion;
+        return answer != null && answer.completeExceptionally(new QuestionWithdrawnException());
+    }
+
+    /**
+     * Checks the installation again once the settings of the server changed, which its check or its installer depend
+     * on (#2924): while the question waits for its answer, see {@link #checkAgainIfAsking()}, and while the check runs,
+     * which may have started with the settings from before.
+     *
+     * @param installer   the installer of the server, or null if it has none.
+     * @param afterNotNow true to check, and ask, again after Not now too, or once the installer said what is missing,
+     *                    as the next start by the user does: for a language server, which then starts, but not for a
+     *                    debug adapter, which no debug run waits for.
+     */
+    @ApiStatus.Internal
+    public static void checkAgainAfterChange(@Nullable ServerInstaller installer, boolean afterNotNow) {
+        if (installer instanceof ServerInstallerBase base) {
+            base.settingsChanges.incrementAndGet();
+            if (!base.checkAgainIfAsking() && afterNotNow && base.isQuestionWanted() && base.askAgainIfDeclined()) {
+                base.checkInstallation();
+            }
+        }
+    }
+
+    /**
+     * Withdraws the question of the given installer, whose server is removed, see {@link #withdrawQuestion()}, if it
+     * waits for its answer, and has the installer ask no other one, as once a check which runs ends.
+     */
+    @ApiStatus.Internal
+    public static void serverRemoved(@Nullable ServerInstaller installer) {
+        if (installer instanceof ServerInstallerBase base) {
+            base.serverRemoved = true;
+            base.withdrawQuestion();
+        }
+    }
+
+    /**
+     * Withdraws the question of the given installer, whose server is switched off in its settings, see
+     * {@link #withdrawQuestion()}, if it waits for its answer and no open project needs the server anymore.
+     */
+    @ApiStatus.Internal
+    public static void withdrawUnwantedQuestion(@Nullable ServerInstaller installer) {
+        if (installer instanceof ServerInstallerBase base && !base.isQuestionWanted()) {
+            base.withdrawQuestion();
+        }
+    }
+
+    private boolean isQuestionWanted() {
+        return !serverRemoved && isServerEnabled();
+    }
+
+    /**
+     * Returns false if the server is switched off in all open projects, so that nothing asks whether to install it
+     * (#2924), and true otherwise.
+     *
+     * @return false if the server is switched off in all open projects, and true otherwise.
+     */
+    @ApiStatus.Internal
+    protected boolean isServerEnabled() {
+        return true;
+    }
+
+    /**
+     * Returns true while the installation checks whether the server is installed, or waits for the answer to its
+     * question, but not while it installs the server, nor once it is installed, as its start may have begun then: the
+     * server starts once the installation ends, with the settings which it has then. Nor for an installation which
+     * starts no server at its end, as Install if Needed, which starts only the server that it stopped, and not those of
+     * other projects.
+     *
+     * @return true while the installation checks, or waits for the answer to its question.
+     */
+    @ApiStatus.Internal
+    public boolean isCheckingOrAsking() {
+        var status = this.status;
+        var context = activeInstallationContext;
+        return isInstallationInProgress() && (status == ServerInstallationStatus.NOT_INSTALLED
+                || status == ServerInstallationStatus.CHECKING_INSTALLED)
+                && (context == null || context.isStartServerAfterInstallation());
+    }
+
+    // Answers of a question which no user gave, without their stack traces
+    private static final class CheckAgainException extends RuntimeException {
+        CheckAgainException() {
+            super("The installation is checked again", null, false, false);
+        }
+    }
+
+    private static final class QuestionWithdrawnException extends RuntimeException {
+        QuestionWithdrawnException() {
+            super("The question whether to install the server is withdrawn", null, false, false);
+        }
     }
 
     /**

@@ -21,6 +21,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -130,6 +131,11 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         context.setShowNotification(false);
         return ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context);
     }
+    @Override
+    protected boolean isServerEnabled() {
+        var serverDefinition = getServerDefinition();
+        return serverDefinition == null || !LanguageServerEnablement.isDisabledInOpenProjects(serverDefinition);
+    }
 
     /**
      * Returns the question to ask before the language server is installed by itself, at its start, when its
@@ -140,7 +146,13 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
      */
     @Override
     protected @Nullable InstallQuestion getInstallQuestion() {
-        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
+        var serverDefinition = getServerDefinition();
+        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject(),
+                serverDefinition instanceof CommandLineUpdater server ? server : null,
+                serverDefinition != null
+                        ? new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER,
+                        serverDefinition.getId())
+                        : null);
     }
 
     /**

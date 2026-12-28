@@ -17,6 +17,7 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
@@ -145,7 +146,13 @@ public abstract class DeclarativeDebugAdapterServerInstaller extends DebugAdapte
      */
     @Override
     protected @Nullable InstallQuestion getInstallQuestion() {
-        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
+        var serverDefinition = getServerDefinition();
+        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject(),
+                serverDefinition instanceof CommandLineUpdater server ? server : null,
+                serverDefinition != null
+                        ? new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.DEBUG_ADAPTER,
+                        serverDefinition.getId())
+                        : null);
     }
 
     /**

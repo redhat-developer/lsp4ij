@@ -162,6 +162,12 @@ public class LanguageServiceAccessor implements Disposable {
                 }
             }
 
+            // Those which wait for their installation start once they are installed, with the new settings (#2924)
+            var startedByTheirInstaller = event.changesInstallation()
+                    ? languageServerWrappers.stream().filter(LanguageServerWrapper::isStartedByItsInstaller).toList()
+                    : List.<LanguageServerWrapper>of();
+            startedByTheirInstaller.forEach(LanguageServerWrapper::expireStartError);
+
             // Restart all servers where command, working dir or mappings has changed
             // if changes doesn't come from installer.
             if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
@@ -176,7 +182,12 @@ public class LanguageServiceAccessor implements Disposable {
                         || (event.workspaceFolderStrategyConfigurationChanged && languageServerWrappers.isEmpty())) {
                     replaceServers(event.serverDefinition, languageServerWrappers);
                 } else {
-                    languageServerWrappers.forEach(LanguageServerWrapper::restart);
+                    for (var languageServer : languageServerWrappers) {
+                        // A restart would only ask again whether to install it
+                        if (!startedByTheirInstaller.contains(languageServer)) {
+                            languageServer.restart();
+                        }
+                    }
                 }
             }
         }

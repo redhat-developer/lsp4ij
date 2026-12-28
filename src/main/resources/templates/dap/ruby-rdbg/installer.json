@@ -6,7 +6,7 @@
   "check": {
     "exec": {
       "name": "Check if Ruby Debug is installed",
-      "command": "rdbg --version",
+      "command": "\"${server.command.program}\" --version",
       "ignoreStderr": true,
       "timeout": 10000
     }

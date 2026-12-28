@@ -338,6 +338,14 @@ your own environment.*:
     and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
     Until then, the files that it serves don't ask again;
   * a debug session doesn't start. The next debug run asks again.
+* *Edit Server* opens the settings with the server selected, as to see the whole installer, or to set the command of a
+  server which is installed already, and leaves the question open (since LSP4IJ 0.31.3). The *Cannot start server*
+  notification has it too.
+
+A change of the command, the environment or the installer in the settings answers the question if the `check` passes
+with it: the language server then starts, as does the debug configuration whose run asked. Otherwise LSP4IJ asks again,
+with the commands of the installer as it is now. The question goes when you disable the server in all open projects, or
+remove it (since LSP4IJ 0.31.3).
 
 A debug run doesn't wait for the answer: it ends as LSP4IJ asks, and its console says *Ruby Debug isn't installed, so
 the debug session doesn't start.*, with the link *Install and debug again*, which installs the debug adapter as

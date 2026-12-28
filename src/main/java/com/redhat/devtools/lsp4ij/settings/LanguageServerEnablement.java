@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import org.jetbrains.annotations.ApiStatus;
@@ -34,6 +35,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -211,8 +213,24 @@ public final class LanguageServerEnablement {
             switchOnAndStart(definition, projects, project);
         } else {
             stop(definition, projects, project);
+            // Unless another open project needs it, nothing asks whether to install it anymore (#2924)
+            ServerInstallerBase.withdrawUnwantedQuestion(definition.getServerInstaller());
         }
         fireEnablementChanged(definition.getId(), scope == Scope.PROJECT ? project : null, enabled);
+    }
+
+    /**
+     * Returns true if the settings switch the given language server off in each open project, or, for one which a
+     * project shares in its folder (#2588), in its project, the only one whose files it serves.
+     *
+     * @param definition the language server definition.
+     * @return true if the language server is switched off in each open project which it can serve.
+     */
+    public static boolean isDisabledInOpenProjects(@NotNull LanguageServerDefinition definition) {
+        var projects = definition instanceof ProjectUserDefinedLanguageServerDefinition projectServer
+                ? new Project[]{projectServer.getProject()}
+                : ProjectManager.getInstance().getOpenProjects();
+        return projects.length > 0 && Arrays.stream(projects).allMatch(definition::isDisabledInSettings);
     }
 
     /**

@@ -197,17 +197,11 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         var asked = new AtomicBoolean();
         var endedAtQuestion = new AtomicBoolean();
         if (installer instanceof ServerInstallerBase installerBase) {
-            installerBase.whenAsking(installation).thenRun(() -> {
-                // Before the answer, which ends the installation after Not now
-                asked.set(true);
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    // Unless the user answered meanwhile: the run then waits for the installation, as without a
-                    // question, or ends as after Not now, below
-                    if (!promise.isDone() && installerBase.isAskingToInstall()) {
-                        endedAtQuestion.set(true);
-                        endAtQuestion(env, dapState, installerBase, installation, console, promise);
-                    }
-                }, env.getProject().getDisposed());
+            onQuestion(installerBase, installation, env.getProject(), () -> asked.set(true), () -> {
+                if (!promise.isDone()) {
+                    endedAtQuestion.set(true);
+                    endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                }
             });
         }
         installation
@@ -293,6 +287,30 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                 });
 
         return promise;
+    }
+
+    /**
+     * Runs {@code whenAsked} once the given installation asks whether to install the debug adapter, before its answer,
+     * which ends the installation after Not now, and then {@code atQuestion}, on the event dispatch thread. Unless the
+     * user answered meanwhile: the debug run then waits for the installation, as without a question, or ends as after
+     * Not now. A question which goes meanwhile, as the user changed the settings, whose check then asks again if it
+     * fails (#2924), has the run wait for the next one.
+     */
+    private static void onQuestion(@NotNull ServerInstallerBase installer,
+                                   @NotNull CompletableFuture<ServerInstallationStatus> installation,
+                                   @NotNull Project project,
+                                   @NotNull Runnable whenAsked,
+                                   @NotNull Runnable atQuestion) {
+        installer.whenAsking(installation).thenRun(() -> {
+            whenAsked.run();
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (installer.isAskingToInstall()) {
+                    atQuestion.run();
+                } else if (!installation.isDone()) {
+                    onQuestion(installer, installation, project, whenAsked, atQuestion);
+                }
+            }, project.getDisposed());
+        });
     }
 
     /**
