@@ -165,6 +165,17 @@ public final class DAPAdapterProcessHandler extends ColoredProcessHandler {
     }
 
     /**
+     * Ends the debug adapter as a stop does: 'Disconnect' in the dialog which IntelliJ shows as it exits, or as the tab
+     * of a running session is closed, detaches the process. The detach of the platform closes the streams at once, so
+     * that no 'disconnect' reaches the debug adapter any more, and doesn't wait for its process, which nothing would
+     * end if it didn't exit by itself.
+     */
+    @Override
+    protected void detachProcessImpl() {
+        destroyProcessImpl();
+    }
+
+    /**
      * Kills the adapter's process tree once, with the given message. Not through destroyProcessImpl() of
      * KillableProcessHandler, which flushes the adapter's stdin first, and would block on it as well.
      */

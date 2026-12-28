@@ -484,8 +484,10 @@ gets EOF on its input, and has up to ten seconds to exit. If it still does not e
 that its process tree is being forcibly terminated. This happens at the latest 16 seconds after Stop, also when the
 adapter no longer reads its input. A program which was already running when the adapter started, and which the adapter
 attached to, isn't terminated with it, also when macOS shows it below the adapter's debugger. The UI remains
-responsive during these waits; repeated Stop requests share the same shutdown. An attach to an already running DAP
-server closes only that connection, without owning or killing the server process.
+responsive during these waits; repeated Stop requests share the same shutdown. When the IDE exits, or the tab of the
+session is closed, while the session runs, both `Terminate` and `Disconnect` of the dialog end it in this way, and the
+IDE waits for it. An attach to an already running DAP server closes only that connection, without owning or killing the
+server process.
 LSP4IJ disconnects without asking the adapter to terminate the program it attached to. The templates of these debug adapters check it, with
 `"attach": {"startServer": true}` (see [Template descriptor](#template-descriptor)), and a run configuration takes it
 from its debug adapter when you choose the debug adapter: it is the run configuration's own setting then, which you can

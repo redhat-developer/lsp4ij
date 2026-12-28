@@ -120,6 +120,15 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
         assertCleanedUpWithoutAnError();
     }
 
+    public void testDisconnectAsTheIDEExitsDuringTheStartWaitsForASlowCleanup() throws Exception {
+        debug(PendingLaunchAdapter.CLEANUP, SLOW_CLEANUP_MILLIS, true);
+
+        // The 'Disconnect' of the dialog which IntelliJ shows as it exits, or as the tab of the session is closed
+        session.getDebugProcess().getProcessHandler().detachProcess();
+
+        assertCleanedUpWithoutAnError();
+    }
+
     public void testCancelOfTheStartWithAnImmediateCleanup() throws Exception {
         debug(PendingLaunchAdapter.CLEANUP, 0, true);
 
