@@ -396,8 +396,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         throwable = throwable.getCause();
                     }
                     // A DAP server which printed no line that matches its ready pattern, and then nothing for the
-                    // timeout, didn't start: the stop says so, as for the other DAP servers which didn't start
-                    if (serverReadyFuture.getNotReadyFailure() == null) {
+                    // timeout, didn't start: the stop says so, as for the other DAP servers which didn't start. Nor did
+                    // the start fail when the user stopped the session meanwhile: the debug adapter then answers the
+                    // 'launch' which the stop interrupted with an error
+                    if (serverReadyFuture.getNotReadyFailure() == null && !adapterExit.isAskedToEnd()) {
                         print(throwable.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
                     }
                     stop();
@@ -645,8 +647,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     print(DAPBundle.message("dap.shutdown.session.ended"), ConsoleViewContentType.SYSTEM_OUTPUT);
                 }
             } catch (Exception e) {
-                failure = e;
-                print(DAPBundle.message("dap.shutdown.request.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+                // The failure of the end of the session, not the ExecutionException of the wait for it
+                failure = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+                print(DAPBundle.message("dap.shutdown.request.failed", failure.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
             } finally {
                 try {
                     dispose();
