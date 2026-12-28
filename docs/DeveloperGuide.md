@@ -147,6 +147,14 @@ the setting of your plugin first:
 * in the module for LSP4IJ, in `isEnabled` of a `LanguageServerFactory` which also implements
   `LanguageServerEnablementSupport`.
 
+These checks only decide whether a server starts. If the user changes the setting while files are open, also stop the
+server of the client used so far, and then start the one of the other client, which takes over the open files:
+
+* in the module for the LSP client of the IDE, with `stopServers` and `startServersIfNeeded` of `LspServerManager`;
+* in the module for LSP4IJ, with `stop` and `start` of `LanguageServerManager`, see [Start / Stop](#start--stop).
+
+The code of your setting calls both modules through an extension point, as the next section describes.
+
 #### Use the clients from the shared code
 
 The code in the main jar can't use the classes of LSP4IJ or of the two modules: its class loader doesn't see them. The
