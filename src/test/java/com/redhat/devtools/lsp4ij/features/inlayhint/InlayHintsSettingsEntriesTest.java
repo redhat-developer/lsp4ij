@@ -32,19 +32,22 @@ public class InlayHintsSettingsEntriesTest extends BasePlatformTestCase {
 
     private static final String HINTS = "Language Server Hints (LSP4IJ)";
     private static final String COLORS = "Language Server Colors (LSP4IJ)";
+    // The start of each description
+    private static final String FROM_SERVERS = " from the language servers that are connected through LSP4IJ, ";
 
     public void testTheEntriesOfPlainTextSayWhichFilesTheyAreFor() {
-        String files = "for plain text files and for files whose type has no language of its own in the IDE.";
-        assertEntry(PlainTextLanguage.INSTANCE, HINTS, "Inlay hints from the language servers that are connected through LSP4IJ, " + files);
-        assertEntry(PlainTextLanguage.INSTANCE, COLORS, "Color previews from the language servers that are connected through LSP4IJ, " + files);
+        String files = "for plain text files and for files whose type has no language of its own in the IDE, "
+                + "unless a TextMate bundle highlights them.";
+        assertEntry(PlainTextLanguage.INSTANCE, HINTS, "Inlay hints" + FROM_SERVERS + files);
+        assertEntry(PlainTextLanguage.INSTANCE, COLORS, "Color previews" + FROM_SERVERS + files);
     }
 
     public void testTheEntriesOfTextMateSayWhichFilesTheyAreFor() {
         Language textMate = LSPIJEditorUtils.getTextMateLanguage();
         assertNotNull("The TextMate plugin is needed for this test", textMate);
         String files = "for all files that are highlighted by a TextMate bundle.";
-        assertEntry(textMate, HINTS, "Inlay hints from the language servers that are connected through LSP4IJ, " + files);
-        assertEntry(textMate, COLORS, "Color previews from the language servers that are connected through LSP4IJ, " + files);
+        assertEntry(textMate, HINTS, "Inlay hints" + FROM_SERVERS + files);
+        assertEntry(textMate, COLORS, "Color previews" + FROM_SERVERS + files);
     }
 
     public void testTheEntriesOfALanguageWithAServerAreForItsFiles() {
@@ -53,8 +56,8 @@ public class InlayHintsSettingsEntriesTest extends BasePlatformTestCase {
                 List.of(ServerMappingSettings.createLanguageMappingSettings(XMLLanguage.INSTANCE.getID(), null)));
         try {
             String files = "for files of this language.";
-            assertEntry(XMLLanguage.INSTANCE, HINTS, "Inlay hints from the language servers that are connected through LSP4IJ, " + files);
-            assertEntry(XMLLanguage.INSTANCE, COLORS, "Color previews from the language servers that are connected through LSP4IJ, " + files);
+            assertEntry(XMLLanguage.INSTANCE, HINTS, "Inlay hints" + FROM_SERVERS + files);
+            assertEntry(XMLLanguage.INSTANCE, COLORS, "Color previews" + FROM_SERVERS + files);
         } finally {
             LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), server);
         }

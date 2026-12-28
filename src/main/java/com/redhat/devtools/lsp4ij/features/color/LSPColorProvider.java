@@ -37,6 +37,7 @@ import org.eclipse.lsp4j.ColorPresentationParams;
 import org.eclipse.lsp4j.DocumentColorParams;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -74,6 +75,7 @@ public class LSPColorProvider extends AbstractLSPInlayHintsProvider {
      *                 asks for the description without saying for which language, or null for a provider without a
      *                 description.
      */
+    @ApiStatus.Internal
     public LSPColorProvider(@Nullable Language language) {
         this.language = language;
     }
