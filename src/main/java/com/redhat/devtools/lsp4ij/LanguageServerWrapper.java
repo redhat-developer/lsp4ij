@@ -84,6 +84,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -131,9 +132,9 @@ public class LanguageServerWrapper implements Disposable {
     public static final int MAX_PENDING_TRACES = 1_000;
 
     /**
-     * The most lines of the Log tab that wait for the LSP console to show them, as before the node of the process of
-     * the language server exists (#2725). Lines wait only until the next dispatch of the EDT once the node exists, so
-     * the cap matters for a language server whose node never comes.
+     * The most lines of the Server Log tab that wait for the LSP console to show them, as before the node of the
+     * process of the language server exists (#2725). Lines wait only until the next dispatch of the EDT once the node
+     * exists, so the cap matters for a language server whose node never comes.
      */
     @ApiStatus.Internal
     public static final int MAX_PENDING_LOGS = 10_000;
@@ -278,11 +279,20 @@ public class LanguageServerWrapper implements Disposable {
     private volatile @Nullable ConcurrentLinkedQueue<LSPTrace> traces;
     // The size of traces, which ConcurrentLinkedQueue.size() counts one by one
     private final AtomicInteger traceCount = new AtomicInteger();
+    // The number of the last start of the language server, which each of its traces and log lines keeps, and each of
+    // its ends: an end comes after those of its start, and before those of the next one (#2921)
+    private final AtomicInteger starts = new AtomicInteger();
+    // The number of the last start which LSP4IJ didn't try again by itself after a failed one: a line of the Server Log
+    // tab from before it doesn't say why that start failed (#2910)
+    private volatile int lastChosenStart;
+    // The ends of the language server which the tab LSP Trace, and the tab Server Log, haven't shown yet, oldest first
+    private final ConcurrentLinkedQueue<ServerEnd> traceEnds = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<ServerEnd> logEnds = new ConcurrentLinkedQueue<>();
     // Held to remove a trace and read it, so that the traces are read in their order
     private final Object traceLock = new Object();
     private @Nullable Alarm traceFlushAlarm;
-    // The lines of its Log tab which the LSP console hasn't shown yet, as the lines of its standard error before the
-    // console has the node of its process (#2725), oldest first
+    // The lines of its Server Log tab which the LSP console hasn't shown yet, as the lines of its standard error before
+    // the console has the node of its process (#2725), oldest first
     private final ConcurrentLinkedQueue<LSPLogMessage> pendingLogs = new ConcurrentLinkedQueue<>();
     // The size of pendingLogs, which ConcurrentLinkedQueue.size() counts one by one
     private final AtomicInteger pendingLogCount = new AtomicInteger();
@@ -774,6 +784,8 @@ public class LanguageServerWrapper implements Disposable {
                                 ServerMessageHandler.logMessage(LanguageServerWrapper.this, new MessageParams(MessageType.Info, message));
                             }
                         });
+                        // The one which ends, also if the user restarts it before the handler gets to run
+                        int endingStart = starts.get();
                         provider.addUnexpectedServerStopHandler(() -> {
                             // There is an unexpected stop of the connection
                             // 1. the process was killed outside IntelliJ
@@ -782,7 +794,13 @@ public class LanguageServerWrapper implements Disposable {
                             // Stop the language server
                             var error = new ServerWasStoppedException("The server was stopped unexpectedly.");
                             serverError = error;
-                            stop(initializingContext);
+                            // Its last messages can still be on their way while it stops, and it can start again
+                            var end = beginServerEnd(error, endingStart);
+                            try {
+                                stop(initializingContext);
+                            } finally {
+                                end.complete = true;
+                            }
                             // Show a notification error with "The server was stopped unexpectedly." error message.
                             showNotificationStartServerError();
                             // The LSP console shows it too, for a process which ended without a word (#2910)
@@ -1004,6 +1022,7 @@ public class LanguageServerWrapper implements Disposable {
                             } else {
                                 serverError = new CannotStartServerException("Error while starting language server '" + serverDefinition.getId() + "' (pid=" + getCurrentProcessId() + ")", e);
                             }
+                            addServerEnd(e);
                             showNotificationStartServerError();
                             initializeFuture.completeExceptionally(serverError);
                             getLanguageServerLifecycleManager().onError(this, e);
@@ -1254,6 +1273,7 @@ public class LanguageServerWrapper implements Disposable {
             errorNotification = null;
             notification.expire();
         }
+        addServerEnd(error);
         getLanguageServerLifecycleManager().onError(this, error);
     }
 
@@ -1371,6 +1391,12 @@ public class LanguageServerWrapper implements Disposable {
         // If this is an "interesting" status change, increment the project-level modification tracker and the wrapper's
         // modification tracker before firing events
         if (statusChanged) {
+            if (serverStatus == ServerStatus.starting) {
+                int start = starts.incrementAndGet();
+                if (serverError == null) {
+                    lastChosenStart = start;
+                }
+            }
             Project p = getProject();
             if (!p.isDefault() && !p.isDisposed()) {
                 LanguageServiceAccessor.getInstance(p).incrementModificationCount();
@@ -3697,16 +3723,18 @@ public class LanguageServerWrapper implements Disposable {
             // This case can occur when language server is restarted
             return false;
         }
-        traces.add(new LSPTrace(message, messageConsumer, serverTrace, tracing, Instant.now(), issues));
+        traces.add(new LSPTrace(message, messageConsumer, serverTrace, tracing, Instant.now(), issues,
+                starts.get()));
         if (traceCount.incrementAndGet() > MAX_PENDING_TRACES) {
-            pollTraceMessage();
+            removeOldestTrace();
         }
         return true;
     }
 
     /**
      * Removes the oldest LSP trace that the LSP console hasn't shown yet, and returns its message, or null if there is
-     * none. The message says whether the trace is of an error, which the tab "Errors" of the LSP console shows too.
+     * none. The message says whether the trace is of an error, which the tab "Errors" of the LSP console shows too. An
+     * end of the language server among them, see {@link #addServerEnd(Throwable)}, comes in its place.
      * <p>
      * The LSP console and {@link #addTrace(Message, MessageConsumer)} remove and read the traces one at a time, so
      * that the trace of a request is read before the trace of its response, which then shows the method and the
@@ -3716,6 +3744,25 @@ public class LanguageServerWrapper implements Disposable {
      */
     @ApiStatus.Internal
     public @Nullable LSPTraceMessage pollTraceMessage() {
+        synchronized (traceLock) {
+            // The trace before the end: the language server ends before it starts again, so if this trace is from the
+            // next start, the end is there
+            var traces = this.traces;
+            var trace = traces != null ? traces.peek() : null;
+            var end = traceEnds.peek();
+            if (end != null && (trace == null || trace.start() > end.start)) {
+                if (!end.complete) {
+                    // More traces from before it can come
+                    return null;
+                }
+                traceEnds.remove(end);
+                return new LSPTraceMessage("", false, end.error);
+            }
+            return trace != null ? removeOldestTrace() : null;
+        }
+    }
+
+    private @Nullable LSPTraceMessage removeOldestTrace() {
         synchronized (traceLock) {
             var traces = this.traces;
             LSPTrace trace = traces != null ? traces.poll() : null;
@@ -3728,34 +3775,116 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
-     * Keeps the given line of the Log tab until the LSP console shows it, which can be later, as when the Language
-     * Servers window opens after the language server wrote it, or loads the node of its process after it (#2725). If more
-     * than {@link #MAX_PENDING_LOGS} lines wait, the oldest goes.
+     * Keeps that this language server didn't start or stopped unexpectedly until the LSP console shows it, after the
+     * traces and the log lines of its last start, and before those of the next one, see {@link #pollTraceMessage()} and
+     * {@link #pollPendingLog()} (#2921).
+     *
+     * @param error why the language server ended.
+     */
+    @ApiStatus.Internal
+    public void addServerEnd(@NotNull Throwable error) {
+        beginServerEnd(error, starts.get()).complete = true;
+    }
+
+    /**
+     * Keeps an end of this language server, as {@link #addServerEnd(Throwable)} does, which the LSP console shows once
+     * it is complete, as its last messages can still come until then.
+     *
+     * @param start the number of the start which ends, see {@link #getStartNumber()}.
+     */
+    @VisibleForTesting
+    @NotNull ServerEnd beginServerEnd(@NotNull Throwable error, int start) {
+        var end = new ServerEnd(start, error);
+        for (var ends : List.of(traceEnds, logEnds)) {
+            ends.add(end);
+            // As LSP4IJ tries a failed start again, for a language server whose LSP console never opens
+            while (ends.size() > MAX_NUMBER_OF_RESTART_ATTEMPTS) {
+                ends.poll();
+            }
+        }
+        return end;
+    }
+
+    @TestOnly
+    int getStartNumber() {
+        return starts.get();
+    }
+
+    /**
+     * An end of the language server, after the start with the given number.
+     */
+    static final class ServerEnd {
+
+        private final int start;
+        private final @NotNull Throwable error;
+        // Whether no trace or log line from before it comes anymore
+        volatile boolean complete;
+
+        private ServerEnd(int start, @NotNull Throwable error) {
+            this.start = start;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Keeps the given line of the Server Log tab until the LSP console shows it, which can be later, as when the
+     * Language Servers window opens after the language server wrote it, or loads the node of its process after it
+     * (#2725). If more than {@link #MAX_PENDING_LOGS} lines wait, the oldest goes.
      *
      * @param params the line, with its type.
      * @param error  true if the tab "Errors" shows the line too.
      */
     @ApiStatus.Internal
     public void addPendingLog(@NotNull MessageParams params, boolean error) {
-        pendingLogs.add(new LSPLogMessage(params, error));
+        pendingLogs.add(new LSPLogMessage(params, error, starts.get(), null));
         if (pendingLogCount.incrementAndGet() > MAX_PENDING_LOGS) {
-            pollPendingLog();
+            removeOldestLog();
         }
     }
 
     /**
-     * Removes the oldest line of the Log tab that the LSP console hasn't shown yet, and returns it, or null if there is
-     * none.
+     * Removes the oldest line of the Server Log tab that the LSP console hasn't shown yet, and returns it, or null if
+     * there is none.
      *
      * @return the oldest line that the LSP console hasn't shown yet, or null.
      */
     @ApiStatus.Internal
     public @Nullable LSPLogMessage pollPendingLog() {
-        var log = pendingLogs.poll();
-        if (log != null) {
-            pendingLogCount.decrementAndGet();
+        synchronized (pendingLogs) {
+            // As pollTraceMessage()
+            var log = pendingLogs.peek();
+            var end = logEnds.peek();
+            if (end != null && (log == null || log.start() > end.start)) {
+                if (!end.complete) {
+                    return null;
+                }
+                logEnds.remove(end);
+                return new LSPLogMessage(null, false, end.start, end.error);
+            }
+            return log != null ? removeOldestLog() : null;
         }
-        return log;
+    }
+
+    private @Nullable LSPLogMessage removeOldestLog() {
+        synchronized (pendingLogs) {
+            var log = pendingLogs.poll();
+            if (log != null) {
+                pendingLogCount.decrementAndGet();
+            }
+            return log;
+        }
+    }
+
+    /**
+     * Returns true if the given line of the Server Log tab is from before the last start of this language server, other
+     * than one which LSP4IJ tries again by itself after a failed one: it doesn't say why that start fails, if it does.
+     *
+     * @param log the line.
+     * @return true if the line is from before the last start of this language server.
+     */
+    @ApiStatus.Internal
+    public boolean isFromBeforeTheLastStart(@NotNull LSPLogMessage log) {
+        return log.start() < lastChosenStart;
     }
 
     /**
@@ -3766,7 +3895,7 @@ public class LanguageServerWrapper implements Disposable {
     @ApiStatus.Internal
     public boolean hasTraces() {
         var traces = this.traces;
-        return traces != null && !traces.isEmpty();
+        return (traces != null && !traces.isEmpty()) || !traceEnds.isEmpty();
     }
 
     private void initLSPTracesIfNeeded() {
@@ -3825,6 +3954,10 @@ public class LanguageServerWrapper implements Disposable {
     public Alarm getTraceFlushAlarm() {
         if (traceFlushAlarm == null) {
             synchronized (this) {
+                if (isDisposed()) {
+                    // As a language server which is removed while it stops unexpectedly
+                    return null;
+                }
                 if (traceFlushAlarm == null) {
                     traceFlushAlarm = new Alarm(Alarm.ThreadToUse.POOLED_THREAD, this);
                 }
@@ -4291,20 +4424,22 @@ public class LanguageServerWrapper implements Disposable {
         return new LSPFileConnectionInfo(document, text, modificationStamp, languageId, waitForDidOpen);
     }
 
-    // LSP traces; the issues are those that kept LSP4J from parsing the message, and are empty if it parsed it
+    // LSP traces; the issues are those that kept LSP4J from parsing the message, and are empty if it parsed it. The
+    // start is the number of the start of the language server which the message is from
     public record LSPTrace(@NotNull Message message,
                            @NotNull MessageConsumer messageConsumer,
                            @NotNull ServerTrace serverTrace,
                            @NotNull TracingMessageConsumer tracing,
                            @NotNull Instant time,
-                           @NotNull List<MessageIssue> issues) {
+                           @NotNull List<MessageIssue> issues,
+                           int start) {
 
         public LSPTrace(@NotNull Message message,
                         @NotNull MessageConsumer messageConsumer,
                         @NotNull ServerTrace serverTrace,
                         @NotNull TracingMessageConsumer tracing,
                         @NotNull Instant time) {
-            this(message, messageConsumer, serverTrace, tracing, time, List.of());
+            this(message, messageConsumer, serverTrace, tracing, time, List.of(), 0);
         }
 
         public String toMessage() {
@@ -4337,21 +4472,29 @@ public class LanguageServerWrapper implements Disposable {
     /**
      * The message of an LSP trace, as the LSP console shows it.
      *
-     * @param text  the message.
-     * @param error true if the trace is of an error, as {@link LSPTrace#isError()} says.
+     * @param text      the message.
+     * @param error     true if the trace is of an error, as {@link LSPTrace#isError()} says.
+     * @param serverEnd why the language server ended, for its end among the traces, which has no text, or null.
      */
     @ApiStatus.Internal
-    public record LSPTraceMessage(@NotNull String text, boolean error) {
+    public record LSPTraceMessage(@NotNull String text, boolean error, @Nullable Throwable serverEnd) {
+
+        public LSPTraceMessage(@NotNull String text, boolean error) {
+            this(text, error, null);
+        }
     }
 
     /**
-     * A line of the Log tab of the LSP console, which waits for the console to show it.
+     * A line of the Server Log tab of the LSP console, which waits for the console to show it.
      *
-     * @param params the line, with its type.
-     * @param error  true if the tab "Errors" shows the line too.
+     * @param params    the line, with its type, or null for an end of the language server among the lines.
+     * @param error     true if the tab "Errors" shows the line too.
+     * @param start     the number of the start of the language server which wrote it.
+     * @param serverEnd why the language server ended, for its end among the lines, or null.
      */
     @ApiStatus.Internal
-    public record LSPLogMessage(@NotNull MessageParams params, boolean error) {
+    public record LSPLogMessage(@Nullable MessageParams params, boolean error, int start,
+                                @Nullable Throwable serverEnd) {
     }
 
     private class InitializingContext {

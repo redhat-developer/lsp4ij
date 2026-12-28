@@ -46,13 +46,19 @@ The state of the servers is visible, stop and restart is available with a right-
 
 ![LSP console trace settings](./images/LSPConsoleSettings.png)
 
-While the trace of a language server is off, its empty `Traces` tab says so, with an `Enable trace` link, which sets
+The console of a language server has three tabs, whose tooltips say what is in them (since LSP4IJ 0.31.3, before that
+`LSP Trace` was called `Traces`, and `Server Log` was called `Logs`):
+
+* `LSP Trace`: the messages between the IDE and the language server, and the output of its installation.
+* `Server Log`: what the language server itself writes: its log messages, its own trace and its standard error.
+* `Errors`: the errors of the other two tabs, and why the language server didn't start or stopped unexpectedly.
+
+While the trace of a language server is off, its empty `LSP Trace` tab says so, with an `Enable trace` link, which sets
 its trace to verbose.
 
-The communication details between the IDE and the language servers are seen in the "LSP consoles" pane. 
 In verbose mode, the messages can be expanded for more details:
 
-![LSP console Traces](./images/LSPConsole.png)
+![The tab LSP Trace of the LSP console](./images/LSPConsole.png)
 
 A message of the language server that LSP4J can't parse, such as a notification whose params don't have the type that
 LSP gives them, is shown in the traces too, as `Received notification '...' that could not be parsed.`, followed by
@@ -61,24 +67,30 @@ the error, such as `Issue: Message could not be parsed. java.lang.NumberFormatEx
 The trace level is sent to the language server too, when it starts and when the level changes (with `$/setTrace`), as
 VS Code does with its `trace.server` setting: a language server that reports its own trace, with
 [$/logTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace),
-starts or stops doing so. Its trace shows in the `Logs` tab, as
-`[Trace - HH:mm:ss] message`.
+starts or stops doing so. Its trace shows in the `Server Log` tab, as `[Trace - HH:mm:ss] message`.
 
-If the language server logs messages via [window/logMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_logMessage), you can see them in the `Logs` tab:
+If the language server logs messages via [window/logMessage](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#window_logMessage), you can see them in the `Server Log` tab:
 
-![LSP console Logs](./images/LSPConsole_Logs.png) 
+![The tab Server Log of the LSP console](./images/LSPConsole_Logs.png) 
 
-The `Errors` tab gathers the errors of the other tabs:
+The `Errors` tab gathers the errors:
 
 * the responses with an error, and the messages that LSP4J can't parse, from the traces, so only when the trace level
   isn't `off`. The answer to a request that was cancelled (`RequestCancelled`, `ServerCancelled`) or whose document
   changed (`ContentModified`) is no error: requests are cancelled all the time while you type.
 * the messages of type `Error` that the language server logs with `window/logMessage`. What its process writes to its
-  standard error shows in red in the `Logs` tab only, since a language server that talks LSP over its standard output
-  logs everything there.
+  standard error shows in red in the `Server Log` tab only, since a language server that talks LSP over its standard
+  output logs everything there.
 * the exceptions of the language server, such as the one that kept it from starting.
 
-Each tab shows how many traces, log messages or errors it got, as `Traces (12)`. Clearing a tab sets its number back
+The exception of a language server which doesn't start, or which stops unexpectedly, is in the `Errors` tab only. The
+other tabs lead to it with a `See Errors` link (since LSP4IJ 0.31.3): an empty one says why it is empty, as *No log
+messages from this language server. See Errors.*, and one which has something gets one line after the last messages of
+the language server, as *The server was stopped unexpectedly. See Errors.*
+
+![The tab Server Log of a language server which stopped unexpectedly, with a link to its errors](./images/LSPConsole_ServerEnd.png)
+
+Each tab shows how many traces, log messages or errors it got, as `LSP Trace (12)`. Clearing a tab sets its number back
 to 0.
 
 When a language server is started, several actions are available, like stopping the language server or copying the command starting the language server :

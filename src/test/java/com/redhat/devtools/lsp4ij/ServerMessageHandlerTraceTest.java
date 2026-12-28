@@ -18,7 +18,7 @@ import java.time.LocalTime;
 import static org.junit.Assert.assertEquals;
 
 /**
- * The text that the Log tab of the LSP console shows for a <code>$/logTrace</code> of a language server (#2245).
+ * The text that the Server Log tab of the LSP console shows for a <code>$/logTrace</code> of a language server (#2245).
  */
 public class ServerMessageHandlerTraceTest {
 

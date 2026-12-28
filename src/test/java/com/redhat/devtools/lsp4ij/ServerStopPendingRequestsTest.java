@@ -113,7 +113,14 @@ public class ServerStopPendingRequestsTest extends UsefulTestCase {
 
             // The LSP console shows it in its tab "Errors", also for a process which ended without a word (#2910).
             // A message which was still on its way fails too, as its connection closed
-            assertOneElement(errors.stream().filter(ServerWasStoppedException.class::isInstance).toList());
+            var stopped = assertOneElement(errors.stream()
+                    .filter(ServerWasStoppedException.class::isInstance)
+                    .toList());
+            // Its other tabs show it too, among the traces, of which there are none here (#2921)
+            var end = wrapper.pollTraceMessage();
+            assertNotNull(end);
+            assertSame(stopped, end.serverEnd());
+            assertNull(wrapper.pollTraceMessage());
         } finally {
             lifecycleManager.removeLanguageServerLifecycleListener(listener);
         }

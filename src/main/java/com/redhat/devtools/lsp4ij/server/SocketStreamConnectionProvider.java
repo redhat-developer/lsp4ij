@@ -69,11 +69,10 @@ import java.util.stream.Stream;
  * </ul>
  * A port of 0 lets LSP4IJ choose a free port when it starts. The command line of a language server which LSP4IJ starts
  * is made for the port, which {@link #getPort()} returns. LSP4IJ listens on the loopback address only.
- * <p>
- * The output of a language server which LSP4IJ starts is logged in the Log tab of the LSP console. A language server
- * which ends, or closes the connection, once connected, is reported as an unexpected stop, as a language server process
- * is. {@link #stop()} closes the connection, and stops the language server only if this provider started it. Each
- * provider makes at most one connection: create a new provider to connect again.
+ * <p> The output of a language server which LSP4IJ starts is logged in the Server Log tab of the LSP console. A
+ * language server which ends, or closes the connection, once connected, is reported as an unexpected stop, as a
+ * language server process is. {@link #stop()} closes the connection, and stops the language server only if this
+ * provider started it. Each provider makes at most one connection: create a new provider to connect again.
  * <p>
  * As with any TCP transport of LSP, which has no handshake to authenticate its peer, any local process can connect to
  * a loopback port: on a machine shared with other users, one of their processes could connect to the port LSP4IJ

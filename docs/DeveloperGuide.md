@@ -126,7 +126,7 @@ IntelliJ [OSProcessHandler](https://github.com/JetBrains/intellij-community/blob
 which wraps a process and allows to track the process state via a 
 [ProcessListener](https://github.com/JetBrains/intellij-community/blob/master/platform/util/src/com/intellij/execution/process/ProcessListener.java) listener.
 
-In addition, OSProcessStreamConnectionProvider allows to log errors from the language server in the `Logs` tab of the 
+In addition, OSProcessStreamConnectionProvider allows to log errors from the language server in the `Server Log` tab of the 
 [LSP console](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#lsp-console).
 
 An `OSProcessStreamConnectionProvider` starts one process: LSP4IJ creates a new provider with `createConnectionProvider`
@@ -241,7 +241,7 @@ A port of 0 lets LSP4IJ choose a free port, for which the command line is made. 
 only: on `127.0.0.1` and `::1`, on the same port, so that a language server which connects to `localhost` reaches it
 on either, and on the first one alone when the port isn't free on the other, or without IPv6. `startAndConnect`
 connects to the loopback address of the JVM and then to the other one. The output of a language server which LSP4IJ
-starts goes to the `Logs` tab of the
+starts goes to the `Server Log` tab of the
 [LSP console](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#lsp-console), since the socket
 carries the protocol: its standard output as information, and its standard error as errors. A language server which ends, or closes the connection, is reported as stopped unexpectedly, as
 a language server process is. Stopping the language server closes the connection, and ends the process only if LSP4IJ
