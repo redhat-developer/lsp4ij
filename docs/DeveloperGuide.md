@@ -22,6 +22,9 @@ like this:
 </idea-plugin>
 ```
 
+If your plugin also supports the LSP client of the IDE, don't add this `<depends>`,
+see [Support the LSP client of the IDE and LSP4IJ in one plugin](#support-the-lsp-client-of-the-ide-and-lsp4ij-in-one-plugin).
+
 ### Exclude all LSP4J dependencies
 
 LSP4IJ depends on [Eclipse LSP4J](https://github.com/eclipse-lsp4j/lsp4j) (Java binding for
@@ -47,68 +50,175 @@ implementation("com.redhat.microprofile:com.redhat.qute.ls:0.17.0") {
 ### Support the LSP client of the IDE and LSP4IJ in one plugin
 
 A plugin can support both the LSP client of the IDE (`com.intellij.modules.lsp`) and LSP4IJ, for example to let the
-user choose between them. Each has its own LSP4J. If the plugin includes both with
-`<depends optional="true" config-file="...">`, all its classes share one class loader, which can take an LSP4J class
-only from one of the two. The other client then fails, also when both have the same version of LSP4J:
+user choose between them. To do so, put each client into a content module of its own.
+
+> [!NOTE]
+> Content modules are part of the [modular plugins](https://plugins.jetbrains.com/docs/intellij/modular-plugins.html) of
+> JetBrains, which are still experimental and may change. This setup was tested with a small plugin in IntelliJ IDEA
+> 2025.3, 2026.1 and 2026.3.
+
+#### Why optional dependencies are not enough
+
+The IDE and LSP4IJ each have their own LSP4J (see [#459](https://github.com/redhat-developer/lsp4ij/issues/459)). If the
+plugin includes both clients with `<depends optional="true" config-file="...">`, all its classes share one class loader,
+which can take an LSP4J class only from one of the two. One of the clients then fails, or both, also when they have the
+same version of LSP4J. The error is for example (shortened):
 
 ```
 java.lang.LinkageError: loader constraint violation: loader com.intellij.ide.plugins.cl.PluginClassLoader wants to load class org.eclipse.lsp4j.Diagnostic. A different class with the same name was previously loaded by com.intellij.util.lang.PathClassLoader.
 ```
 
-To avoid that, put each client into a content module of its own. A content module has its own class loader, which gets
-LSP4J only from the client that the module depends on.
+A content module has its own class loader, which gets LSP4J only from the client that the module depends on.
 
-In `plugin.xml`, declare the two modules, and remove each `<depends>` on one of the two clients, optional or not. If
-`plugin.xml` keeps the `<depends>` on LSP4IJ of [the first step](#pluginxml), the `LinkageError` still occurs, and the
-plugin doesn't load without LSP4IJ:
+#### The layout of the plugin
 
-```xml
-<idea-plugin>
-    ...
+The plugin of this example, `my.plugin`, has three jars:
 
-    <content>
-        <module name="my.plugin.nativeclient"/>
-        <module name="my.plugin.lsp4ij"/>
-    </content>
-
-    ...
-</idea-plugin>
+```
+my.plugin/lib/my.plugin-1.0.jar                    META-INF/plugin.xml, and the code without LSP4J
+my.plugin/lib/modules/my.plugin.nativeclient.jar   my.plugin.nativeclient.xml, and the code for the LSP client of the IDE
+my.plugin/lib/modules/my.plugin.lsp4ij.jar         my.plugin.lsp4ij.xml, and the code for LSP4IJ
 ```
 
-`my.plugin.nativeclient.xml`, in the root of the resources of the first module:
+Each jar in `lib/modules` must be named like its module, and have the XML file of the module in its root, not in
+`META-INF`. With another name, the plugin doesn't load, with an error such as `Cannot resolve my.plugin.lsp4ij.xml`.
 
-```xml
-<idea-plugin>
-    <dependencies>
-        <plugin id="com.intellij.modules.lsp"/>
-    </dependencies>
+#### The XML files
 
-    <!-- The extensions for the LSP client of the IDE -->
-</idea-plugin>
+1. Remove every `<depends>` on `com.redhat.devtools.lsp4ij` and on `com.intellij.modules.lsp` from `plugin.xml`, optional
+   or not. With a required `<depends>` on LSP4IJ, the `LinkageError` still occurs, and the plugin doesn't load without
+   LSP4IJ.
+2. Declare the two modules in `plugin.xml`:
+
+   ```xml
+   <idea-plugin>
+       ...
+
+       <content>
+           <module name="my.plugin.nativeclient"/>
+           <module name="my.plugin.lsp4ij"/>
+       </content>
+
+       ...
+   </idea-plugin>
+   ```
+
+3. Create `my.plugin.nativeclient.xml` in the root of the resources of the first module:
+
+   ```xml
+   <idea-plugin>
+       <dependencies>
+           <plugin id="com.intellij.modules.lsp"/>
+       </dependencies>
+
+       <!-- The extensions for the LSP client of the IDE -->
+   </idea-plugin>
+   ```
+
+4. Create `my.plugin.lsp4ij.xml` in the root of the resources of the second module:
+
+   ```xml
+   <idea-plugin>
+       <dependencies>
+           <plugin id="com.redhat.devtools.lsp4ij"/>
+       </dependencies>
+
+       <!-- The extensions for LSP4IJ, such as <server> and <languageMapping> -->
+   </idea-plugin>
+   ```
+
+5. Move the extensions of each client to the XML file of its module, also those from the `config-file` of an optional
+   `<depends>`. The LSP4IJ extensions in the rest of this guide then go into `my.plugin.lsp4ij.xml`.
+
+The IDE loads a module only if its client is there, so the plugin also works without LSP4IJ.
+
+#### The Gradle build
+
+With the [IntelliJ Platform Gradle Plugin](https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin.html),
+make each module a subproject:
+
+```
+settings.gradle.kts
+build.gradle.kts
+src/main/resources/META-INF/plugin.xml
+shared/build.gradle.kts                                       the code which both modules use, if there is any
+nativeclient/build.gradle.kts
+nativeclient/src/main/resources/my.plugin.nativeclient.xml
+lsp4ij/build.gradle.kts
+lsp4ij/src/main/resources/my.plugin.lsp4ij.xml
 ```
 
-`my.plugin.lsp4ij.xml`, in the root of the resources of the second module:
+The jar of a subproject is named `<rootProject.name>.<subproject>.jar`, so the names in `settings.gradle.kts` must fit the
+names of the modules. Or keep the name of your root project, and name the modules and their XML files after it.
 
-```xml
-<idea-plugin>
-    <dependencies>
-        <plugin id="com.redhat.devtools.lsp4ij"/>
-    </dependencies>
-
-    <!-- The extensions for LSP4IJ, such as <server> and <languageMapping> -->
-</idea-plugin>
+```kotlin
+rootProject.name = "my.plugin"
+include("shared", "nativeclient", "lsp4ij")
 ```
 
-Each module needs a jar of its own in the folder `lib/modules` of the plugin, named like the module:
-`lib/modules/my.plugin.nativeclient.jar` and `lib/modules/my.plugin.lsp4ij.jar`. With the IntelliJ Platform Gradle
-Plugin, make each module a subproject, and add it with
+In the `build.gradle.kts` of the plugin, add the two modules with
 [`pluginModule`](https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-dependencies-extension.html),
-not with `pluginComposedModule`, which merges it into the main jar.
+which puts their jars into `lib/modules`. `pluginComposedModule` merges a subproject into the main jar, so use it only for
+the shared code:
+
+```kotlin
+dependencies {
+    intellijPlatform {
+        // The IDE, as before
+
+        pluginComposedModule(implementation(project(":shared")))
+        pluginModule(implementation(project(":nativeclient")))
+        pluginModule(implementation(project(":lsp4ij")))
+    }
+}
+```
+
+Each subproject applies `org.jetbrains.intellij.platform.module`, not `org.jetbrains.intellij.platform`. The
+`build.gradle.kts` of `lsp4ij`:
+
+```kotlin
+plugins {
+    id("java")
+    id("org.jetbrains.intellij.platform.module")
+}
+
+repositories {
+    mavenCentral()
+    intellijPlatform {
+        defaultRepositories()
+    }
+}
+
+dependencies {
+    // Only to compile: the classes are in the main jar
+    compileOnly(project(":shared"))
+    intellijPlatform {
+        // The IDE, as in the main project
+
+        plugin("com.redhat.devtools.lsp4ij", "0.31.1")
+    }
+}
+
+// The LSP4J of the IDE is also on the classpath, and comes first. Compile against the one of LSP4IJ, as at runtime.
+tasks.compileJava {
+    val all = classpath
+    classpath = all.filter { it.name.startsWith("org.eclipse.lsp4j") } + all
+}
+```
+
+The one of `nativeclient` is the same, without `plugin(...)` and `tasks.compileJava`. After `./gradlew buildPlugin`, check the zip in
+`build/distributions`: it must have the three jars of the layout above, with exactly these names in `lib/modules`.
+
+#### What to look out for
 
 * The classes for a client must be only in the jar of its module, not in the main jar of the plugin.
-* The main jar can have the code which both modules share, but that code must not use LSP4J classes.
-* Compile each module against the LSP4J of its client, as the versions can differ.
-* The IDE loads a module only if its client is there, so the plugin also works without LSP4IJ.
+* The main jar can have the code which both modules share, but that code must not use LSP4J classes. For example, it has an
+  interface which each module implements for its client.
+* No jar of the plugin may contain LSP4J, also not in `lib/modules`: [exclude it](#exclude-all-lsp4j-dependencies).
+* Compile each module against the LSP4J of its client, as the versions can differ. The build above does that for Java
+  code. For Kotlin code, check the order of the classpath of `compileKotlin`, too.
+* The LSP4J of the IDE changes between IDE versions, so test the module for the LSP client of the IDE in each IDE version
+  which your plugin supports.
 
 ## Write Server-related code
 
