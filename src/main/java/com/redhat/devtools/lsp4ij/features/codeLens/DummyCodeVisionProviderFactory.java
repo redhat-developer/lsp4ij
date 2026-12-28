@@ -23,7 +23,9 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * Factory to create 10 dummy code vision provider with ids 'LSPCodelensProvider0', 'LSPCodelensProvider1', etc
+ * Factory to create the dummy code vision providers of the code lenses of a line after the first, with the ids
+ * 'LSPCodeLensProvider0', 'LSPCodeLensProvider1', etc., and those of the code lenses which show at the end of their line,
+ * with the ids 'LSPCodeLensProviderRight', 'LSPCodeLensProviderRight0', etc.
  */
 public class DummyCodeVisionProviderFactory implements CodeVisionProviderFactory {
 
