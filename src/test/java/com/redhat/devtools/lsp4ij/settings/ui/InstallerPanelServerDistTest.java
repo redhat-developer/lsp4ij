@@ -97,10 +97,12 @@ public class InstallerPanelServerDistTest extends LightPlatformTestCase {
     }
 
     /**
-     * Whether the console shows the given text, once it has flushed what it got.
+     * Whether the console shows the given text, once its requests ran, in their order. Not flushDeferredText(): the
+     * check clears the console from its background thread, which only queues the clear, and flushing the text printed
+     * after it ahead of the clear would let the clear remove that text for good.
      */
     private static boolean shows(@NotNull ConsoleViewImpl console, @NotNull String text) {
-        console.flushDeferredText();
+        console.waitAllRequests();
         return console.getText().contains(text);
     }
 }
