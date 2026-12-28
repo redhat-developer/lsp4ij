@@ -34,6 +34,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.console.explorer.TracingMessageConsumer;
+import com.redhat.devtools.lsp4ij.dap.DAPAdapterProcessHandler;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
@@ -113,7 +114,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private static final int MAX_EXCEPTION_HINT_STACK_LINES = 10;
     private static final long EXCEPTION_INFO_TIMEOUT_SECONDS = 1;
     // How long terminate() waits for the debug adapter to answer 'terminate' or 'disconnect' before it disposes the
-    // client all the same; VS Code waits as long for the answer to 'disconnect'
+    // client all the same; VS Code waits as long for the answer to 'disconnect'. A debug adapter which LSP4IJ started
+    // has longer, see getEndAnswerTimeoutMillis()
     private static final long END_ANSWER_TIMEOUT_MILLIS = 2000;
     /**
      * Any events we receive from the adapter that require further contact with the
@@ -1697,7 +1699,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             }
             if (isEnding()) {
                 // terminate() disposes the client once the DAP server answers 'terminate' or 'disconnect', or after
-                // END_ANSWER_TIMEOUT_MILLIS: the debug adapter exited or crashed meanwhile, so no answer will come,
+                // getEndAnswerTimeoutMillis(): the debug adapter exited or crashed meanwhile, so no answer will come,
                 // as LSP4J doesn't complete a pending request when its stream closes. The closed connection is the
                 // expected end: the termination completes now, rather than failing after the timeout. Unless the
                 // client's own dispose() closed it, as the termination does before it completes. Nor once the answer
@@ -1807,7 +1809,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * from the debuggee but will allow it to continue."
      * <p>
      * Unlike the guidelines, the client is disposed once the debug adapter answers the request, answers it with an
-     * error, closes its connection, or hasn't answered it after {@code END_ANSWER_TIMEOUT_MILLIS}.
+     * error, closes its connection, or hasn't answered it in time (see {@link #getEndAnswerTimeoutMillis()}).
      */
     public void terminate() {
         terminateAsync();
@@ -1864,7 +1866,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
         String request = shouldSendTerminateRequest ? "terminate" : "disconnect";
         end.requestSent(answer);
-        answer.orTimeout(END_ANSWER_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        long timeoutMillis = getEndAnswerTimeoutMillis();
+        answer.orTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
                 .whenCompleteAsync((result, error) -> {
                     // Once the connection closed, a missing answer is the expected end, not a failure (#2509), unlike a
                     // refusal, which may come just before the connection closes. Nor is a missing answer of a debug
@@ -1875,9 +1878,27 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                         LOGGER.warn("The debug adapter of '{}' did not complete '{}': {}",
                                 getConfigName(), request, error.toString());
                     }
+                    if (failed && getCause(error) instanceof TimeoutException) {
+                        // The one of orTimeout() has no message
+                        error = new TimeoutException(DAPBundle.message("dap.shutdown.request.unanswered",
+                                request, String.valueOf(timeoutMillis)));
+                    }
                     end.finish(failed ? error : null);
                 }, AppExecutorUtil.getAppExecutorService());
         return end.completion();
+    }
+
+    /**
+     * Returns how long the debug adapter has to answer the 'terminate' or 'disconnect' which ends the session, before
+     * the client closes the connection and reports the missing answer. The process of a debug adapter which LSP4IJ
+     * started is ended once its session has ended: that process says how long its session may take to end, so that a
+     * debug adapter which still cleans up, as one which has to interrupt the start of the program first, isn't cut off.
+     * One which hasn't answered 'initialize' has no session to clean up.
+     */
+    private long getEndAnswerTimeoutMillis() {
+        return hasAnsweredInitialize() && debugProcess.getProcessHandler() instanceof DAPAdapterProcessHandler adapterProcess
+                ? adapterProcess.getEndAnswerTimeoutMillis()
+                : END_ANSWER_TIMEOUT_MILLIS;
     }
 
     /**
