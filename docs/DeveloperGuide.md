@@ -54,14 +54,16 @@ user choose between them. To do so, put each client into a content module of its
 
 > [!NOTE]
 > Content modules are part of the [modular plugins](https://plugins.jetbrains.com/docs/intellij/modular-plugins.html) of
-> JetBrains, which are still experimental and may change. This setup was tested with a small plugin in IntelliJ IDEA
-> 2025.3, 2026.1 and 2026.3.
+> JetBrains. They are experimental, may change, and JetBrains recommends them
+> [only to make a plugin compatible with remote development](https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html).
+> This setup needs IntelliJ 2025.3 or later. It was tested with a small plugin in IntelliJ IDEA 2025.3, 2026.1 and
+> 2026.3, but not with a debug adapter (DAP).
 
 #### Why optional dependencies are not enough
 
 The IDE and LSP4IJ each have their own LSP4J (see [#459](https://github.com/redhat-developer/lsp4ij/issues/459)). If the
 plugin includes both clients with `<depends optional="true" config-file="...">`, all its classes share one class loader,
-which can take an LSP4J class only from one of the two. One of the clients then fails, or both, also when they have the
+which can take an LSP4J class only from one of the two. One of the clients then fails, or both, even when they have the
 same version of LSP4J. The error is for example (shortened):
 
 ```
@@ -87,12 +89,14 @@ Each jar in `lib/modules` must be named like its module, and have the XML file o
 
 1. Remove every `<depends>` on `com.redhat.devtools.lsp4ij` and on `com.intellij.modules.lsp` from `plugin.xml`, optional
    or not. With a required `<depends>` on LSP4IJ, the `LinkageError` still occurs, and the plugin doesn't load without
-   LSP4IJ.
-2. Declare the two modules in `plugin.xml`:
+   LSP4IJ. The same goes for a `<depends>` on another plugin which itself depends on LSP4IJ.
+2. Declare the two modules in `plugin.xml`, which keeps the rest of its elements:
 
    ```xml
    <idea-plugin>
        ...
+
+       <depends>com.intellij.modules.platform</depends>
 
        <content>
            <module name="my.plugin.nativeclient"/>
@@ -129,12 +133,44 @@ Each jar in `lib/modules` must be named like its module, and have the XML file o
 
 5. Move the extensions of each client to the XML file of its module, also those from the `config-file` of an optional
    `<depends>`. The LSP4IJ extensions in the rest of this guide then go into `my.plugin.lsp4ij.xml`.
+6. If `plugin.xml` has a `<resource-bundle>`, repeat it in the XML file of each module. Unlike a `config-file`, a content
+   module doesn't inherit it, and an extension with a `nameKey` or a `key` would lose its text.
 
 The IDE loads a module only if its client is there, so the plugin also works without LSP4IJ.
 
+#### Let the user choose the client
+
+If both clients are there, both modules load, and both would start a server for the same file. So each module has to ask
+the setting of your plugin first:
+
+* in the module for the LSP client of the IDE, before `fileOpened` of its `LspServerSupportProvider` starts the server;
+* in the module for LSP4IJ, in `isEnabled` of a `LanguageServerFactory` which also implements
+  `LanguageServerEnablementSupport`.
+
+#### Use the clients from the shared code
+
+The code in the main jar can't use the classes of LSP4IJ or of the two modules: its class loader doesn't see them. The
+build doesn't notice it, and the plugin then fails at runtime. If the shared code has to call a client, for example to
+restart its server, declare an extension point in `plugin.xml`, with an interface of the shared code:
+
+```xml
+<extensionPoints>
+    <extensionPoint name="client" interface="my.plugin.MyClient" dynamic="true"/>
+</extensionPoints>
+```
+
+Each module then registers its implementation in its own XML file:
+
+```xml
+<extensions defaultExtensionNs="my.plugin">
+    <client implementation="my.plugin.lsp4ij.MyLsp4ijClient"/>
+</extensions>
+```
+
 #### The Gradle build
 
-With the [IntelliJ Platform Gradle Plugin](https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin.html),
+With version 2.7.0 or later of the
+[IntelliJ Platform Gradle Plugin](https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin.html),
 make each module a subproject:
 
 ```
@@ -206,18 +242,18 @@ tasks.compileJava {
 }
 ```
 
-The one of `nativeclient` is the same, without `plugin(...)` and `tasks.compileJava`. After `./gradlew buildPlugin`, check the zip in
-`build/distributions`: it must have the three jars of the layout above, with exactly these names in `lib/modules`.
+The one of `nativeclient` is the same, without `plugin(...)` and `tasks.compileJava`. After `./gradlew buildPlugin`, check
+the zip in `build/distributions`: it must have the three jars of the layout above, with exactly these names.
 
 #### What to look out for
 
-* The classes for a client must be only in the jar of its module, not in the main jar of the plugin.
-* The main jar can have the code which both modules share, but that code must not use LSP4J classes. For example, it has an
-  interface which each module implements for its client.
-* No jar of the plugin may contain LSP4J, also not in `lib/modules`: [exclude it](#exclude-all-lsp4j-dependencies).
+* The main jar must not use LSP4J, LSP4IJ or the classes of the two modules.
+* No jar of the plugin may contain LSP4J, not even those in `lib/modules`: [exclude it](#exclude-all-lsp4j-dependencies).
 * Compile each module against the LSP4J of its client, as the versions can differ. The build above does that for Java
   code. For Kotlin code, check the order of the classpath of `compileKotlin`, too.
-* The LSP4J of the IDE changes between IDE versions, so test the module for the LSP client of the IDE in each IDE version
+* Tests don't show the `LinkageError`, as the Gradle plugin runs them with one class loader for everything. Check the
+  plugin with `runIde`, with each client.
+* The LSP4J of the IDE changes between IDE versions, so check the module for the LSP client of the IDE in each IDE version
   which your plugin supports.
 
 ## Write Server-related code
