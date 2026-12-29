@@ -928,10 +928,11 @@ stops, and LSP4IJ logs and resumes the program.
 When the DAP server supports
 [data breakpoints](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_SetDataBreakpoints)
 (`supportsDataBreakpoints`), a breakpoint can stop the program when a value changes rather than at a line. While the
-program is stopped, right-click a variable in the `Variables` or `Watches` view and choose `Break on Value Change`.
-LSP4IJ asks the DAP server which data the variable is
+program is stopped, right-click a variable in the `Variables` or `Watches` view and choose `Break on Value Change`, or
+bytes in the [Memory view](#memory) and choose `Break on Change`.
+LSP4IJ asks the DAP server which data that is
 ([dataBreakpointInfo](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_DataBreakpointInfo)),
-by the variable's name and its container. When the DAP server can't watch it, the debug tool window shows the reason
+by the variable's name and its container, or by the address and the number of the bytes. When the DAP server can't watch it, the debug tool window shows the reason
 which the DAP server gives, and no breakpoint is added. Otherwise a `DAP Data Breakpoint` is added, named as the DAP
 server describes the data, such as `Counter.count`; it stops at writes when the DAP server offers them, and at the
 first access type which it offers otherwise.
@@ -1420,6 +1421,7 @@ Here, CodeLLDB debugs a Rust program which stopped after `buf[7] = b'W'` and `le
 - At each stop, the view reads its bytes again and marks those that changed since the stop before. While the program runs, the view greys out and reads nothing.
 - When the DAP server [writes memory](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_WriteMemory), type a byte in hexadecimal, or a character in the ASCII columns, then press Enter: the byte is written, and the Variables view shows the new values. When the DAP server can't write a byte, its error shows beside the toolbar. Otherwise, the view says that it is read-only.
 - Type an expression or an address beside the toolbar, then press Enter or `Go to Address`, to open its memory in a tab of its own.
+- `Break on Change of 4 Bytes`, in the context menu of the bytes that you select and in the toolbar, stops the program when one of them changes, with a [data breakpoint](#data-breakpoints), when the DAP server can watch a range of memory (`supportsDataBreakpointBytes`), as CodeLLDB does (since LSP4IJ 0.31.3). Select bytes next to each other in a row, or whole rows. How many bytes can be watched depends on the processor and on the DAP server: the `Breakpoints` dialog shows the data breakpoint as not verified when the DAP server can't set it.
 - `Refresh` reads the memory again.
 
 Some DAP servers give only the bytes of the value. vscode-js-debug numbers the bytes of a Node.js `Buffer` from 0, and the bytes around them are unreadable. Its memory references are valid only until the program continues: at the next stop, the view asks the DAP server for the value again, and goes on with its new memory reference.

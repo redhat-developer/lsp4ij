@@ -17,6 +17,10 @@ import org.eclipse.lsp4j.debug.ConfigurationDoneArguments;
 import org.eclipse.lsp4j.debug.ContinueArguments;
 import org.eclipse.lsp4j.debug.ContinueResponse;
 import org.eclipse.lsp4j.debug.ContinuedEventArguments;
+import org.eclipse.lsp4j.debug.DataBreakpoint;
+import org.eclipse.lsp4j.debug.DataBreakpointAccessType;
+import org.eclipse.lsp4j.debug.DataBreakpointInfoArguments;
+import org.eclipse.lsp4j.debug.DataBreakpointInfoResponse;
 import org.eclipse.lsp4j.debug.DisconnectArguments;
 import org.eclipse.lsp4j.debug.EvaluateArguments;
 import org.eclipse.lsp4j.debug.EvaluateResponse;
@@ -30,6 +34,8 @@ import org.eclipse.lsp4j.debug.ScopesArguments;
 import org.eclipse.lsp4j.debug.ScopesResponse;
 import org.eclipse.lsp4j.debug.SetBreakpointsArguments;
 import org.eclipse.lsp4j.debug.SetBreakpointsResponse;
+import org.eclipse.lsp4j.debug.SetDataBreakpointsArguments;
+import org.eclipse.lsp4j.debug.SetDataBreakpointsResponse;
 import org.eclipse.lsp4j.debug.SetVariableArguments;
 import org.eclipse.lsp4j.debug.SetVariableResponse;
 import org.eclipse.lsp4j.debug.StackFrame;
@@ -110,6 +116,7 @@ public class MemoryServer implements IDebugProtocolServer {
 
     private final boolean supportsReadMemory;
     private final boolean supportsWriteMemory;
+    private final boolean supportsDataBreakpointBytes;
     private final ServerSocket serverSocket;
     private final byte[] memory = new byte[SIZE];
     private final CompletableFuture<InitializeRequestArguments> initializeArguments = new CompletableFuture<>();
@@ -117,6 +124,9 @@ public class MemoryServer implements IDebugProtocolServer {
     private final List<Integer> readIds = new CopyOnWriteArrayList<>();
     private final List<WriteMemoryArguments> writes = new CopyOnWriteArrayList<>();
     private final List<Integer> cancels = new CopyOnWriteArrayList<>();
+    private final List<DataBreakpointInfoArguments> dataBreakpointInfos = new CopyOnWriteArrayList<>();
+    // The data breakpoints of the last 'setDataBreakpoints' request
+    private volatile List<DataBreakpoint> dataBreakpoints = List.of();
     private final AtomicBoolean holdReads = new AtomicBoolean();
     private final AtomicBoolean referencesPerStop = new AtomicBoolean();
     private final AtomicBoolean opaqueBufReference = new AtomicBoolean();
@@ -146,6 +156,13 @@ public class MemoryServer implements IDebugProtocolServer {
     private volatile IDebugProtocolClient client;
 
     public MemoryServer(boolean supportsReadMemory, boolean supportsWriteMemory) throws IOException {
+        this(supportsReadMemory, supportsWriteMemory, false);
+    }
+
+    public MemoryServer(boolean supportsReadMemory,
+                        boolean supportsWriteMemory,
+                        boolean supportsDataBreakpointBytes) throws IOException {
+        this.supportsDataBreakpointBytes = supportsDataBreakpointBytes;
         this.supportsReadMemory = supportsReadMemory;
         this.supportsWriteMemory = supportsWriteMemory;
         // 'len' is 13 and 'p' points to 'buf', just before it, as on a stack
@@ -486,6 +503,8 @@ public class MemoryServer implements IDebugProtocolServer {
         capabilities.setSupportsCancelRequest(true);
         capabilities.setSupportsReadMemoryRequest(supportsReadMemory);
         capabilities.setSupportsWriteMemoryRequest(supportsWriteMemory);
+        capabilities.setSupportsDataBreakpoints(true);
+        capabilities.setSupportsDataBreakpointBytes(supportsDataBreakpointBytes);
         return CompletableFuture.completedFuture(capabilities);
     }
 
@@ -690,6 +709,37 @@ public class MemoryServer implements IDebugProtocolServer {
     public CompletableFuture<Void> cancel(CancelArguments args) {
         cancels.add(args.getRequestId());
         return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public CompletableFuture<DataBreakpointInfoResponse> dataBreakpointInfo(DataBreakpointInfoArguments args) {
+        dataBreakpointInfos.add(args);
+        var response = new DataBreakpointInfoResponse();
+        response.setDataId(args.getName() + "/" + args.getBytes());
+        response.setDescription(args.getBytes() + " bytes at " + args.getName());
+        response.setAccessTypes(new DataBreakpointAccessType[]{
+                DataBreakpointAccessType.READ, DataBreakpointAccessType.WRITE});
+        return CompletableFuture.completedFuture(response);
+    }
+
+    @Override
+    public CompletableFuture<SetDataBreakpointsResponse> setDataBreakpoints(SetDataBreakpointsArguments args) {
+        dataBreakpoints = List.of(args.getBreakpoints());
+        var response = new SetDataBreakpointsResponse();
+        response.setBreakpoints(Arrays.stream(args.getBreakpoints()).map(breakpoint -> {
+            var set = new Breakpoint();
+            set.setVerified(true);
+            return set;
+        }).toArray(Breakpoint[]::new));
+        return CompletableFuture.completedFuture(response);
+    }
+
+    public @NotNull List<DataBreakpointInfoArguments> getDataBreakpointInfos() {
+        return dataBreakpointInfos;
+    }
+
+    public @NotNull List<DataBreakpoint> getDataBreakpoints() {
+        return dataBreakpoints;
     }
 
     @Override

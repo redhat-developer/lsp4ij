@@ -13,6 +13,7 @@ package com.redhat.devtools.lsp4ij.dap.memory;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.Disposable;
@@ -30,6 +31,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.UserDataHolderBase;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
+import com.intellij.ui.PopupHandler;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
@@ -39,6 +41,7 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.xdebugger.XDebugSessionListener;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPDataBreakpointHandler;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.dap.client.DAPSuspendContext;
@@ -51,6 +54,8 @@ import org.eclipse.lsp4j.debug.StackFrame;
 import org.eclipse.lsp4j.debug.StackTraceArguments;
 import org.eclipse.lsp4j.debug.WriteMemoryResponse;
 import org.jetbrains.annotations.TestOnly;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.DefaultCellEditor;
 import javax.swing.JComponent;
@@ -95,10 +100,13 @@ import static com.redhat.devtools.lsp4ij.dap.memory.MemoryTableModel.FIRST_HEX_C
  */
 public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEditor {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPMemoryFileEditor.class);
+
     private final @NotNull DAPMemoryFile file;
     private final @NotNull MemoryPageCache cache;
     private final @NotNull MemoryTableModel model;
     private final @NotNull JBTable table;
+    private final @NotNull AnAction breakOnChange = new BreakOnChangeAction();
     private final @NotNull Project project;
     private final @NotNull JBTextField address = new JBTextField();
     private final @NotNull JBLabel status = new JBLabel();
@@ -117,6 +125,9 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     private int referenceAnswers;
     // The stop of the program which the view shows, or null while the program runs and once the session ended
     private @Nullable Stop stop;
+    // The last stop at which the rows got the address of the memory reference: at another one, they may still have the
+    // address of the stop before
+    private @Nullable Stop alignedStop;
     // Whether the memory reference read at a stop, or replaces one which did: once it doesn't read, as one of
     // vscode-js-debug once the program continued, the expression of the view is asked for again, at each stop until it
     // gives a memory reference which reads. A memory reference which never read, as one of an unmapped address, isn't
@@ -148,7 +159,8 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         this.cache = new MemoryPageCache(file::getClient, file::getMemoryReference, this::pageRead);
         this.model = new MemoryTableModel(cache);
         this.table = createTable(model);
-        var actions = new DefaultActionGroup(new GoToAddressAction(), new RefreshAction());
+        var refresh = new RefreshAction();
+        var actions = new DefaultActionGroup(new GoToAddressAction(), refresh, breakOnChange);
         var toolbar = ActionManager.getInstance().createActionToolbar("DAPMemoryView", actions, true);
         toolbar.setTargetComponent(table);
         address.getEmptyText().setText(DAPBundle.message("dap.memory.go.to.address.placeholder"));
@@ -165,6 +177,16 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
         north.add(status, BorderLayout.CENTER);
         north.add(readOnly, BorderLayout.EAST);
         component.add(north, BorderLayout.NORTH);
+        table.addMouseListener(new PopupHandler() {
+            @Override
+            public void invokePopup(Component comp, int x, int y) {
+                selectForPopup(new Point(x, y));
+                ActionManager.getInstance()
+                        .createActionPopupMenu("DAPMemoryViewPopup", new DefaultActionGroup(breakOnChange, refresh))
+                        .getComponent()
+                        .show(comp, x, y);
+            }
+        });
         var scrollPane = ScrollPaneFactory.createScrollPane(table);
         // A read whose page is scrolled out of view is cancelled
         scrollPane.getViewport().addChangeListener(e -> retainShownPages(table.getVisibleRect()));
@@ -623,6 +645,7 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
             model.fireTableDataChanged();
             selectReference();
         }
+        alignedStop = stop;
         if (writable) {
             model.setWriter((offset, value) -> write(stop, offset, value));
         }
@@ -788,6 +811,81 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
     }
 
     /**
+     * Selects the cell at the given point, for the context menu there, unless it is selected.
+     */
+    private void selectForPopup(@NotNull Point point) {
+        int row = table.rowAtPoint(point);
+        int column = table.columnAtPoint(point);
+        if (row >= 0 && column >= 0 && !table.isCellSelected(row, column)) {
+            table.changeSelection(row, column, false, false);
+        }
+    }
+
+    /**
+     * Adds a data breakpoint on the selected bytes, which stops the program when they change, if the debug adapter
+     * supports it (#2952).
+     */
+    private final class BreakOnChangeAction extends DumbAwareAction {
+
+        BreakOnChangeAction() {
+            super(DAPBundle.message("dap.memory.break.on.change"),
+                    DAPBundle.message("dap.memory.break.on.change.description"),
+                    AllIcons.Debugger.Db_field_breakpoint);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            var client = file.getClient();
+            var range = getSelectedRange();
+            var presentation = e.getPresentation();
+            presentation.setVisible(client != null && client.isSupportsDataBreakpointBytes());
+            presentation.setEnabled(range != null && isAligned());
+            presentation.setText(range != null
+                    ? DAPBundle.message("dap.memory.break.on.change.of", range.length())
+                    : DAPBundle.message("dap.memory.break.on.change"));
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            var client = file.getClient();
+            var server = client != null ? client.getDebugProtocolServer() : null;
+            var range = getSelectedRange();
+            var address = range != null ? model.getAddress(range.offset()) : null;
+            if (server == null || address == null || !isAligned()) {
+                return;
+            }
+            var arguments = DAPDataBreakpointHandler.createDataBreakpointInfoArguments(address, range.length());
+            send(() -> client.getDataBreakpointHandler().addDataBreakpoint(server, arguments))
+                    .exceptionally(error -> {
+                        LOGGER.warn("Cannot add a data breakpoint on {} bytes at {}", range.length(),
+                                arguments.getName(), error);
+                        return null;
+                    });
+        }
+
+        /**
+         * Returns true while the program is stopped, once the rows have the address of the memory reference at the
+         * stop: before, an address would be the one of other bytes than those which the row shows.
+         */
+        private boolean isAligned() {
+            return stop != null && stop == alignedStop;
+        }
+
+        /**
+         * Returns the selected bytes, or null if they aren't one range, or have no address.
+         */
+        private @Nullable MemoryTableModel.ByteRange getSelectedRange() {
+            var range = model.getByteRange(table.getSelectedRows(), table.getSelectedColumns());
+            return range != null && model.getAddress(range.offset()) != null ? range : null;
+        }
+    }
+
+    /**
      * Reads the memory again, as it is now.
      */
     private final class RefreshAction extends DumbAwareAction {
@@ -812,6 +910,16 @@ public class DAPMemoryFileEditor extends UserDataHolderBase implements FileEdito
             cache.invalidateAll();
             table.repaint();
         }
+    }
+
+    /**
+     * Returns the action which breaks on a change of the selected bytes.
+     *
+     * @return the action which breaks on a change of the selected bytes.
+     */
+    @TestOnly
+    public @NotNull AnAction getBreakOnChangeAction() {
+        return breakOnChange;
     }
 
     /**
