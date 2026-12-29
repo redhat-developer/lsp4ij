@@ -108,7 +108,7 @@ Current state of [Language Features]( https://microsoft.github.io/language-serve
  * ✅ [workspace/semanticTokens/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#semanticTokens_refreshRequest).
  * ✅ [textDocument/inlineValue](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_inlineValue) (see [implementation details](#inline-value)).
  * ✅ [workspace/inlineValue/refresh](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_inlineValue_refresh).
- * ❌ [textDocument/moniker](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_moniker).
+ * ✅ [textDocument/moniker](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_moniker) (see [implementation details](#moniker)).
  * ✅ [textDocument/formatting](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_formatting) (see [implementation details](#formatting))
  * ✅ [textDocument/rangeFormatting](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_rangeFormatting) (see [implementation details](#formatting)).
  * ✅ [textDocument/rangesFormatting](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/#textDocument_rangeFormatting) (LSP 3.18, see [implementation details](#formatting)).
@@ -770,6 +770,16 @@ Linked editing is off by default, as in VS Code (`editor.linkedEditing`). A user
 server which supports it in `Settings | Editor | General | Smart Keys`, under `Language Servers`, beside XML's
 `Simultaneous <tag></tag> editing`. A client can turn it off for its language server with
 [LSPLinkedEditingRangeFeature](./LSPApi.md#lsp-linkededitingrange-feature).
+
+### Moniker
+
+[textDocument/moniker](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_moniker) gives the text of `Copy LSP Qualified Name` (see the [user guide](./UserGuide.md#copy-lsp-qualified-name)), which LSP4IJ asks for in a background task once you choose it:
+
+ * If the language server supports `textDocument/definition`, LSP4IJ asks for the moniker of the definition of the symbol at the caret, as a language server can give the word alone for a call, or even for a keyword. A file which no editor shows is opened in the language server for the time of the request. Without a definition there is no name. If the language server doesn't support definitions, LSP4IJ asks at the caret. It also asks there if the definition has no moniker, but then takes only one which is unique in a wider scope than the project, as the word alone is none.
+ * Of several monikers, the one which is unique in the widest scope is copied: `global`, `scheme`, `group`, then `project`. A moniker which is unique in its `document` only is ignored.
+ * Of several language servers, the first one which gives a name is taken.
+
+A plugin turns it off, or changes the text, with the [LSP moniker feature](./LSPApi.md#lsp-moniker-feature).
 
 ### Formatting
 

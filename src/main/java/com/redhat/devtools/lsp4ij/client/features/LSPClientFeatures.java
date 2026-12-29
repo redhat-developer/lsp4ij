@@ -92,6 +92,7 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     private LSPFoldingRangeFeature foldingRangeFeature;
 
     private LSPSelectionRangeFeature selectionRangeFeature;
+    private LSPMonikerFeature monikerFeature;
 
     private LSPFormattingFeature formattingFeature;
 
@@ -1070,6 +1071,42 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /**
+     * Returns the LSP moniker feature.
+     *
+     * @return the LSP moniker feature.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    @NotNull
+    public final LSPMonikerFeature getMonikerFeature() {
+        if (monikerFeature == null) {
+            initMonikerFeature();
+        }
+        return monikerFeature;
+    }
+
+    private synchronized void initMonikerFeature() {
+        if (monikerFeature != null) {
+            return;
+        }
+        setMonikerFeature(new LSPMonikerFeature());
+    }
+
+    /**
+     * Initialize the LSP moniker feature.
+     *
+     * @param monikerFeature the LSP moniker feature.
+     * @return the LSP client features.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public final LSPClientFeatures setMonikerFeature(@NotNull LSPMonikerFeature monikerFeature) {
+        monikerFeature.setClientFeatures(this);
+        this.monikerFeature = monikerFeature;
+        return this;
+    }
+
+    /**
      * Returns the LSP formatting feature.
      *
      * @return the LSP formatting feature.
@@ -1763,6 +1800,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         if (linkedEditingRangeFeature != null) {
             linkedEditingRangeFeature.dispose();
         }
+        if (monikerFeature != null) {
+            monikerFeature.dispose();
+        }
         if (referencesFeature != null) {
             referencesFeature.dispose();
         }
@@ -1860,6 +1900,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
         if (selectionRangeFeature != null) {
             selectionRangeFeature.setServerCapabilities(serverCapabilities);
         }
+        if (monikerFeature != null) {
+            monikerFeature.setServerCapabilities(serverCapabilities);
+        }
         if (semanticTokensFeature != null) {
             semanticTokensFeature.setServerCapabilities(serverCapabilities);
         }
@@ -1923,6 +1966,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
             // register 'textDocument/selectionRange' capability
             case LSPRequestConstants.TEXT_DOCUMENT_SELECTION_RANGE ->
                     getSelectionRangeFeature().getSelectionRangeCapabilityRegistry();
+            // register 'textDocument/moniker' capability
+            case LSPRequestConstants.TEXT_DOCUMENT_MONIKER ->
+                    getMonikerFeature().getMonikerCapabilityRegistry();
             // register 'textDocument/formatting' capability
             case LSPRequestConstants.TEXT_DOCUMENT_FORMATTING ->
                     getFormattingFeature().getFormattingCapabilityRegistry();
