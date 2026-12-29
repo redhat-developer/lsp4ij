@@ -21,16 +21,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.abort;
 
 /**
  * Tests {@link UiTextBundle}, which shows the code that the texts of the bundles mark between backticks (#2625), and that
- * the texts of the bundles mark it so that it shows.
+ * the texts of the bundles mark it so that it shows. Reports the texts which have no Chinese text.
  */
 class UiTextBundleMarkupTest {
 
@@ -68,6 +70,30 @@ class UiTextBundleMarkupTest {
     @Test
     void theTextsOfTheDAPBundleMarkTheirCodeAlike() throws IOException {
         assertTheTextsMarkTheirCodeAlike("DAPBundle");
+    }
+
+    /**
+     * Reports the texts of a bundle which have no Chinese text, and which the UI shows in English, as a skipped test
+     * with their keys as the reason, rather than as a failed one: a contributor needn't know Chinese (#2933).
+     */
+    @Test
+    void theTextsOfTheLanguageServerBundleHaveAChineseText() throws IOException {
+        reportTheTextsWithoutAChineseText("LanguageServerBundle");
+    }
+
+    @Test
+    void theTextsOfTheDAPBundleHaveAChineseText() throws IOException {
+        reportTheTextsWithoutAChineseText("DAPBundle");
+    }
+
+    private static void reportTheTextsWithoutAChineseText(@NotNull String bundle) throws IOException {
+        var missing = new TreeSet<>(load(bundle + ".properties").stringPropertyNames());
+        missing.removeAll(load(bundle + "_zh_CN.properties").stringPropertyNames());
+        if (!missing.isEmpty()) {
+            String report = missing.size() + " texts of " + bundle + " have no Chinese text in " + bundle
+                    + "_zh_CN.properties:\n" + String.join("\n", missing);
+            abort(report);
+        }
     }
 
     private static void assertTheTextsMarkTheirCodeAlike(@NotNull String bundle) throws IOException {

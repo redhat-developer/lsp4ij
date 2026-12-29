@@ -333,6 +333,10 @@ Each contribution agrees to the Developer Certificate of Origin, as [CONTRIBUTIN
 contribute the template of a language server, see
 [how to contribute a user-defined language server template](./docs/UserDefinedLanguageServerTemplate.md#how-to-contribute-a-user-defined-language-server-template).
 
+**Do you speak Chinese?** Parts of the Chinese UI were translated by machine, in #NNNN. We'd be happy if you looked them
+over! Corrections are very welcome, also of a single text: as a comment there, or as a PR for the `*_zh_CN.properties`
+files in `src/main/resources/messages`.
+
  
 ### Building
 
