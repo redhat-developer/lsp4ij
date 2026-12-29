@@ -25,6 +25,7 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.options.SearchableConfigurable;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MasterDetailsComponent;
@@ -658,21 +659,28 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
                 displayNodeName = null;
             });
         }
-        // Or by its id, which tells apart debug adapters of the same name: the one which the project shares, which
-        // replaces the one of the IDE of its id in the project
+        selectDisplayNode();
+    }
+
+    /**
+     * Selects the node of {@link #displayNodeId}, if it is set, by its id, which tells apart debug adapters of the same
+     * name: the one which the project shares, which replaces the one of the IDE of its id in the project.
+     */
+    private void selectDisplayNode() {
         String id = displayNodeId;
-        if (id != null) {
-            ApplicationManager.getApplication().invokeLater(() -> {
-                var debugAdapter = project.isDisposed()
-                        ? null
-                        : DebugAdapterManager.getInstance().getDebugAdapterServerById(project, id);
-                var node = debugAdapter != null ? findNodeByObject(myRoot, debugAdapter) : null;
-                if (node != null) {
-                    selectNodeInTree(node);
-                }
-                displayNodeId = null;
-            });
+        if (id == null) {
+            return;
         }
+        ApplicationManager.getApplication().invokeLater(() -> {
+            var debugAdapter = project.isDisposed()
+                    ? null
+                    : DebugAdapterManager.getInstance().getDebugAdapterServerById(project, id);
+            var node = debugAdapter != null ? findNodeByObject(myRoot, debugAdapter) : null;
+            if (node != null) {
+                selectNodeInTree(node);
+            }
+            displayNodeId = null;
+        });
     }
 
     /**
@@ -817,6 +825,24 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
      */
     public void setDisplayNodeId(@NotNull String displayNodeId) {
         this.displayNodeId = displayNodeId;
+    }
+
+    /**
+     * Opens the settings with the debug adapter of the given id selected.
+     *
+     * @param project  the project whose settings open.
+     * @param serverId the id of the debug adapter.
+     */
+    @ApiStatus.Internal
+    public static void showServer(@NotNull Project project, @NotNull String serverId) {
+        ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class,
+                configurable -> {
+                    configurable.displayNodeId = serverId;
+                    if (configurable.myRoot.getChildCount() > 0) {
+                        // Settings in a window which isn't modal, which shows this page already, don't load it again
+                        configurable.selectDisplayNode();
+                    }
+                });
     }
 
     @Override

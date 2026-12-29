@@ -43,11 +43,13 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.dap.installation.DeclarativeDebugAdapterServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -66,6 +68,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Debug runner that integrates with Debug Adapter Protocol (DAP).
@@ -196,18 +199,19 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // the EDT (#2866)
         var asked = new AtomicBoolean();
         var endedAtQuestion = new AtomicBoolean();
+        // The offer of the question to set the version of the runtime
+        var versionOffer = new AtomicReference<@Nullable RuntimeVersionOffer>();
         if (installer instanceof ServerInstallerBase installerBase) {
-            installerBase.whenAsking(installation).thenRun(() -> {
-                // Before the answer, which ends the installation after Not now
+            onQuestion(installerBase, installation, env.getProject(), question -> {
                 asked.set(true);
-                ApplicationManager.getApplication().invokeLater(() -> {
-                    // Unless the user answered meanwhile: the run then waits for the installation, as without a
-                    // question, or ends as after Not now, below
-                    if (!promise.isDone() && installerBase.isAskingToInstall()) {
-                        endedAtQuestion.set(true);
-                        endAtQuestion(env, dapState, installerBase, installation, console, promise);
-                    }
-                }, env.getProject().getDisposed());
+                var offer = question != null ? question.versionOffer() : null;
+                // Not the one for another project, whose debug run asked first
+                versionOffer.set(offer != null && offer.isFor(env.getProject()) ? offer : null);
+            }, () -> {
+                if (!promise.isDone()) {
+                    endedAtQuestion.set(true);
+                    endAtQuestion(env, dapState, installerBase, installation, versionOffer.get(), console, promise);
+                }
             });
         }
         installation
@@ -223,7 +227,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                     && installer instanceof ServerInstallerBase installerBase) {
                                 // Not now came before this run ended at the question: it ends as it does after Not now
                                 // which comes after, without a balloon, and with the link which asks again (#2866)
-                                endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                                endAtQuestion(env, dapState, installerBase, installation, versionOffer.get(),
+                                        console, promise);
                                 endedAfterQuestion(env, console, cause);
                                 return;
                             }
@@ -296,6 +301,31 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     }
 
     /**
+     * Gives {@code whenAsked} the question once the given installation asks whether to install the debug adapter,
+     * before this run hears of the end of the installation, as after Not now, and then runs {@code atQuestion} on the
+     * event dispatch thread. Unless the user answered meanwhile: the debug run then waits for the installation, as
+     * without a question, or ends as after Not now. The question is null if it was taken back as it was asked. A
+     * question which goes meanwhile, as the user changed the settings, whose check then asks again if it fails (#2924),
+     * has the run wait for the next one.
+     */
+    private static void onQuestion(@NotNull ServerInstallerBase installer,
+                                   @NotNull CompletableFuture<ServerInstallationStatus> installation,
+                                   @NotNull Project project,
+                                   @NotNull Consumer<@Nullable InstallQuestion> whenAsked,
+                                   @NotNull Runnable atQuestion) {
+        installer.whenAsking(installation).thenAccept(question -> {
+            whenAsked.accept(question);
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (installer.isAsking(question)) {
+                    atQuestion.run();
+                } else if (!installation.isDone()) {
+                    onQuestion(installer, installation, project, whenAsked, atQuestion);
+                }
+            }, project.getDisposed());
+        });
+    }
+
+    /**
      * Ends the given debug run, whose debug adapter isn't installed, as its installer asks the user whether to install
      * it, rather than let it wait for the answer with the Run button spinning, and without a Stop button (#2866): its
      * console says why, with a link which installs the debug adapter as Install in the notification of the question
@@ -306,12 +336,26 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                       @NotNull DAPCommandLineState dapState,
                                       @NotNull ServerInstallerBase installer,
                                       @NotNull CompletableFuture<ServerInstallationStatus> installation,
+                                      @Nullable RuntimeVersionOffer versionOffer,
                                       @NotNull ConsoleView console,
                                       @NotNull AsyncPromise<RunContentDescriptor> promise) {
-        String serverName = dapState.getServerName();
-        String message = DAPBundle.message("dap.installer.question.asked",
-                serverName != null ? serverName : env.getRunProfile().getName());
+        String serverName = dapState.getServerName() != null ? dapState.getServerName() : env.getRunProfile().getName();
+        String message = versionOffer != null
+                ? DAPBundle.message("dap.installer.question.version.not.set", versionOffer.getNotSetMessage(serverName))
+                : DAPBundle.message("dap.installer.question.asked", serverName);
         console.print("❌ " + message + " ", ConsoleViewContentType.ERROR_OUTPUT);
+        if (versionOffer != null) {
+            // The check runs again once the version is set, and its end starts the configuration again (#2865)
+            console.printHyperlink(versionOffer.getActionText(), project -> {
+                if (installation.isDone()) {
+                    // After Not now, no question waits anymore
+                    versionOffer.setVersion(() -> ExecutionUtil.restart(env));
+                } else {
+                    versionOffer.setVersion();
+                }
+            });
+            console.print(" ", ConsoleViewContentType.NORMAL_OUTPUT);
+        }
         console.printHyperlink(DAPBundle.message("dap.installer.question.install"), project -> {
             if (installation.isDone()) {
                 // Not now, or installed meanwhile: a new run, which asks again, or starts the debug session

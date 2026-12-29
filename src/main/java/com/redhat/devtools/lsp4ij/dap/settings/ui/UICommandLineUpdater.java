@@ -77,7 +77,7 @@ public class UICommandLineUpdater implements CommandLineUpdater {
                 false,
                 false,
                 false,
-                !transport.equals(previousTransport));
+                !transport.equals(previousTransport)).byInstaller();
         DebugAdapterManager.getInstance().handleChangeEvent(event);
     }
 

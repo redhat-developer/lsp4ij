@@ -155,6 +155,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
 
     private boolean disposed;
 
+    // What waits until the tree shows the started language servers, or null once it does. Used on the EDT only
+    private @Nullable List<Runnable> waitingForServers = new ArrayList<>();
+
     private final TreeSelectionListener treeSelectionListener = event -> {
         if (isDisposed()) {
             return;
@@ -458,8 +461,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     }
 
     /**
-     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
-     * too.
+     * Shows the given LSP traces in the tab "LSP Trace" of the given process node, and those of errors in its tab
+     * "Errors" too.
      *
      * @param processTreeNode the process node.
      * @param traces          the LSP traces, oldest first.
@@ -471,8 +474,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     }
 
     /**
-     * Shows the lines of the Log tab of the given language server that wait for the given node of its process, which
-     * the explorer just created or gave to it (#2725).
+     * Shows the lines of the Server Log tab of the given language server that wait for the given node of its process,
+     * which the explorer just created or gave to it (#2725).
      *
      * @param processTreeNode the process node.
      * @param languageServer  the language server.
@@ -481,6 +484,17 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     public void showPendingLogs(@NotNull LanguageServerProcessTreeNode processTreeNode,
                                 @NotNull LanguageServerWrapper languageServer) {
         panel.showPendingLogs(processTreeNode, languageServer);
+    }
+
+    /**
+     * Tells the console of the given process node that its language server starts, see
+     * {@link LSPConsoleToolWindowPanel#startsAnew(LanguageServerProcessTreeNode)}.
+     *
+     * @param processTreeNode the process node.
+     */
+    @ApiStatus.Internal
+    public void startsAnew(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        panel.startsAnew(processTreeNode);
     }
 
     public void showError(LanguageServerProcessTreeNode processTreeNode, Throwable exception) {
@@ -556,6 +570,21 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
         .submit(AppExecutorUtil.getAppExecutorService());
     }
 
+    /**
+     * Runs the given action once the tree shows the started language servers, as one which selects a language server
+     * needs: at once if it does, or later while the tool window opens. To call on the EDT.
+     *
+     * @param action the action.
+     */
+    @ApiStatus.Internal
+    public void whenServersAreShown(@NotNull Runnable action) {
+        if (waitingForServers != null) {
+            waitingForServers.add(action);
+        } else {
+            action.run();
+        }
+    }
+
     private void loadStartedServersAsync() {
         ReadAction.nonBlocking(() -> {
             return LanguageServiceAccessor
@@ -570,13 +599,21 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 return;
             }
             // Update started servers state
-            startedServers.forEach(ls -> {
-                Throwable serverError = ls.getServerError();
-                listener.handleStatusChanged(ls);
-                if (serverError != null) {
-                    listener.handleError(ls, serverError);
+            try {
+                startedServers.forEach(ls -> {
+                    Throwable serverError = ls.getServerError();
+                    listener.handleStatusChanged(ls);
+                    if (serverError != null) {
+                        listener.handleError(ls, serverError);
+                    }
+                });
+            } finally {
+                var waiting = waitingForServers;
+                waitingForServers = null;
+                if (waiting != null) {
+                    waiting.forEach(Runnable::run);
                 }
-            });
+            }
         })
         .submit(AppExecutorUtil.getAppExecutorService());
     }

@@ -52,7 +52,7 @@ public class ServerMessageHandler {
     private static final ShowDocumentResult SHOW_DOCUMENT_RESULT_WITH_SUCCESS = new ShowDocumentResult(true);
     private static final ShowDocumentResult SHOW_DOCUMENT_RESULT_WITH_FAILURE = new ShowDocumentResult(false);
 
-    // The time of a trace, as the Traces tab of the LSP console shows it
+    // The time of a trace, as the LSP Trace tab of the LSP console shows it
     private static final DateTimeFormatter TRACE_TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     private ServerMessageHandler() {
@@ -85,9 +85,9 @@ public class ServerMessageHandler {
     }
 
     /**
-     * Shows a line that the process of the given language server wrote to its standard error in the Log tab of its LSP
-     * console, as an error, but not in its Errors tab: a language server which talks LSP over its standard output logs
-     * everything there.
+     * Shows a line that the process of the given language server wrote to its standard error in the Server Log tab of
+     * its LSP console, as an error, but not in its Errors tab: a language server which talks LSP over its standard
+     * output logs everything there.
      *
      * @param languageServer the language server.
      * @param line           the line.
@@ -100,7 +100,7 @@ public class ServerMessageHandler {
 
     /**
      * Implements the LSP <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace">$/logTrace</a>
-     * specification for one language server: its trace shows in the Log tab of its LSP console, as
+     * specification for one language server: its trace shows in the Server Log tab of its LSP console, as
      * <code>[Trace - HH:mm:ss] message</code>, with the verbose details on the lines below.
      *
      * @param languageServer the language server.
@@ -112,7 +112,7 @@ public class ServerMessageHandler {
     }
 
     /**
-     * Returns the text that the Log tab shows for the given trace of a language server, at the given time.
+     * Returns the text that the Server Log tab shows for the given trace of a language server, at the given time.
      */
     static @NotNull String toLogText(@NotNull LogTraceParams params, @NotNull LocalTime time) {
         String text = "[Trace - " + TRACE_TIME_FORMATTER.format(time) + "] " + Objects.requireNonNullElse(params.getMessage(), "");

@@ -82,7 +82,7 @@ class LSPProcessListener implements ProcessListener {
                 LOGGER.warn("LSP process crashes.", e);
             }
         } else if (ProcessOutputType.isStderr(outputType)) {
-            // Log the error in the 'Log' tab console
+            // Log the error in the tab 'Server Log' of the console
             for (var handler : provider.getHandlers()) {
                 handler.logError(removeEndLine(event.getText()));
             }

@@ -13,14 +13,17 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -130,6 +133,11 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         context.setShowNotification(false);
         return ServerInstallerManager.getInstance().install(serverInstallerDescriptor, context);
     }
+    @Override
+    protected boolean isServerEnabled() {
+        var serverDefinition = getServerDefinition();
+        return serverDefinition == null || !LanguageServerEnablement.isDisabledInOpenProjects(serverDefinition);
+    }
 
     /**
      * Returns the question to ask before the language server is installed by itself, at its start, when its
@@ -140,7 +148,23 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
      */
     @Override
     protected @Nullable InstallQuestion getInstallQuestion() {
-        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject());
+        var serverDefinition = getServerDefinition();
+        var project = getCommandsProject();
+        var descriptor = getServerInstallerDescriptor();
+        var server = serverDefinition instanceof CommandLineUpdater commandLineUpdater ? commandLineUpdater : null;
+        var question = InstallQuestion.of(descriptor, getServerName(), project, server,
+                serverDefinition != null
+                        ? new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER,
+                        serverDefinition.getId())
+                        : null);
+        if (question == null || server == null) {
+            return question;
+        }
+        // The server may be there, in a version of its runtime which mise or asdf don't set for the project (#2865)
+        var context = createInstallerContext(InstallerContext.InstallerAction.CHECK, new EmptyProgressIndicator());
+        return question.withVersionOffer(RuntimeVersionOffer.find(descriptor,
+                InstallQuestion.getProgram(server, project), project, context.getEnvironment(),
+                () -> isAskingToInstall() ? this::checkAgainIfAsking : null));
     }
 
     /**
@@ -205,7 +229,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
      */
     protected @NotNull InstallerContext createInstallerContext(@NotNull InstallerContext.InstallerAction action,
                                                                @NotNull ProgressIndicator indicator) {
-        var context = new InstallerContext(getProject(), action);
+        var context = new InstallerContext(getCommandsProject(), action);
         context.setProgressIndicator(indicator);
         context.setConsoleProviders(this::getConsoleProviders);
         // What the installation printed, from the notification which says how it ended, failed or not, as the Settings

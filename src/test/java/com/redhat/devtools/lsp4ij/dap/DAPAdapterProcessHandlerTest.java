@@ -112,6 +112,22 @@ public class DAPAdapterProcessHandlerTest extends HeavyPlatformTestCase {
         }
     }
 
+    public void testADetachedSilentAdapterIsForceKilledRatherThanLeftBehind() throws Exception {
+        var ready = new CompletableFuture<Void>();
+        StringBuffer output = new StringBuffer();
+        var h = handler(temp.resolve("trace"), "stubborn", 150, 150, ready, new CompletableFuture<>(), output);
+        h.setStopAction(CompletableFuture::new);
+        try {
+            ready.get(10, TimeUnit.SECONDS);
+            h.detachProcess();
+            Assertions.assertTrue(h.waitFor(10000), output.toString());
+            Assertions.assertFalse(h.getProcess().isAlive(), output.toString());
+            Assertions.assertTrue(output.toString().contains("forcing termination"), output.toString());
+        } finally {
+            reap(h);
+        }
+    }
+
     public void testAWriteBlockedOnAFullStdinPipeDoesNotPreventTheForcedTermination() throws Exception {
         var ready = new CompletableFuture<Void>();
         StringBuffer output = new StringBuffer();

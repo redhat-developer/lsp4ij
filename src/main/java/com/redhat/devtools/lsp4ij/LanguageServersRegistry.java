@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.features.color.LSPColorProvider;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.inlayhint.LSPInlayHintsProvider;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
@@ -433,7 +434,7 @@ public class LanguageServersRegistry implements Disposable {
         //  - otherwise if the file is associated (by default) to plain/text file type
         // the language received in InlayHintProviders
         // is "textmate" / "TEXT" language, we add them to support
-        // LSP codeLens, inlayHint, color for a file which is not linked to a language.
+        // LSP inlayHint, color for a file which is not linked to a language.
         distinctLanguages.addAll(SimpleLanguageUtils.getSupportedSimpleLanguages());
         // When a file is not linked to a language (just with a file type) and not linked to a textmate,
         // the language received in InlayHintProviders is plain/text, we add it to support
@@ -895,6 +896,7 @@ public class LanguageServersRegistry implements Disposable {
                 LOGGER.error("Error while server definition is removed of the language server '{}'", languageServerId, e);
             }
         }
+        ServerInstallerBase.serverRemoved(serverDefinition.getServerInstaller());
         // Disposes the client features that gave its workspace folder strategy
         serverDefinition.resetWorkspaceFolderStrategy();
     }
@@ -1354,6 +1356,10 @@ public class LanguageServersRegistry implements Disposable {
             }
             return;
         }
+        if (event.changesInstallation()) {
+            // Before the listeners, which restart the language servers whose installer doesn't start them (#2924)
+            ServerInstallerBase.checkAgainAfterChange(event.serverDefinition.getServerInstaller(), true);
+        }
         for (LanguageServerDefinitionListener listener : this.listeners) {
             try {
                 listener.handleChanged(event);
@@ -1465,7 +1471,7 @@ public class LanguageServersRegistry implements Disposable {
     }
 
     /**
-     * @return the LSP codeLens / color inlay hint providers for all languages which are associated with a language server.
+     * @return the LSP color inlay hint providers for all languages which are associated with a language server.
      */
     public List<ProviderInfo<?>> getInlayHintProviderInfos() {
         return inlayHintsProviders;

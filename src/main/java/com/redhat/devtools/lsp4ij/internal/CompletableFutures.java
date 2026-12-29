@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.*;
@@ -386,6 +387,26 @@ public class CompletableFutures {
         var allOff = CompletableFuture.allOf(cfs);
         CancellationSupport.forwardCancellation(allOff, cfs);
         return allOff;
+    }
+
+    /**
+     * Returns a future which completes once all the given ones did, or exceptionally with the first of them which
+     * fails, where {@link CompletableFuture#allOf} waits for the others first, of which one may never complete then.
+     *
+     * @param futures the futures.
+     * @return the future of all the given ones, or of the first failure.
+     */
+    public static @NotNull CompletableFuture<@Nullable Void> allOfOrFirstFailure(
+            @NotNull Collection<? extends CompletableFuture<?>> futures) {
+        var all = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new));
+        for (var future : futures) {
+            future.whenComplete((ignored, error) -> {
+                if (error != null) {
+                    all.completeExceptionally(error);
+                }
+            });
+        }
+        return all;
     }
 
     /**

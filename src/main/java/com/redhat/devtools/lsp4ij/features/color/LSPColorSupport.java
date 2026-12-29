@@ -85,7 +85,7 @@ public class LSPColorSupport extends AbstractLSPDocumentFeatureSupport<DocumentC
                         .documentColor(params), languageServer, LSPRequestConstants.TEXT_DOCUMENT_DOCUMENT_COLOR)
                 .thenApplyAsync(colorInformation -> {
                     if (colorInformation == null) {
-                        // textDocument/colorInformation may return null
+                        // textDocument/documentColor may return null
                         return Collections.emptyList();
                     }
                     return colorInformation.stream()
