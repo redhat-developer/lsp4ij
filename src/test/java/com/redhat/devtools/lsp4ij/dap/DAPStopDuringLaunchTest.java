@@ -169,6 +169,40 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
         assertFalse(consoleText.get(), consoleText.get().contains("DAP shutdown"));
     }
 
+    public void testALaunchWhichIsRefusedAfterTheConfigurationIsReportedToo() throws Exception {
+        debug(PendingLaunchAdapter.REFUSE_LATE, 0, true);
+
+        waitForConsole(PendingLaunchAdapter.LAUNCH_ERROR);
+        assertTrue(events().toString(), events().contains("configurationDone"));
+        waitForTheEnd();
+        assertFalse(consoleText.get(), consoleText.get().contains("DAP shutdown"));
+    }
+
+    public void testRefusedBreakpointsAreReported() throws Exception {
+        debug(PendingLaunchAdapter.REFUSE_BREAKPOINTS, 0, true);
+
+        waitForConsole(PendingLaunchAdapter.LAUNCH_ERROR);
+        waitForTheEnd();
+    }
+
+    public void testARefusedLaunchEndsAStartWhoseBreakpointsAreNotAnswered() throws Exception {
+        debug(PendingLaunchAdapter.REFUSE_LAUNCH_ONLY, 0, true);
+
+        waitForConsole(PendingLaunchAdapter.LAUNCH_ERROR);
+        waitForTheEnd();
+    }
+
+    public void testARefusedInitializeIsReported() throws Exception {
+        execute(PendingLaunchAdapter.REFUSE_INITIALIZE, 0, true);
+        PlatformTestUtil.waitWithEventsDispatching("the session starts", this::findSession, BOUND_SECONDS);
+        Files.createFile(PendingLaunchAdapter.seenByTheTest(trace));
+
+        waitForConsole(PendingLaunchAdapter.LAUNCH_ERROR);
+        PlatformTestUtil.waitWithEventsDispatching("the session stops", () -> session.isStopped(), BOUND_SECONDS);
+        assertEquals(List.of("initialize"), events().subList(0, 1));
+        assertFalse(events().contains("launch"));
+    }
+
     private void assertCleanedUpWithoutAnError() throws Exception {
         waitForTheEnd();
         waitForConsole("Debug session ended.");
@@ -197,8 +231,17 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
      * Waits for a line of the console, which is printed on the EDT, possibly after the process ended.
      */
     private void waitForConsole(@NotNull String text) {
-        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows '" + text + "':\n" + consoleText.get(),
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows '" + text + "', after " + recorded()
+                        + ":\n" + consoleText.get(),
                 () -> consoleText.get().contains(text), BOUND_SECONDS);
+    }
+
+    private @NotNull String recorded() {
+        try {
+            return events().toString();
+        } catch (IOException e) {
+            return e.toString();
+        }
     }
 
     private int exitCode() {
@@ -224,6 +267,12 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
      * back.
      */
     private void debug(@NotNull String mode, long cleanupMillis, boolean supportsCancel) throws Exception {
+        execute(mode, cleanupMillis, supportsCancel);
+        waitForThePendingStart();
+        Files.createFile(PendingLaunchAdapter.seenByTheTest(trace));
+    }
+
+    private void execute(@NotNull String mode, long cleanupMillis, boolean supportsCancel) throws Exception {
         Path dir = Path.of(getTempDir().createDir().toString());
         trace = dir.resolve("trace.txt");
         Path program = Files.writeString(dir.resolve("program.pending"), "one\ntwo\n");
@@ -249,13 +298,21 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
                 new DAPBreakpointProperties()));
         ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                 .buildAndExecute();
+    }
+
+    private boolean findSession() {
+        var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
+        if (session == null && sessions.length == 1) {
+            session = sessions[0];
+            consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
+        }
+        return session != null;
+    }
+
+    private void waitForThePendingStart() {
         PlatformTestUtil.waitWithEventsDispatching(() -> "the start is pending, console:\n"
                 + (consoleText != null ? consoleText.get() : ""), () -> {
-            var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
-            if (session == null && sessions.length == 1) {
-                session = sessions[0];
-                consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
-            }
+            findSession();
             if (start == null) {
                 start = CoreProgressManager.getCurrentIndicators().stream()
                         .filter(indicator -> "Sending breakpoints".equals(indicator.getText2()))
@@ -267,7 +324,6 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
                 return false;
             }
         }, BOUND_SECONDS);
-        Files.createFile(PendingLaunchAdapter.seenByTheTest(trace));
     }
 
     private static @NotNull String quote(@NotNull String text) {

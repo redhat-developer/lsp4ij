@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -41,6 +42,17 @@ public final class PendingLaunchAdapter {
     static final String UNANSWERED = "unanswered";
     /** Answers 'launch' with an error, without being asked to end. */
     static final String REFUSE = "refuse";
+    /**
+     * Answers 'launch' with an error after 'configurationDone', when a debug adapter which sends 'initialized' first
+     * starts the program.
+     */
+    static final String REFUSE_LATE = "refuseLate";
+    /** Answers 'setBreakpoints' with an error, and 'launch' never, as it waits for 'configurationDone'. */
+    static final String REFUSE_BREAKPOINTS = "refuseBreakpoints";
+    /** Answers 'initialize' with an error, and keeps the connection open. */
+    static final String REFUSE_INITIALIZE = "refuseInitialize";
+    /** Answers 'launch' with an error once it has the breakpoints, whose request it never answers. */
+    static final String REFUSE_LAUNCH_ONLY = "refuseLaunchOnly";
     /** Exits by itself with 3 while its start is pending. */
     static final String EXIT = "exit";
 
@@ -67,6 +79,11 @@ public final class PendingLaunchAdapter {
             record(command);
             switch (command) {
                 case "initialize" -> {
+                    if (mode.equals(REFUSE_INITIALIZE)) {
+                        waitUntilTheTestHasSeenTheStart();
+                        answer(request, false, null);
+                        break;
+                    }
                     var capabilities = new JsonObject();
                     capabilities.addProperty("supportsConfigurationDoneRequest", true);
                     capabilities.addProperty("supportsCancelRequest", supportsCancel);
@@ -84,14 +101,45 @@ public final class PendingLaunchAdapter {
                             answer(held, false, null);
                         }
                     }
+                    if (mode.equals(REFUSE_LAUNCH_ONLY) && command.equals("setBreakpoints")) {
+                        waitUntilTheTestHasSeenTheStart();
+                        for (JsonObject held : HELD_BACK) {
+                            if (held.get("command").getAsString().equals("launch")) {
+                                answer(held, false, null);
+                            }
+                        }
+                    }
+                    if (mode.equals(REFUSE_LATE) && !command.equals("launch")) {
+                        waitUntilTheTestHasSeenTheStart();
+                        HELD_BACK.remove(request);
+                        var verified = new JsonObject();
+                        verified.addProperty("verified", true);
+                        var breakpoints = new JsonArray();
+                        breakpoints.add(verified);
+                        var body = new JsonObject();
+                        body.add("breakpoints", breakpoints);
+                        answer(request, true, body);
+                    }
+                    if (mode.equals(REFUSE_BREAKPOINTS) && command.equals("setBreakpoints")) {
+                        waitUntilTheTestHasSeenTheStart();
+                        answer(request, false, null);
+                    }
                     if (mode.equals(EXIT) && command.equals("setBreakpoints")) {
                         waitUntilTheTestHasSeenTheStart();
                         record("exit");
                         Runtime.getRuntime().halt(3);
                     }
                 }
+                case "configurationDone" -> {
+                    answer(request, true, null);
+                    if (mode.equals(REFUSE_LATE)) {
+                        for (JsonObject held : HELD_BACK) {
+                            answer(held, false, null);
+                        }
+                    }
+                }
                 case "disconnect" -> {
-                    if (mode.equals(REFUSE)) {
+                    if (mode.startsWith(REFUSE)) {
                         answer(request, true, null);
                     } else if (mode.equals(CLEANUP)) {
                         var disconnect = request;

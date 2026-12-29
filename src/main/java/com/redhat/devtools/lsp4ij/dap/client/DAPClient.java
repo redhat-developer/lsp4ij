@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyFile;
 import com.redhat.devtools.lsp4ij.dap.runInTerminal.RunInTerminalManager;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.eclipse.lsp4j.debug.*;
@@ -317,11 +318,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                         monitor.setText2("Attaching to running program");
                         return getDebugProtocolServer().attach(dapParameters);
                     }
-                }).handle((q, t) -> {
-                    if (t != null) {
-                        initialized.completeExceptionally(t);
+                }).whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        initialized.completeExceptionally(error);
                     }
-                    return q;
                 });
         CompletableFuture<@Nullable Void> configurationDoneFuture = CompletableFuture
                 .allOf(initialized, capabilitiesFuture).thenRun(() -> monitor.setFraction(30d / 100d));
@@ -408,7 +408,10 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                     return CompletableFuture.completedFuture(null);
                 })
                 .thenRun(this::endConfiguration);
-        return CompletableFuture.allOf(launchAttachFuture, configurationDoneFuture);
+        // The start fails with the first request which the debug adapter refuses, without the answers to the others: a
+        // debug adapter which refuses 'launch' can leave the breakpoints without one, and one which refuses the
+        // breakpoints waits with 'launch' for 'configurationDone', which isn't sent then (#2939)
+        return CompletableFutures.allOfOrFirstFailure(List.of(launchAttachFuture, configurationDoneFuture));
     }
 
     /**
@@ -690,7 +693,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         final var parameters = new HashMap<String, Object>(args.getConfiguration());
         DAPClient client = getServerDescriptor().createClient(debugProcess, parameters, isDebug, debugMode, serverTrace, this);
         childrenClient.add(client);
-        return client.connectToServer(new EmptyProgressIndicator());
+        return client.connectToServer(new EmptyProgressIndicator()).whenComplete((ignored, error) -> {
+            if (error != null && !client.disposed.get()) {
+                // The debug adapter refused the start of the child session: it says why, and the session ends as after
+                // 'terminated', rather than keep the debug process running (#2939)
+                var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+                debugProcess.print(cause.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
+                client.terminated(null);
+            }
+        });
     }
 
     /**
