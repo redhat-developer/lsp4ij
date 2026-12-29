@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
@@ -30,6 +31,8 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XBreakpointListener;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
+import com.intellij.xdebugger.impl.breakpoints.XExpressionImpl;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import org.eclipse.lsp4j.debug.Breakpoint;
@@ -45,6 +48,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -54,6 +58,26 @@ import java.util.concurrent.CompletableFuture;
  * which is sent to the DAP server with the breakpoint.
  */
 public class DAPBreakpointHitConditionTest extends HeavyPlatformTestCase {
+
+    // The message which each line of the handler of conditional() shows, or null for none, and what it prints
+    private final Map<Integer, String> shown = new HashMap<>();
+    private final List<String> printed = new ArrayList<>();
+    private DAPBreakpointHandlerBase<XLineBreakpoint<DAPBreakpointProperties>> handler;
+    private Path directory;
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            if (handler != null) {
+                handler.dispose();
+                FileUtil.delete(directory.toFile());
+            }
+        } catch (Throwable e) {
+            addSuppressedException(e);
+        } finally {
+            super.tearDown();
+        }
+    }
 
     public void testTheHitConditionIsSent() throws Exception {
         var dir = Files.createTempDirectory("dap-hit-conditions-");
@@ -78,6 +102,141 @@ public class DAPBreakpointHitConditionTest extends HeavyPlatformTestCase {
             handler.dispose();
             FileUtil.delete(dir.toFile());
         }
+    }
+
+    public void testABreakpointSaysWhichConditionsTheDebugAdapterMayIgnore() throws Exception {
+        String condition = DAPBundle.message("dap.breakpoints.condition.unsupported");
+        String hitCondition = DAPBundle.message("dap.breakpoints.hit.condition.unsupported");
+        String both = DAPBundle.message("dap.breakpoints.conditions.unsupported");
+
+        // Without a condition, with one, with a hit condition, and with both
+        assertPresentations(new Capabilities(), null, condition, hitCondition, both);
+
+        var conditions = new Capabilities();
+        conditions.setSupportsConditionalBreakpoints(true);
+        assertPresentations(conditions, null, null, hitCondition, hitCondition);
+
+        var hitConditions = new Capabilities();
+        hitConditions.setSupportsConditionalBreakpoints(true);
+        hitConditions.setSupportsHitConditionalBreakpoints(true);
+        assertPresentations(hitConditions, null, null, null, null);
+    }
+
+    /**
+     * Has a debug adapter with the given capabilities bind four breakpoints, without a condition, with one, with a hit
+     * condition and with both, and checks that each shows as verified with the given message, or without one.
+     */
+    private void assertPresentations(@NotNull Capabilities capabilities, String... messages) throws Exception {
+        var dir = Files.createTempDirectory("dap-hit-conditions-");
+        var shown = new HashMap<Integer, String>();
+        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(),
+                new Class<?>[]{XDebugSession.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("setBreakpointVerified")) {
+                        shown.put(((XLineBreakpoint<?>) args[0]).getLine(), null);
+                    } else if (method.getName().equals("updateBreakpointPresentation")) {
+                        assertSame("the program stops at it", AllIcons.Debugger.Db_verified_breakpoint, args[1]);
+                        shown.put(((XLineBreakpoint<?>) args[0]).getLine(), (String) args[2]);
+                    }
+                    return null;
+                });
+        var handler = handler(session);
+        try {
+            for (int line = 0; line < messages.length; line++) {
+                var breakpoint = breakpoint(dir.resolve("a.lua"), line);
+                if (line == 1 || line == 3) {
+                    breakpoint.setConditionExpression(XExpressionImpl.fromText("a == 1"));
+                }
+                breakpoint.getProperties().setHitCondition(line >= 2 ? "3" : "");
+                handler.registerBreakpoint(breakpoint);
+            }
+            handler.initialize(server(new ArrayList<>()), capabilities).join();
+
+            for (int line = 0; line < messages.length; line++) {
+                assertTrue("line " + line, shown.containsKey(line));
+                assertEquals("line " + line, messages[line], shown.get(line));
+            }
+        } finally {
+            handler.dispose();
+            FileUtil.delete(dir.toFile());
+        }
+    }
+
+    public void testTheConsoleSaysItOncePerBreakpoint() throws Exception {
+        var first = conditional(0);
+        var second = conditional(1);
+        var server = server(new ArrayList<>());
+        handler.registerBreakpoint(first);
+        handler.initialize(server, new Capabilities()).join();
+        // Which sends both
+        handler.registerBreakpoint(second);
+
+        String message = DAPBundle.message("dap.breakpoints.hit.condition.unsupported");
+        assertEquals(List.of(DAPBundle.message("dap.breakpoints.condition.console", "a.lua:1", message),
+                DAPBundle.message("dap.breakpoints.condition.console", "a.lua:2", message)), printed);
+    }
+
+    public void testTheMessageIsAboutTheSessionsWhichBoundTheBreakpoint() throws Exception {
+        String message = DAPBundle.message("dap.breakpoints.hit.condition.unsupported");
+        var supported = new Capabilities();
+        supported.setSupportsHitConditionalBreakpoints(true);
+        var breakpoint = conditional(0);
+        handler.registerBreakpoint(breakpoint);
+        var worker = server(new ArrayList<>());
+        var root = server(new ArrayList<>());
+        handler.initialize(worker, supported).join();
+        handler.initialize(root, new Capabilities()).join();
+        assertEquals("One of them may ignore it", message, shown.get(0));
+
+        // The root session doesn't own the target: that it doesn't support the condition is no matter
+        var unbound = new Breakpoint();
+        unbound.setVerified(false);
+        handler.updateBreakpoint(root, unbound, breakpoint);
+        assertNull(shown.get(0));
+
+        // And one which bound it, and ends
+        var bound = new Breakpoint();
+        bound.setVerified(true);
+        handler.updateBreakpoint(root, bound, breakpoint);
+        assertEquals(message, shown.get(0));
+        handler.forgetSession(root);
+        assertNull(shown.get(0));
+    }
+
+    public void testTheMessageGoesOnceTheDebugAdapterAnnouncesTheSupport() throws Exception {
+        var capabilities = new Capabilities();
+        var breakpoint = conditional(0);
+        handler.registerBreakpoint(breakpoint);
+        var server = server(new ArrayList<>());
+        handler.initialize(server, () -> capabilities).join();
+        assertEquals(DAPBundle.message("dap.breakpoints.hit.condition.unsupported"), shown.get(0));
+
+        // As a 'capabilities' event says
+        capabilities.setSupportsHitConditionalBreakpoints(true);
+        handler.showConditionSupport(server);
+
+        assertTrue(shown.containsKey(0));
+        assertNull(shown.get(0));
+    }
+
+    /**
+     * Returns a breakpoint with a hit condition at the given line, in the file of {@link #handler}.
+     */
+    private XLineBreakpoint<DAPBreakpointProperties> conditional(int line) throws Exception {
+        if (handler == null) {
+            directory = Files.createTempDirectory("dap-hit-conditions-");
+            handler = handler((XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(),
+                    new Class<?>[]{XDebugSession.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("setBreakpointVerified")) {
+                            shown.put(((XLineBreakpoint<?>) args[0]).getLine(), null);
+                        } else if (method.getName().equals("updateBreakpointPresentation")) {
+                            shown.put(((XLineBreakpoint<?>) args[0]).getLine(), (String) args[2]);
+                        }
+                        return null;
+                    }));
+        }
+        var breakpoint = breakpoint(directory.resolve("a.lua"), line);
+        breakpoint.getProperties().setHitCondition("3");
+        return breakpoint;
     }
 
     public void testThePropertiesAreSavedAndLoaded() {
@@ -128,6 +287,12 @@ public class DAPBreakpointHitConditionTest extends HeavyPlatformTestCase {
     }
 
     private DAPBreakpointHandlerBase<XLineBreakpoint<DAPBreakpointProperties>> handler() throws Exception {
+        return handler((XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(),
+                new Class<?>[]{XDebugSession.class}, (p, m, a) -> null));
+    }
+
+    private DAPBreakpointHandlerBase<XLineBreakpoint<DAPBreakpointProperties>> handler(@NotNull XDebugSession session)
+            throws Exception {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var config = type.getConfigurationFactories()[0].createTemplateConfiguration(getProject());
@@ -158,17 +323,25 @@ public class DAPBreakpointHitConditionTest extends HeavyPlatformTestCase {
                 return true;
             }
         };
-        var session = (XDebugSession) Proxy.newProxyInstance(XDebugSession.class.getClassLoader(), new Class<?>[]{XDebugSession.class}, (p, m, a) -> null);
         return new DAPBreakpointHandlerBase<>(DAPBreakpointType.class, session, descriptor, getProject()) {
+            @Override
+            void printWarning(@NotNull String message) {
+                printed.add(message);
+            }
         };
     }
 
     private static IDebugProtocolServer server(List<SetBreakpointsArguments> requests) {
         return (IDebugProtocolServer) Proxy.newProxyInstance(IDebugProtocolServer.class.getClassLoader(), new Class<?>[]{IDebugProtocolServer.class}, (p, m, a) -> {
             if (m.getName().equals("setBreakpoints")) {
-                requests.add((SetBreakpointsArguments) a[0]);
+                var request = (SetBreakpointsArguments) a[0];
+                requests.add(request);
                 var response = new SetBreakpointsResponse();
-                response.setBreakpoints(new Breakpoint[0]);
+                response.setBreakpoints(Arrays.stream(request.getBreakpoints()).map(sent -> {
+                    var bound = new Breakpoint();
+                    bound.setVerified(true);
+                    return bound;
+                }).toArray(Breakpoint[]::new));
                 return CompletableFuture.completedFuture(response);
             }
             if (m.getName().equals("equals")) return p == a[0];
@@ -179,7 +352,7 @@ public class DAPBreakpointHitConditionTest extends HeavyPlatformTestCase {
 
     private XLineBreakpoint<DAPBreakpointProperties> breakpoint(Path path, int line) throws Exception {
         if (!Files.exists(path)) {
-            Files.writeString(path, "local a = 1\nlocal b = 2\nlocal c = 3\n");
+            Files.writeString(path, "local a = 1\nlocal b = 2\nlocal c = 3\nlocal d = 4\n");
         }
         var file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path);
         assertNotNull(file);

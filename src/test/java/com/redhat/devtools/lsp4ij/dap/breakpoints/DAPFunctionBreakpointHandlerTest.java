@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileTypes.FileType;
@@ -28,6 +29,7 @@ import com.intellij.xdebugger.XDebuggerUtil;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.evaluation.EvaluationMode;
 import com.intellij.xdebugger.impl.breakpoints.XBreakpointBase;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import org.eclipse.lsp4j.debug.Breakpoint;
@@ -41,6 +43,7 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.Icon;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -138,6 +141,26 @@ public class DAPFunctionBreakpointHandlerTest extends HeavyPlatformTestCase {
             // one request with every enabled function breakpoint
             assertEquals(1, requests.size());
             assertEquals(List.of("twice if n > 1", "Point.move hit >= 3", "main"), describe(requests.get(0)));
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    public void testABreakpointSaysThatTheDebugAdapterMayIgnoreItsHitCondition() throws Exception {
+        // #2950
+        var always = breakpoint("always");
+        var third = breakpoint("third");
+        third.getProperties().setHitCondition("3");
+        var handler = handler();
+        try {
+            handler.registerBreakpoint(always);
+            handler.registerBreakpoint(third);
+            handler.initialize(server(arguments -> new Breakpoint[]{
+                    answer(11, true, null),
+                    answer(12, true, null)}), supported()).join();
+
+            assertEquals(List.of("verified always",
+                    "verified third: " + DAPBundle.message("dap.breakpoints.hit.condition.unsupported")), shown);
         } finally {
             handler.dispose();
         }
@@ -478,6 +501,15 @@ public class DAPFunctionBreakpointHandlerTest extends HeavyPlatformTestCase {
             @Override
             protected void setBreakpointInvalid(XBreakpoint<DAPFunctionBreakpointProperties> ijBreakpoint, String message) {
                 shown.add("invalid " + ijBreakpoint.getProperties().getName() + ": " + message);
+            }
+
+            @Override
+            protected void updateBreakpointPresentation(@NotNull XBreakpoint<?> ijBreakpoint,
+                                                        @Nullable Icon icon,
+                                                        @Nullable String errorMessage) {
+                assertSame("the program stops at it", AllIcons.Debugger.Db_verified_method_breakpoint, icon);
+                var properties = (DAPFunctionBreakpointProperties) ijBreakpoint.getProperties();
+                shown.add("verified " + properties.getName() + ": " + errorMessage);
             }
 
             @Override

@@ -14,6 +14,7 @@ import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
@@ -30,6 +31,7 @@ import com.intellij.xdebugger.evaluation.EvaluationMode;
 import com.intellij.xdebugger.impl.BreakpointManagerState;
 import com.intellij.xdebugger.impl.breakpoints.XBreakpointBase;
 import com.intellij.xdebugger.impl.breakpoints.XBreakpointManagerImpl;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPProjectLifecycleListener;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
@@ -42,8 +44,10 @@ import org.eclipse.lsp4j.debug.DataBreakpointInfoResponse;
 import org.eclipse.lsp4j.debug.SetDataBreakpointsArguments;
 import org.eclipse.lsp4j.debug.SetDataBreakpointsResponse;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.Icon;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -273,6 +277,23 @@ public class DAPDataBreakpointHandlerTest extends HeavyPlatformTestCase {
             handler.registerBreakpoint(other);
             handler.unregisterBreakpoint(other, false);
             assertEmpty(requests);
+        } finally {
+            handler.dispose();
+        }
+    }
+
+    public void testABreakpointSaysThatTheDebugAdapterMayIgnoreItsHitCondition() throws Exception {
+        // #2950
+        var handler = handler();
+        try {
+            var server = server("server", arguments -> new Breakpoint[]{answer(11, true, null)});
+            handler.initialize(server, supported()).join();
+            var count = breakpoint("7:count", server, false);
+            count.getProperties().setHitCondition("3");
+            handler.registerBreakpoint(count);
+
+            assertEquals(List.of("verified 7:count: " + DAPBundle.message("dap.breakpoints.hit.condition.unsupported")),
+                    shown);
         } finally {
             handler.dispose();
         }
@@ -528,6 +549,15 @@ public class DAPDataBreakpointHandlerTest extends HeavyPlatformTestCase {
             @Override
             protected void setBreakpointInvalid(XBreakpoint<DAPDataBreakpointProperties> ijBreakpoint, String message) {
                 shown.add("invalid " + ijBreakpoint.getProperties().getDataId() + ": " + message);
+            }
+
+            @Override
+            protected void updateBreakpointPresentation(@NotNull XBreakpoint<?> ijBreakpoint,
+                                                        @Nullable Icon icon,
+                                                        @Nullable String errorMessage) {
+                assertSame("the program stops at it", AllIcons.Debugger.Db_verified_field_breakpoint, icon);
+                var properties = (DAPDataBreakpointProperties) ijBreakpoint.getProperties();
+                shown.add("verified " + properties.getDataId() + ": " + errorMessage);
             }
 
             @Override

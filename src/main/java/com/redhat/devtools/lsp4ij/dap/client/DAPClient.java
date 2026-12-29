@@ -155,6 +155,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     // Guarded by capabilitiesLock.
     private @Nullable Capabilities functionBreakpointsSentWith;
     private @Nullable Capabilities dataBreakpointsSentWith;
+    // The capabilities which the breakpoints say with whether the debug adapter supports their conditions
+    private @Nullable Capabilities conditionsShownWith;
+    // Whether that support changed during the configuration, also when it changed back: a breakpoint which was bound
+    // meanwhile says what was true then
+    private boolean conditionSupportChanged;
     private @Nullable Capabilities exceptionFiltersSentWith;
     // Whether the disassembly breakpoint handler sends the instruction breakpoints to the DAP server: it is initialized
     // for it once, when the DAP server supports disassembling. Guarded by capabilitiesLock.
@@ -333,6 +338,9 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                         monitor.checkCanceled();
                         monitor.setFraction(50d / 100d);
                         monitor.setText2("Sending breakpoints");
+                        synchronized (capabilitiesLock) {
+                            conditionsShownWith = getCapabilities();
+                        }
                         return debugProcess
                                 .getBreakpointHandler()
                                 .initialize(getDebugProtocolServer(), this::getCapabilities);
@@ -424,6 +432,31 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             configured = true;
             sendWhatTheCapabilitiesChanged();
         }
+        showConditionSupport();
+    }
+
+    /**
+     * Shows the breakpoints again when the debug adapter announced, or no longer announces, that it supports their
+     * conditions or their hit conditions since they were shown (#2950). Without {@link #capabilitiesLock}, as IntelliJ
+     * shows them.
+     */
+    private void showConditionSupport() {
+        synchronized (capabilitiesLock) {
+            Capabilities current = getCapabilities();
+            var shownWith = conditionsShownWith;
+            conditionSupportChanged |=
+                    isTurnedOnOrOff(shownWith, current, Capabilities::getSupportsConditionalBreakpoints)
+                            || isTurnedOnOrOff(shownWith, current, Capabilities::getSupportsHitConditionalBreakpoints);
+            if (!configured || !conditionSupportChanged) {
+                return;
+            }
+            conditionSupportChanged = false;
+            conditionsShownWith = current;
+        }
+        var server = getDebugProtocolServer();
+        debugProcess.getBreakpointHandler().showConditionSupport(server);
+        debugProcess.getFunctionBreakpointHandler().showConditionSupport(server);
+        debugProcess.getDataBreakpointHandler().showConditionSupport(server);
     }
 
     /**
@@ -655,6 +688,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 sendWhatTheCapabilitiesChanged();
             }
         }
+        showConditionSupport();
     }
 
     @Override
