@@ -16,6 +16,10 @@ trace of a language server follows its Trace setting in the LSP console, as VS C
 `$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Server Log` tab of
 its LSP console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
 
+The `initialize` request sends the language of the IDE, which its language pack sets, as `locale`, such as `en` or
+`zh-CN` (since LSP4IJ 0.31.3). A language server such as basedpyright or the Lua Language Server gives its messages in
+that language, if it has them.
+
 A language server can register a language feature dynamically with
 [client/registerCapability](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability),
 for the documents of its `documentSelector`, those that one of its document filters selects. A document filter selects a

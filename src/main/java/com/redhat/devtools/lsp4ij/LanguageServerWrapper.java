@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.DynamicBundle;
 import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.gson.JsonObject;
@@ -1325,6 +1326,9 @@ public class LanguageServerWrapper implements Disposable {
         initParams.getCapabilities().getTextDocument().getSemanticTokens()
                 .setAugmentsSyntaxTokens(getClientFeatures().getSemanticTokensFeature().getAugmentsSyntaxTokens());
         initParams.setClientInfo(getClientInfo());
+        // The language of the IDE, as its language pack sets it, which a language server such as basedpyright gives its
+        // messages in (#2948)
+        initParams.setLocale(DynamicBundle.getLocale().toLanguageTag());
         // A token for the progress of the start, as VS Code sends one, which a language server such as clojure-lsp
         // reports its start on (#2244): LSPProgressManager shows it as a background task. The initializeParams hook of
         // the client features can replace or remove it.

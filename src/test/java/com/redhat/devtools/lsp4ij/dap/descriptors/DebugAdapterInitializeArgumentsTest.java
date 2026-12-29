@@ -25,4 +25,11 @@ public class DebugAdapterInitializeArgumentsTest extends BasePlatformTestCase {
 
         assertEquals(Boolean.TRUE, args.getSupportsArgsCanBeInterpretedByShell());
     }
+
+    public void testTheDebugAdapterGetsTheLanguageOfTheIDE() {
+        // #2948: English, as no language pack is installed, whatever the language of the operating system
+        var args = new DebugAdapterDescriptorTest.TestDescriptor().createInitializeRequestArguments(Map.of());
+
+        assertEquals("en", args.getLocale());
+    }
 }
