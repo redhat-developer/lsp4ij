@@ -1,0 +1,24 @@
+{
+  "id": "php-lsp",
+  "name": "PHP Language Server (php-lsp)",
+  "language": "PHP",
+  "type": "PHP LSP",
+  "description": "A PHP language server written in Rust, which needs no PHP installation",
+  "lastChanged": "0.31.3",
+  "programArgs": {
+    "default": "\"$USER_HOME$/.lsp4ij/lsp/php-lsp/php-lsp\"",
+    "windows": "\"$USER_HOME$/.lsp4ij/lsp/php-lsp/php-lsp.exe\""
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "PHP",
+        "patterns": [
+          "*.php"
+        ]
+      },
+      "languageId": "php"
+    }
+  ]
+}
