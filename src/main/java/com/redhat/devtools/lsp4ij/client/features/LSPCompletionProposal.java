@@ -600,7 +600,13 @@ public class LSPCompletionProposal extends LookupElement implements Pointer<LSPC
      * @return the response of the resolved LSP variable and null otherwise.
      */
     private @Nullable String getVariableValue(String variableName) {
-        return SnippetTemplateFactory.getVariableValue(variableName, getTextEditRange(), editor.getDocument(), file);
+        Range range = getTextEditRange();
+        if (range == null) {
+            // An item without a text edit is inserted at the caret (#2940)
+            Position caret = LSPIJUtils.toPosition(editor.getCaretModel().getOffset(), editor.getDocument());
+            range = new Range(caret, caret);
+        }
+        return SnippetTemplateFactory.getVariableValue(variableName, range, editor.getDocument(), file);
     }
 
     /**
