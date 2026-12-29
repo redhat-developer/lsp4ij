@@ -149,9 +149,10 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
     @Override
     protected @Nullable InstallQuestion getInstallQuestion() {
         var serverDefinition = getServerDefinition();
+        var project = getCommandsProject();
         var descriptor = getServerInstallerDescriptor();
         var server = serverDefinition instanceof CommandLineUpdater commandLineUpdater ? commandLineUpdater : null;
-        var question = InstallQuestion.of(descriptor, getServerName(), getProject(), server,
+        var question = InstallQuestion.of(descriptor, getServerName(), project, server,
                 serverDefinition != null
                         ? new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER,
                         serverDefinition.getId())
@@ -162,7 +163,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         // The server may be there, in a version of its runtime which mise or asdf don't set for the project (#2865)
         var context = createInstallerContext(InstallerContext.InstallerAction.CHECK, new EmptyProgressIndicator());
         return question.withVersionOffer(RuntimeVersionOffer.find(descriptor,
-                InstallQuestion.getProgram(server, getProject()), getProject(), context.getEnvironment(),
+                InstallQuestion.getProgram(server, project), project, context.getEnvironment(),
                 () -> isAskingToInstall() ? this::checkAgainIfAsking : null));
     }
 
@@ -228,7 +229,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
      */
     protected @NotNull InstallerContext createInstallerContext(@NotNull InstallerContext.InstallerAction action,
                                                                @NotNull ProgressIndicator indicator) {
-        var context = new InstallerContext(getProject(), action);
+        var context = new InstallerContext(getCommandsProject(), action);
         context.setProgressIndicator(indicator);
         context.setConsoleProviders(this::getConsoleProviders);
         // What the installation printed, from the notification which says how it ended, failed or not, as the Settings

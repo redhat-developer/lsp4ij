@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentProvider;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentTargets;
+import com.redhat.devtools.lsp4ij.installation.LanguageServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder;
@@ -163,6 +164,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     protected final boolean checkServerInstallation() {
         var serverInstaller = getServerInstaller();
         if (serverInstaller != null) {
+            if (serverInstaller instanceof LanguageServerInstallerBase installer) {
+                installer.setCommandsProject(getProject());
+            }
             var check = serverInstaller.checkInstallation();
             ServerInstallationStatus status;
             try {

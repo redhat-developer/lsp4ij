@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.util.ThreeState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -144,6 +145,33 @@ public class RuntimeVersionManagerTest {
                 ruby 3.4.1
                 ruby 4.0.9
                 """, "ruby"));
+    }
+
+    @Test
+    public void theVersionManagerSaysWhetherAVersionIsSet() {
+        assertEquals(ThreeState.YES, RuntimeVersionManager.MISE.saysNoVersion("[]\n", "ruby"));
+        assertEquals(ThreeState.NO, RuntimeVersionManager.MISE.saysNoVersion("""
+                [
+                  {
+                    "version": "3.3.0",
+                    "installed": false
+                  }
+                ]
+                """, "ruby"));
+        assertEquals(ThreeState.UNSURE, RuntimeVersionManager.MISE.saysNoVersion("", "ruby"));
+
+        // asdf before 0.16, and since, with a header
+        assertEquals(ThreeState.YES, RuntimeVersionManager.ASDF.saysNoVersion(
+                "ruby            ______          No version is set. Run \"asdf local ruby <version>\"\n", "ruby"));
+        assertEquals(ThreeState.YES, RuntimeVersionManager.ASDF.saysNoVersion("""
+                Name            Version         Source          Installed
+                ruby            ______          ______
+                """, "ruby"));
+        assertEquals(ThreeState.NO, RuntimeVersionManager.ASDF.saysNoVersion("""
+                Name            Version         Source                          Installed
+                ruby            3.3.0           /project/.tool-versions         false
+                """, "ruby"));
+        assertEquals(ThreeState.UNSURE, RuntimeVersionManager.ASDF.saysNoVersion("No such plugin: ruby\n", "ruby"));
     }
 
     @Test

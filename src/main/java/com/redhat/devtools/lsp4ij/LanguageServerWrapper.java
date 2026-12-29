@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.files.AbstractLSPFileListener;
 import com.redhat.devtools.lsp4ij.features.files.operations.FileOperationsManager;
 import com.redhat.devtools.lsp4ij.installation.DeclarativeLanguageServerInstaller;
+import com.redhat.devtools.lsp4ij.installation.LanguageServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
@@ -1264,6 +1265,9 @@ public class LanguageServerWrapper implements Disposable {
         if (errorNotification != null && !errorNotification.isExpired()) {
             // The notification which said that it isn't installed
             errorNotification.expire();
+        }
+        if (installer instanceof LanguageServerInstallerBase languageServerInstaller) {
+            languageServerInstaller.setCommandsProject(getProject());
         }
         installer.checkInstallation();
         return true;
@@ -4018,6 +4022,9 @@ public class LanguageServerWrapper implements Disposable {
                     .thenCompose((unused) -> {
                         // Reset the installer internal state before reinstallation
                         serverInstaller.reset();
+                        if (serverInstaller instanceof LanguageServerInstallerBase installer) {
+                            installer.setCommandsProject(getProject());
+                        }
 
                         // Perform the installation asynchronously
                         var checkInstallation = serverInstaller.checkInstallation(context);

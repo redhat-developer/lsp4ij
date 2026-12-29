@@ -22,7 +22,6 @@ import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
-import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -99,8 +98,9 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     private volatile @Nullable InstallQuestion pendingInstallQuestion;
 
     // Completes once the installation of installFuture asks whether to install the server, as a debug run, which ends
-    // then, waits for (#2866). Guarded by this installer
-    private @Nullable CompletableFuture<Void> installAsking;
+    // then, waits for (#2866): with the question, as pendingInstallQuestion is gone once it is answered. Guarded by
+    // this installer
+    private @Nullable CompletableFuture<@Nullable InstallQuestion> installAsking;
 
     /**
      * The number of changes of the settings which the check of the installation depends on, as the command of the
@@ -212,6 +212,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // while the task checks or installs, or while it asks whether to install the server
             this.installFuture = installFuture;
             expectQuestion(installFuture);
+            onInstallationCreated();
         }
         // Without the monitor of this installer, which the task takes at its start and at its end, as the one before it
         // which it may wait for does: the thread which starts a task can run it, or wait for its end, as in the tests
@@ -220,11 +221,19 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
+     * Called as a new installation is created, with the monitor of this installer, before its check. Does nothing by
+     * default.
+     */
+    @ApiStatus.Internal
+    protected void onInstallationCreated() {
+    }
+
+    /**
      * Has {@link #whenAsking} wait for the next question of the given installation, which is the one of this installer.
      * Called with the monitor of this installer.
      */
     private void expectQuestion(@NotNull CompletableFuture<ServerInstallationStatus> installFuture) {
-        var asking = new CompletableFuture<Void>();
+        var asking = new CompletableFuture<@Nullable InstallQuestion>();
         installAsking = asking;
         // An installation which ends without asking, as one which finds the server installed, lets go of what waits for
         // its question, as a debug run with its project
@@ -458,7 +467,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         updateStatus(ServerInstallationStatus.NOT_INSTALLED);
         var answer = question.ask(getProject());
         boolean withdrawn;
-        CompletableFuture<Void> asking = null;
+        CompletableFuture<@Nullable InstallQuestion> asking = null;
         synchronized (this) {
             // Under the monitor of a reset, which withdraws the question that it sees
             withdrawn = isWithdrawn(installFuture);
@@ -479,7 +488,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 : !isQuestionWanted() && withdrawQuestion();
         if (asking != null && !takenBack) {
             // Before the answer, which may be there already, so that what waits for the question hears of it first
-            asking.complete(null);
+            asking.complete(question);
         }
         answer.whenComplete((install, error) -> answered(answer, install, error, context, installFuture));
         if (asking != null && takenBack) {
@@ -767,15 +776,15 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
-     * Returns the offer to set the version of the runtime for the project (#2865) of the question which waits for its
-     * answer, or null if it has none, or no question waits.
+     * Returns true while the given question waits for its answer, as {@link #isAskingToInstall()} says it of any, and
+     * not once another one took its place, as after a change of the settings (#2924).
      *
-     * @return the offer to set the version of the runtime, or null.
+     * @param question the question, or null for one which was taken back.
+     * @return true while the given question waits for its answer.
      */
     @ApiStatus.Internal
-    public @Nullable RuntimeVersionOffer getVersionOffer() {
-        var question = pendingInstallQuestion;
-        return question != null ? question.versionOffer() : null;
+    public synchronized boolean isAsking(@Nullable InstallQuestion question) {
+        return question != null && question == pendingInstallQuestion && isAskingToInstall();
     }
 
     /**
@@ -786,17 +795,18 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * which isn't the one of this installer, as one which a reset withdrew.
      *
      * @param installation the installation, as {@link #checkInstallation()} gave it.
-     * @return a future which completes once the given installation asks whether to install the server.
+     * @return a future which completes once the given installation asks whether to install the server, with its
+     * question, also when the user answered it already, or with null if the question was taken back as it was asked.
      */
     @ApiStatus.Internal
-    public synchronized @NotNull CompletableFuture<Void> whenAsking(
+    public synchronized @NotNull CompletableFuture<@Nullable InstallQuestion> whenAsking(
             @NotNull CompletableFuture<ServerInstallationStatus> installation) {
         var asking = installAsking;
         // A copy, which its callers can't complete for the others
         if (installation == installFuture && asking != null) {
             return asking.copy();
         }
-        var withdrawn = new CompletableFuture<Void>();
+        var withdrawn = new CompletableFuture<@Nullable InstallQuestion>();
         withdrawn.cancel(false);
         return withdrawn;
     }

@@ -43,6 +43,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.dap.installation.DeclarativeDebugAdapterServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
+import com.redhat.devtools.lsp4ij.installation.InstallQuestion;
 import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
@@ -67,6 +68,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Debug runner that integrates with Debug Adapter Protocol (DAP).
@@ -197,12 +199,12 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // the EDT (#2866)
         var asked = new AtomicBoolean();
         var endedAtQuestion = new AtomicBoolean();
-        // The offer of the question to set the version of the runtime, which the installer forgets with its answer
+        // The offer of the question to set the version of the runtime
         var versionOffer = new AtomicReference<@Nullable RuntimeVersionOffer>();
         if (installer instanceof ServerInstallerBase installerBase) {
-            onQuestion(installerBase, installation, env.getProject(), () -> {
+            onQuestion(installerBase, installation, env.getProject(), question -> {
                 asked.set(true);
-                var offer = installerBase.getVersionOffer();
+                var offer = question != null ? question.versionOffer() : null;
                 // Not the one for another project, whose debug run asked first
                 versionOffer.set(offer != null && offer.isFor(env.getProject()) ? offer : null);
             }, () -> {
@@ -299,21 +301,22 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
     }
 
     /**
-     * Runs {@code whenAsked} once the given installation asks whether to install the debug adapter, before its answer,
-     * which ends the installation after Not now, and then {@code atQuestion}, on the event dispatch thread. Unless the
-     * user answered meanwhile: the debug run then waits for the installation, as without a question, or ends as after
-     * Not now. A question which goes meanwhile, as the user changed the settings, whose check then asks again if it
-     * fails (#2924), has the run wait for the next one.
+     * Gives {@code whenAsked} the question once the given installation asks whether to install the debug adapter,
+     * before this run hears of the end of the installation, as after Not now, and then runs {@code atQuestion} on the
+     * event dispatch thread. Unless the user answered meanwhile: the debug run then waits for the installation, as
+     * without a question, or ends as after Not now. The question is null if it was taken back as it was asked. A
+     * question which goes meanwhile, as the user changed the settings, whose check then asks again if it fails (#2924),
+     * has the run wait for the next one.
      */
     private static void onQuestion(@NotNull ServerInstallerBase installer,
                                    @NotNull CompletableFuture<ServerInstallationStatus> installation,
                                    @NotNull Project project,
-                                   @NotNull Runnable whenAsked,
+                                   @NotNull Consumer<@Nullable InstallQuestion> whenAsked,
                                    @NotNull Runnable atQuestion) {
-        installer.whenAsking(installation).thenRun(() -> {
-            whenAsked.run();
+        installer.whenAsking(installation).thenAccept(question -> {
+            whenAsked.accept(question);
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (installer.isAskingToInstall()) {
+                if (installer.isAsking(question)) {
                     atQuestion.run();
                 } else if (!installation.isDone()) {
                     onQuestion(installer, installation, project, whenAsked, atQuestion);

@@ -21,6 +21,8 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
+
 /**
  * Base class to install language server.
  */
@@ -28,6 +30,10 @@ public abstract class LanguageServerInstallerBase extends ServerInstallerBase im
 
     private final @Nullable LanguageServerDefinition serverDefinition;
     private @Nullable LSPClientFeatures clientFeatures;
+    // The project whose language server asked last, for an installer which the projects share, and the one of the
+    // installation, which it keeps while others ask (#2945)
+    private volatile @NotNull WeakReference<@Nullable Project> askingProject = new WeakReference<>(null);
+    private volatile @NotNull WeakReference<@Nullable Project> commandsProject = askingProject;
 
 
     public LanguageServerInstallerBase() {
@@ -212,5 +218,38 @@ public abstract class LanguageServerInstallerBase extends ServerInstallerBase im
     @Override
     public @Nullable Project getProject() {
         return clientFeatures != null ? clientFeatures.getProject() : null;
+    }
+
+    /**
+     * Sets the project whose language server asks for the installation, for an installer which the projects share, as
+     * the one of a user-defined language server: its commands without a {@code workingDir} run in the directory of the
+     * project, so that they get the tools which the project selects, as with mise or asdf (#2945). An installation
+     * which runs, or waits for the answer to its question, goes on in the project which it started in. The installer
+     * keeps the project weakly.
+     *
+     * @param project the project whose language server asks for the installation.
+     */
+    @ApiStatus.Internal
+    public void setCommandsProject(@NotNull Project project) {
+        askingProject = new WeakReference<>(project);
+    }
+
+    @ApiStatus.Internal
+    @Override
+    protected void onInstallationCreated() {
+        commandsProject = askingProject;
+    }
+
+    /**
+     * Returns the project in whose directory the commands of this installer run, which isn't the one of
+     * {@link #getProject()} for an installer which the projects share: the installed language server then starts in all
+     * of them.
+     *
+     * @return the project in whose directory the commands run, or null for none.
+     */
+    @ApiStatus.Internal
+    public @Nullable Project getCommandsProject() {
+        var project = getProject() != null ? getProject() : commandsProject.get();
+        return project != null && !project.isDisposed() ? project : null;
     }
 }

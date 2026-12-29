@@ -13,17 +13,24 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -35,21 +42,27 @@ import java.util.function.Supplier;
 @ApiStatus.Internal
 public final class RuntimeVersionOffer {
 
+    private final @NotNull CheckRuntimeTask checkRuntime;
     private final @NotNull String runtime;
     private final @NotNull String program;
     private final @NotNull CheckRuntimeTask.VersionFix fix;
-    private final @NotNull Project project;
+    // Weakly, as the installer, which the projects share, keeps its last question after its answer
+    private final @NotNull WeakReference<Project> project;
+    private final @NotNull String projectName;
     private final @NotNull Supplier<@Nullable Runnable> whenSet;
 
-    private RuntimeVersionOffer(@NotNull String runtime,
+    private RuntimeVersionOffer(@NotNull CheckRuntimeTask checkRuntime,
+                                @NotNull String runtime,
                                 @NotNull String program,
                                 @NotNull CheckRuntimeTask.VersionFix fix,
                                 @NotNull Project project,
                                 @NotNull Supplier<@Nullable Runnable> whenSet) {
+        this.checkRuntime = checkRuntime;
         this.runtime = runtime;
         this.program = program;
         this.fix = fix;
-        this.project = project;
+        this.project = new WeakReference<>(project);
+        this.projectName = project.getName();
         this.whenSet = whenSet;
     }
 
@@ -78,7 +91,8 @@ public final class RuntimeVersionOffer {
             if (task instanceof CheckRuntimeTask checkRuntime && checkRuntime.getRuntime() != null) {
                 var fix = checkRuntime.findVersionFixOfUnsetVersion(program, project, environment);
                 if (fix != null) {
-                    return new RuntimeVersionOffer(checkRuntime.getRuntime(), program, fix, project, whenSet);
+                    return new RuntimeVersionOffer(checkRuntime, checkRuntime.getRuntime(), program, fix, project,
+                            whenSet);
                 }
             }
         }
@@ -86,11 +100,19 @@ public final class RuntimeVersionOffer {
     }
 
     /**
+     * Returns the name of the project which this offer sets the version for: the question of a language server, whose
+     * installer the projects share, isn't asked in one of them, so that it goes on when that one closes.
+     */
+    public @NotNull String getProjectName() {
+        return projectName;
+    }
+
+    /**
      * Returns true if this offer sets the version for the given project, and false for another one, which shares the
      * installer of a debug adapter.
      */
     public boolean isFor(@NotNull Project project) {
-        return this.project == project;
+        return this.project.get() == project;
     }
 
     /**
@@ -113,7 +135,7 @@ public final class RuntimeVersionOffer {
      */
     public @NotNull String getNotSetMessage(@NotNull String serverName) {
         return LanguageServerBundle.message("server.installer.version.not.set", serverName, fix.manager().getId(),
-                runtime);
+                runtime, getProjectName());
     }
 
     /**
@@ -140,11 +162,41 @@ public final class RuntimeVersionOffer {
     }
 
     private void setVersion(@NotNull Supplier<@Nullable Runnable> whenSet) {
+        var project = this.project.get();
+        if (project == null || project.isDisposed()) {
+            goOn(whenSet);
+            return;
+        }
         new Task.Backgroundable(project, getActionText(), false) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                CheckRuntimeTask.setVersion(fix, runtime, whenSet, project);
+                switch (checkRuntime.setsNoVersion(program, project, fix.environment())) {
+                    case YES -> CheckRuntimeTask.setVersion(fix, runtime, whenSet, project);
+                    // The user set a version meanwhile, which stays
+                    case NO -> goOn(whenSet);
+                    case UNSURE -> notifyUnsure(project);
+                }
             }
         }.queue();
+    }
+
+    /**
+     * Says that the version isn't set, since it could replace one which the project sets. The question stays, as when
+     * the version can't be set.
+     */
+    private void notifyUnsure(@NotNull Project project) {
+        Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.unsure.title",
+                        runtime, fix.version())),
+                LanguageServerBundle.messageHtmlBody("server.installer.version.unsure.content", fix.commandText(),
+                        fix.manager().getId(), runtime),
+                NotificationType.ERROR), project);
+    }
+
+    private static void goOn(@NotNull Supplier<@Nullable Runnable> whenSet) {
+        var next = whenSet.get();
+        if (next != null) {
+            ApplicationManager.getApplication().invokeLater(next);
+        }
     }
 }
