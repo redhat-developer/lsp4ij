@@ -30,6 +30,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.ExecTask;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import org.jetbrains.annotations.ApiStatus;
@@ -57,11 +58,13 @@ import java.util.stream.Collectors;
  * @param commands   the commands of the {@code exec} tasks of the {@code run} of the installer, with their macros, such
  *                   as {@code $USER_HOME$}, and {@code ${server.command.program}} expanded.
  * @param settings   the settings of the server, which Edit Server opens, or null for a question without that action.
+ * @param versionOffer the offer to set the version of the runtime for the project, if that is what is missing, or null.
  */
 @ApiStatus.Internal
 public record InstallQuestion(@NotNull String serverName,
                               @NotNull List<String> commands,
-                              @Nullable ServerSettingsPage settings) {
+                              @Nullable ServerSettingsPage settings,
+                              @Nullable RuntimeVersionOffer versionOffer) {
 
     /**
      * The page of a language server or of a debug adapter in the settings.
@@ -107,6 +110,22 @@ public record InstallQuestion(@NotNull String serverName,
         commands = List.copyOf(commands);
     }
 
+    public InstallQuestion(@NotNull String serverName,
+                           @NotNull List<String> commands,
+                           @Nullable ServerSettingsPage settings) {
+        this(serverName, commands, settings, null);
+    }
+
+    /**
+     * Returns this question with the given offer to set the version of the runtime, which comes first (#2865).
+     *
+     * @param offer the offer, or null for none.
+     * @return the question with the offer.
+     */
+    public @NotNull InstallQuestion withVersionOffer(@Nullable RuntimeVersionOffer offer) {
+        return new InstallQuestion(serverName, commands, settings, offer);
+    }
+
     /**
      * Returns the question to ask before the given installer installs its server by itself, if it installs it into the
      * user's environment outside LSP4IJ, as its {@code "scope": "global"} says, and null otherwise.
@@ -132,6 +151,18 @@ public record InstallQuestion(@NotNull String serverName,
         List<String> commands = new ArrayList<>();
         collectCommands(descriptor.getRun(), project, serverCommand.isEmpty() ? null : serverCommand.get(0), commands);
         return new InstallQuestion(serverName.isBlank() ? descriptor.getName() : serverName, commands, settings);
+    }
+
+    /**
+     * Returns the program of the command of the given server, with its macros expanded, or null if it has none.
+     */
+    public static @Nullable String getProgram(@NotNull CommandLineUpdater server, @Nullable Project project) {
+        String commandLine = server.getCommandLine();
+        if (commandLine == null) {
+            return null;
+        }
+        var command = CommandUtils.createCommands(CommandUtils.resolveCommandLine(commandLine, project));
+        return command.isEmpty() ? null : command.get(0);
     }
 
     /**
@@ -186,7 +217,8 @@ public record InstallQuestion(@NotNull String serverName,
      * @return the title of the notification which asks this question.
      */
     public @NotNull String getTitle() {
-        return LanguageServerBundle.message("server.installer.global.question.title", serverName);
+        return LanguageServerBundle.message(versionOffer != null
+                ? "server.installer.version.not.set.title" : "server.installer.global.question.title", serverName);
     }
 
     /**
@@ -196,6 +228,13 @@ public record InstallQuestion(@NotNull String serverName,
      * @return the content of the notification which asks this question.
      */
     public @NotNull String getContent() {
+        return versionOffer != null
+                ? versionOffer.getContent() + "<br>"
+                + LanguageServerBundle.message("server.installer.version.not.set.install", getInstallContent())
+                : getInstallContent();
+    }
+
+    private @NotNull String getInstallContent() {
         if (commands.isEmpty()) {
             return LanguageServerBundle.message("server.installer.global.question.content.without.command");
         }
@@ -244,6 +283,11 @@ public record InstallQuestion(@NotNull String serverName,
                         NotificationType.INFORMATION);
                 // Not expiring actions: an expiring one expires the notification before it runs, and its expiry would
                 // answer Not now first. The answer expires the notification
+                if (question.versionOffer() != null) {
+                    // The question stays until the version is set, and the check, which runs again then, takes it back
+                    notification.addAction(NotificationAction.createSimple(question.versionOffer().getActionText(),
+                            question.versionOffer()::setVersion));
+                }
                 notification.addAction(NotificationAction.createSimple(
                         LanguageServerBundle.message("server.installer.global.question.install"),
                         () -> answer.complete(true)));

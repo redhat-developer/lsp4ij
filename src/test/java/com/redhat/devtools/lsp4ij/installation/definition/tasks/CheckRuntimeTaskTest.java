@@ -554,7 +554,7 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
                 EnvironmentUtil.getEnvironmentMap());
         var startedAgain = new AtomicBoolean();
 
-        assertFalse(CheckRuntimeTask.setVersion(fix, "FakeRuntime", () -> startedAgain.set(true), getProject()));
+        assertFalse(CheckRuntimeTask.setVersion(fix, "FakeRuntime", () -> () -> startedAgain.set(true), getProject()));
 
         PlatformTestUtil.waitWithEventsDispatching("a notification says why the version isn't set", () -> notifications
                 .stream().anyMatch(n -> "FakeRuntime 1.10.0 isn&#39;t set for the project".equals(n.getTitle())
@@ -614,7 +614,7 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertNotNull(fix);
         assertEquals(manager, fix.manager());
         assertEquals("1.10.0", fix.version());
-        assertTrue(CheckRuntimeTask.setVersion(fix, "FakeRuntime", context.getStartAgain(), getProject()));
+        assertTrue(CheckRuntimeTask.setVersion(fix, "FakeRuntime", context::getStartAgain, getProject()));
 
         String written = Files.readString(projectDir.resolve(writtenFile)).strip();
         // A batch file of Windows gets an argument with an @ in quotes, which the real mise.exe doesn't see

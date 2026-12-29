@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -196,11 +197,18 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
         // the EDT (#2866)
         var asked = new AtomicBoolean();
         var endedAtQuestion = new AtomicBoolean();
+        // The offer of the question to set the version of the runtime, which the installer forgets with its answer
+        var versionOffer = new AtomicReference<@Nullable RuntimeVersionOffer>();
         if (installer instanceof ServerInstallerBase installerBase) {
-            onQuestion(installerBase, installation, env.getProject(), () -> asked.set(true), () -> {
+            onQuestion(installerBase, installation, env.getProject(), () -> {
+                asked.set(true);
+                var offer = installerBase.getVersionOffer();
+                // Not the one for another project, whose debug run asked first
+                versionOffer.set(offer != null && offer.isFor(env.getProject()) ? offer : null);
+            }, () -> {
                 if (!promise.isDone()) {
                     endedAtQuestion.set(true);
-                    endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                    endAtQuestion(env, dapState, installerBase, installation, versionOffer.get(), console, promise);
                 }
             });
         }
@@ -217,7 +225,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                     && installer instanceof ServerInstallerBase installerBase) {
                                 // Not now came before this run ended at the question: it ends as it does after Not now
                                 // which comes after, without a balloon, and with the link which asks again (#2866)
-                                endAtQuestion(env, dapState, installerBase, installation, console, promise);
+                                endAtQuestion(env, dapState, installerBase, installation, versionOffer.get(),
+                                        console, promise);
                                 endedAfterQuestion(env, console, cause);
                                 return;
                             }
@@ -324,12 +333,26 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                                       @NotNull DAPCommandLineState dapState,
                                       @NotNull ServerInstallerBase installer,
                                       @NotNull CompletableFuture<ServerInstallationStatus> installation,
+                                      @Nullable RuntimeVersionOffer versionOffer,
                                       @NotNull ConsoleView console,
                                       @NotNull AsyncPromise<RunContentDescriptor> promise) {
-        String serverName = dapState.getServerName();
-        String message = DAPBundle.message("dap.installer.question.asked",
-                serverName != null ? serverName : env.getRunProfile().getName());
+        String serverName = dapState.getServerName() != null ? dapState.getServerName() : env.getRunProfile().getName();
+        String message = versionOffer != null
+                ? DAPBundle.message("dap.installer.question.version.not.set", versionOffer.getNotSetMessage(serverName))
+                : DAPBundle.message("dap.installer.question.asked", serverName);
         console.print("❌ " + message + " ", ConsoleViewContentType.ERROR_OUTPUT);
+        if (versionOffer != null) {
+            // The check runs again once the version is set, and its end starts the configuration again (#2865)
+            console.printHyperlink(versionOffer.getActionText(), project -> {
+                if (installation.isDone()) {
+                    // After Not now, no question waits anymore
+                    versionOffer.setVersion(() -> ExecutionUtil.restart(env));
+                } else {
+                    versionOffer.setVersion();
+                }
+            });
+            console.print(" ", ConsoleViewContentType.NORMAL_OUTPUT);
+        }
         console.printHyperlink(DAPBundle.message("dap.installer.question.install"), project -> {
             if (installation.isDone()) {
                 // Not now, or installed meanwhile: a new run, which asks again, or starts the debug session

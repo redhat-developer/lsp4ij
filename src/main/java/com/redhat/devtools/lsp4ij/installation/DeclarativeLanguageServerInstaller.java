@@ -13,11 +13,13 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -147,12 +149,21 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
     @Override
     protected @Nullable InstallQuestion getInstallQuestion() {
         var serverDefinition = getServerDefinition();
-        return InstallQuestion.of(getServerInstallerDescriptor(), getServerName(), getProject(),
-                serverDefinition instanceof CommandLineUpdater server ? server : null,
+        var descriptor = getServerInstallerDescriptor();
+        var server = serverDefinition instanceof CommandLineUpdater commandLineUpdater ? commandLineUpdater : null;
+        var question = InstallQuestion.of(descriptor, getServerName(), getProject(), server,
                 serverDefinition != null
                         ? new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER,
                         serverDefinition.getId())
                         : null);
+        if (question == null || server == null) {
+            return question;
+        }
+        // The server may be there, in a version of its runtime which mise or asdf don't set for the project (#2865)
+        var context = createInstallerContext(InstallerContext.InstallerAction.CHECK, new EmptyProgressIndicator());
+        return question.withVersionOffer(RuntimeVersionOffer.find(descriptor,
+                InstallQuestion.getProgram(server, getProject()), getProject(), context.getEnvironment(),
+                () -> isAskingToInstall() ? this::checkAgainIfAsking : null));
     }
 
     /**
