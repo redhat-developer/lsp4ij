@@ -22,6 +22,7 @@ import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -502,8 +503,11 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             boolean installNow = error == null && Boolean.TRUE.equals(install);
             // Not now, or a dismissal of the question, which ended without an error. Its message comes from a hook,
             // which runs without the monitor of this installer
+            var question = pendingInstallQuestion;
             var notInstalled = error == null && !installNow
-                    ? new ServerNotInstalledException(getNotInstalledMessage())
+                    ? new ServerNotInstalledException(question != null && question.versionOffer() != null
+                    ? question.versionOffer().getHowToSetMessage(question.serverName())
+                    : getNotInstalledMessage())
                     : null;
             synchronized (this) {
                 forgetQuestion(answer);
@@ -760,6 +764,18 @@ public abstract class ServerInstallerBase implements ServerInstaller {
         var answer = pendingQuestion;
         // Not once it has its answer, which the installation goes on with, or is taken back, while that is handled
         return answer != null && !answer.isDone();
+    }
+
+    /**
+     * Returns the offer to set the version of the runtime for the project (#2865) of the question which waits for its
+     * answer, or null if it has none, or no question waits.
+     *
+     * @return the offer to set the version of the runtime, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable RuntimeVersionOffer getVersionOffer() {
+        var question = pendingInstallQuestion;
+        return question != null ? question.versionOffer() : null;
     }
 
     /**

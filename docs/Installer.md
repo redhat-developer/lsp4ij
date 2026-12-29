@@ -347,6 +347,14 @@ with it: the language server then starts, as does the debug configuration whose 
 with the commands of the installer as it is now. The question goes when you disable the server in all open projects, or
 remove it (since LSP4IJ 0.31.3).
 
+The `check` of a debug adapter can fail although it is installed: with mise or asdf, the program of its command can be a
+shim, which runs only where a version of its runtime is set. When the project sets none, the question says that the debug
+adapter doesn't run in this project, and has another action first, as *Set Ruby 4.0.9 for This Project*. It sets the
+version which the shim names, one which has the debug adapter, as the action of a [checkRuntime](#task-checkruntime)
+does, and LSP4IJ then checks the debug adapter again. A version which the project sets already is never replaced. The
+`versionManagers` of the `checkRuntime` in the `start` of the installer name the runtime for mise and asdf; without one,
+the question stays as it is (since LSP4IJ 0.31.3).
+
 A debug run doesn't wait for the answer: it ends as LSP4IJ asks, and its console says *Ruby Debug isn't installed, so
 the debug session doesn't start.*, with the link *Install and debug again*, which installs the debug adapter as
 *Install* does. Once *Install*, in the notification or the console, installed the debug adapter, LSP4IJ starts the

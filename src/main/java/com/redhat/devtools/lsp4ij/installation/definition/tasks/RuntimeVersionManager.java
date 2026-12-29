@@ -58,6 +58,9 @@ enum RuntimeVersionManager {
     // How long a command of the version manager may run, as one which lists the installed versions
     private static final int TIMEOUT_MILLIS = 30_000;
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)");
+    // How a shim fails in a directory which sets no version of its tool, as mise's "No version is set for shim: rdbg"
+    // and asdf's "No version is set for command rdbg"
+    private static final String NO_VERSION_SET = "No version is set for ";
 
     private final @NotNull String id;
     private final @NotNull String dataDirName;
@@ -147,14 +150,17 @@ enum RuntimeVersionManager {
                 Path path = Path.of(program);
                 return Files.isRegularFile(path) ? path : null;
             }
-            List<String> names = new ArrayList<>(List.of(program));
+            List<String> names = new ArrayList<>();
             if (SystemInfo.isWindows) {
+                // Before the program itself, which can be a script for Git Bash next to the one which Windows runs, as
+                // a shim of mise
                 String pathExt = Objects.requireNonNullElse(CommandUtils.getVariable(environment, "PATHEXT"),
                         ".COM;.EXE;.BAT;.CMD");
                 Arrays.stream(pathExt.split(";"))
                         .filter(extension -> !extension.isBlank())
                         .forEach(extension -> names.add(program + extension.toLowerCase()));
             }
+            names.add(program);
             // As Path on Windows, whose environment of a process keeps the case of the name of a variable
             String path = CommandUtils.getVariable(environment, "PATH");
             if (path == null) {
@@ -224,6 +230,55 @@ enum RuntimeVersionManager {
             return List.of();
         }
         return this == MISE ? parseMiseVersions(output.getStdout(), tool) : parseAsdfVersions(output.getStdout());
+    }
+
+    /**
+     * Returns true if the given directory sets no version of the given tool, as this version manager says, and false if
+     * it sets one, or if the version manager can't say it. The error of a shim doesn't tell it: a shim of asdf, and of
+     * mise before October 2026, says that no version is set also when the one which is set doesn't have its program, so
+     * that another version would replace the one of the project (#2865).
+     *
+     * @param executable  the program of this version manager.
+     * @param tool        the name of the tool for this version manager.
+     * @param directory   the directory where the command runs.
+     * @param environment the environment of the command.
+     * @return true if the directory sets no version of the tool.
+     */
+    boolean setsNoVersion(@NotNull Path executable,
+                          @NotNull String tool,
+                          @NotNull Path directory,
+                          @NotNull Map<String, String> environment) {
+        var output = run(this == MISE
+                        ? List.of(executable.toString(), "ls", "--current", "--json", tool)
+                        : List.of(executable.toString(), "current", tool),
+                directory, environment);
+        if (output == null || output.isTimeout()) {
+            return false;
+        }
+        return this == MISE
+                ? output.getExitCode() == 0 && "[]".equals(output.getStdout().replaceAll("\\s", ""))
+                // Its version and its source, in the columns of a tool without a version
+                : output.getStdout().contains("______");
+    }
+
+    /**
+     * Returns the version of the given tool which the given output of a shim of this version manager names, as one
+     * which has the program of the shim, when the shim says that no version is set, or null if it names none or failed
+     * for another reason (#2865). mise names it in the command which sets it, as {@code mise use -g ruby@4.0.9}, and
+     * asdf in a line, as {@code ruby 4.0.9}. Whether the directory sets none is what {@link #setsNoVersion} says.
+     *
+     * @param output the output of the shim which failed.
+     * @param tool   the name of the tool for this version manager.
+     * @return the newest version which the output names, or null.
+     */
+    @Nullable String versionToSet(@NotNull String output, @NotNull String tool) {
+        if (!output.contains(NO_VERSION_SET)) {
+            return null;
+        }
+        var version = Pattern.compile(this == MISE
+                ? "mise use -g " + Pattern.quote(tool) + "@([^`\\s]+)"
+                : "(?m)^" + Pattern.quote(tool) + " (\\S+)\\s*$");
+        return newest(version.matcher(output).results().map(named -> named.group(1)).toList());
     }
 
     /**

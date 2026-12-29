@@ -19,6 +19,7 @@ import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.filters.Filter;
+import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
 import com.intellij.execution.filters.HyperlinkInfo;
 import com.intellij.execution.filters.TextConsoleBuilder;
 import com.intellij.execution.filters.TextConsoleBuilderFactory;
@@ -31,9 +32,12 @@ import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
@@ -52,6 +56,9 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -362,6 +369,79 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
                 false, command, false, false, false, false, false, false, false, false, false, installer));
     }
 
+    public void testTheLinkWhichSetsTheVersionOfTheRuntimeStartsTheConfigurationAgain() throws Throwable {
+        assertTheLinkSetsTheVersionAndStartsTheConfigurationAgain(false);
+    }
+
+    public void testNotNowBeforeTheRunEndsKeepsTheLinkWhichSetsTheVersionOfTheRuntime() throws Throwable {
+        answerAtOnce = false;
+        assertTheLinkSetsTheVersionAndStartsTheConfigurationAgain(false);
+    }
+
+    public void testAfterNotNowTheLinkSetsTheVersionOfTheRuntimeToo() throws Throwable {
+        assertTheLinkSetsTheVersionAndStartsTheConfigurationAgain(true);
+    }
+
+    private void assertTheLinkSetsTheVersionAndStartsTheConfigurationAgain(boolean afterNotNow) throws Throwable {
+        if (SystemInfo.isWindows || PathEnvironmentVariableUtil.findInPath("mise") != null) {
+            // The mise in the home of the user is a mise.exe on Windows, which no script can be, and a real one of the
+            // PATH comes first, which must not set a version. InstallQuestionVersionOfferTest has the rest of it
+            return;
+        }
+        Path home = getTempDir().createDir();
+        var directory = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(getTempDir().createDir());
+        assertNotNull(directory);
+        PsiTestUtil.addContentRoot(getModule(), directory);
+        // The debug adapter is a shim of mise, which runs once a version is set for the project
+        script(home.resolve(".local/bin/mise"), "[ \"$1\" = ls ] && echo '[]' || echo \"$@\" > version-is-set.txt");
+        Path shim = script(home.resolve(".local/share/mise/shims/fake-dap"), """
+                [ -f version-is-set.txt ] && exit 0
+                echo 'mise ERROR No version is set for shim: fake-dap. Run `mise use -g ruby@4.0.9` to set a default' >&2
+                exit 1""");
+        debugAdapter.setCommandLine("\"" + shim + "\"");
+        debugAdapter.setInstallerConfiguration("""
+                {
+                  "name": "%s",
+                  "scope": "global",
+                  "check": {"exec": {"name": "check", "command": "\\"${server.command.program}\\" --version"}},
+                  "run": {"%s": {"name": "run"}},
+                  "start": {"checkRuntime": {
+                    "name": "Ruby runs", "runtime": "Ruby", "program": "true", "command": "true",
+                    "versionManagers": {"mise": "ruby"},
+                    "onSuccess": {"%s": {"name": "start"}}
+                  }}
+                }""".formatted(NAME, TASK, TASK));
+        PlatformTestUtil.withSystemProperty("user.home", home.toString(), () -> inBackground(() -> {
+            debug();
+            endsAtTheQuestion(answerAtOnce != null, DAPBundle.message("dap.installer.question.version.not.set",
+                    NAME + " doesn't run in this project: mise has no Ruby version set for it.")
+                    + " Set Ruby 4.0.9 for This Project " + DAPBundle.message("dap.installer.question.install"));
+
+            if (afterNotNow) {
+                questions.get(0).complete(false);
+                PlatformTestUtil.waitWithEventsDispatching("Not now ends the installation", () -> !isInstalling(),
+                        BOUND_SECONDS);
+            }
+
+            link("Set Ruby 4.0.9 for This Project").navigate(getProject());
+
+            PlatformTestUtil.waitWithEventsDispatching(
+                    () -> "The configuration starts again, and gets to the start of the debug session: " + runs,
+                    () -> scheduled.size() == 2 && runs.contains("start"), BOUND_SECONDS);
+            assertEquals("Nothing is installed", List.of("start"), runs);
+            assertSize(1, questions);
+            String set = Files.readString(directory.toNioPath().resolve("version-is-set.txt"));
+            assertTrue(set, set.contains("use ruby@4.0.9"));
+        }));
+    }
+
+    private static @NotNull Path script(@NotNull Path file, @NotNull String body) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "#!/bin/sh\n" + body + "\n");
+        assertTrue(file.toFile().setExecutable(true));
+        return file;
+    }
+
     public void testNotNowAfterTheRunEndedShowsNoBalloonAndTheLinkAsksAgain() throws Throwable {
         inBackground(() -> {
             debug();
@@ -480,17 +560,20 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
      * session doesn't start, with the link, and IntelliJ shows no balloon of its own.
      */
     private void endsAtTheQuestion() {
+        endsAtTheQuestion(false, DAPBundle.message("dap.installer.question.asked", NAME) + " "
+                + DAPBundle.message("dap.installer.question.install"));
+    }
+
+    private void endsAtTheQuestion(boolean answered, @NotNull String message) {
         PlatformTestUtil.waitWithEventsDispatching("The run ends while the question waits",
                 () -> questions.size() == 1 && notStartedCauses.size() == 1, BOUND_SECONDS);
-        assertFalse("The question waits for the answer", questions.get(0).isDone());
+        assertEquals("The question waits for the answer, unless it has one", answered, questions.get(0).isDone());
         assertSize(1, scheduled);
         var cause = notStartedCauses.get(0);
         assertInstanceOf(cause, CantRunException.CustomProcessedCantRunException.class);
         assertInstanceOf(cause.getCause(), ServerNotInstalledException.class);
-        String ended = "❌ " + DAPBundle.message("dap.installer.question.asked", NAME) + " "
-                + DAPBundle.message("dap.installer.question.install");
         PlatformTestUtil.waitWithEventsDispatching(() -> "The console says why, with the link, not:\n"
-                + getRunConsoleText(), () -> getRunConsoleText().contains(ended), BOUND_SECONDS);
+                + getRunConsoleText(), () -> getRunConsoleText().contains("❌ " + message), BOUND_SECONDS);
     }
 
     /**
@@ -548,7 +631,10 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
      * Returns the link of the console of the first run, which says that the debug session doesn't start.
      */
     private @NotNull HyperlinkInfo link() {
-        String text = DAPBundle.message("dap.installer.question.install");
+        return link(DAPBundle.message("dap.installer.question.install"));
+    }
+
+    private @NotNull HyperlinkInfo link(@NotNull String text) {
         for (var console : consoles) {
             if (console instanceof ConsoleViewImpl consoleView) {
                 String consoleText = text(consoleView);

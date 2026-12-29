@@ -81,6 +81,16 @@ public class RuntimeVersionManagerTest {
     }
 
     @Test
+    public void aProgramOfWindowsComesBeforeTheScriptForGitBashNextToIt() throws IOException {
+        if (SystemInfo.isWindows) {
+            // As the shims of mise without its mise-shim.exe
+            Files.createFile(home.resolve("rdbg"));
+            Path program = Files.createFile(home.resolve("rdbg.cmd"));
+            assertEquals(program, RuntimeVersionManager.findProgram("rdbg", Map.of("PATH", home.toString())));
+        }
+    }
+
+    @Test
     public void theNameOfThePathIsTheOneOfTheOsWhichWindowsSpellsPath() throws IOException {
         // The environment of a process on Windows keeps the case of the name of a variable, as Path
         Path bin = Files.createDirectories(home.resolve("bin"));
@@ -114,6 +124,40 @@ public class RuntimeVersionManagerTest {
         // asdf-java names a version after its distribution
         assertEquals(List.of("openjdk-17", "temurin-21.0.1+12.0.LTS"),
                 RuntimeVersionManager.parseAsdfVersions("  openjdk-17\n *temurin-21.0.1+12.0.LTS\n  system\n"));
+    }
+
+    @Test
+    public void aShimWithoutASetVersionNamesTheVersionToSet() {
+        // As mise 2026.12 says it, in one line, and as it did before, in one line per version
+        assertEquals("4.0.9", RuntimeVersionManager.MISE.versionToSet("mise ERROR No version is set for shim: rdbg. "
+                + "Run `mise use -g ruby@4.0.9` to set a default, or `mise x ruby@4.0.9 -- rdbg` to run it once.",
+                "ruby"));
+        assertEquals("4.0.9", RuntimeVersionManager.MISE.versionToSet("""
+                mise ERROR No version is set for shim: rdbg
+                Set a global default version with one of the following:
+                mise use -g ruby@3.4.1
+                mise use -g ruby@4.0.9
+                """, "ruby"));
+        assertEquals("4.0.9", RuntimeVersionManager.ASDF.versionToSet("""
+                No version is set for command rdbg
+                Consider adding one of the following versions in your config file at /project/.tool-versions
+                ruby 3.4.1
+                ruby 4.0.9
+                """, "ruby"));
+    }
+
+    @Test
+    public void aShimWhichFailsForAnotherReasonNamesNoVersionToSet() {
+        // A version is set, which doesn't have the program: to install it is right then
+        assertNull(RuntimeVersionManager.MISE.versionToSet("mise ERROR rdbg is not provided by ruby@4.0.9", "ruby"));
+        // No version is installed, or only one of another tool
+        assertNull(RuntimeVersionManager.MISE.versionToSet("mise ERROR No version is set for shim: rdbg", "ruby"));
+        assertNull(RuntimeVersionManager.MISE.versionToSet(
+                "No version is set for shim: rg. Run `mise use -g ripgrep@14.1.0` to set a default", "ruby"));
+        assertNull(RuntimeVersionManager.ASDF.versionToSet("""
+                No preset version installed for command rdbg
+                asdf install ruby 4.0.9
+                """, "ruby"));
     }
 
     @Test
