@@ -45,7 +45,8 @@ those which it shows, and a hint below them of the selected one:
   runs or debugs, see [Working directory and file](#working-directory-and-file).
 - `DAP parameters`, under `Debug`: the DAP parameters which the client sends, with `Edit DAP parameters`, which gives
   the run configuration its own copy of them, see [DAP parameters](#dap-parameters).
-- `Trace`, under `Debug`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
+- `Trace`, under `Debug`: whether the `DAP Trace` tab shows the DAP messages, see
+  [DAP server traces](#dap-server-traces).
 - `Allow multiple instances`, under `Operating System`, and, under `Before Launch`,
   `Open run/debug tool window when started`, `Focus run/debug tool window when started`,
   `Show the run/debug configuration settings before start` and `Add before launch task`: the platform's options, as
@@ -475,14 +476,19 @@ edb, netcoredbg and perl-dap do. For these, check `Start the debug adapter, and 
 attach then starts the `Command` of the `Server` tab of the debug adapter, connects to it as a launch does, and sends it
 the attach request, with what the debug adapter attaches to, such as a process id or a node. The `Address` and the
 `Port` don't apply then. Stopping the session ends the debug adapter's process. For an adapter process started by
-LSP4IJ, Stop first waits for its DAP `terminate` or `disconnect` request to finish. A refused or unanswered end
-request is reported as an error, once the adapter answered `initialize`; an adapter which closes its connection
-instead ends the session normally. An adapter which talks DAP over a socket, as with `${port}`, is then ended at once,
-as it doesn't read its standard input. An adapter which talks DAP over its standard input and output gets EOF on its
-input, and has up to ten seconds to exit. If it still does not exit, the console explicitly reports that its process
-tree is being forcibly terminated. This happens at the latest 16 seconds after Stop, also when the adapter no longer
-reads its input. The UI remains responsive during these waits; repeated Stop requests share the same shutdown. An
-attach to an already running DAP server closes only that connection, without owning or killing the server process.
+LSP4IJ, Stop, or Cancel while the session still starts, first waits up to five seconds for its DAP `terminate` or
+`disconnect` request to finish, so that the adapter can clean up a start which it has to interrupt. A refused or
+unanswered end request is reported as an error, once the adapter answered `initialize`; an adapter which closes its
+connection instead ends the session normally. An adapter which talks DAP over a socket, as with `${port}`, is then
+ended at once, as it doesn't read its standard input. An adapter which talks DAP over its standard input and output
+gets EOF on its input, and has up to ten seconds to exit. If it still does not exit, the console explicitly reports
+that its process tree is being forcibly terminated. This happens at the latest 16 seconds after Stop, also when the
+adapter no longer reads its input. A program which was already running when the adapter started, and which the adapter
+attached to, isn't terminated with it, also when macOS shows it below the adapter's debugger. The UI remains
+responsive during these waits; repeated Stop requests share the same shutdown. When the IDE exits, or the tab of the
+session is closed, while the session runs, both `Terminate` and `Disconnect` of the dialog end it in this way, and the
+IDE waits for it. An attach to an already running DAP server closes only that connection, without owning or killing the
+server process.
 LSP4IJ disconnects without asking the adapter to terminate the program it attached to. The templates of these debug adapters check it, with
 `"attach": {"startServer": true}` (see [Template descriptor](#template-descriptor)), and a run configuration takes it
 from its debug adapter when you choose the debug adapter: it is the run configuration's own setting then, which you can
@@ -1295,7 +1301,7 @@ program's standard output and error:
   that talks over a socket keeps its standard output in the console. A DAP server that talks over its process's
   standard input and output, as debugpy's adapter does, writes the DAP messages there, which only the DAP client reads:
   once the client talks to it, its standard output isn't shown, whatever the `Trace` setting, as in VS Code. The DAP
-  messages show only in the [traces](#dap-server-traces).
+  messages show only in the [`DAP Trace` tab](#dap-server-traces).
 
 ## Debugged process
 
@@ -1435,13 +1441,22 @@ Click on right button open existing / new DAP run configuration:
 
 ## DAP server traces
 
-If you wish to show DAP request/response traces when you will debug:
+A debug session can show the DAP messages which LSP4IJ and the DAP server send each other, in a tab of their own,
+`DAP Trace`, apart from the output of the program in the `Console`:
 
-![Show DAP traces](./images/vscode-js-debug/traces_in_console.png)
+![The DAP Trace tab of a debug session](./images/DAP_trace_tab.png)
 
-you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
+To get the tab, add `Trace` with `Modify options` in the run configuration, and select a level:
+
+- `messages` shows a line for each message, with its time and its name;
+- `verbose` shows the content of each message too, folded under this line. `Collapse/Expand All`, in the toolbar of the
+  tab, unfolds all of them.
 
 ![Set verbose traces](./images/vscode-js-debug/set_traces.png)
+
+The error of a request which failed shows in red below its response. The tab has the messages from the first one on, and
+keeps them when the session ends. As in each console of the IDE, the oldest ones go once there are more than 1 MB of
+them, which `Override console cycle buffer size` changes, in `Settings | Editor | General | Console`.
 
 ## Templates
 

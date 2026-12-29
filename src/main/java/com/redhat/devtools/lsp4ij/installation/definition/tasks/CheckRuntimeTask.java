@@ -22,6 +22,8 @@ import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.util.ThreeState;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
@@ -37,6 +39,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Checks that a runtime which the server needs runs, as {@code node --version} for a server that {@code node} runs
@@ -281,8 +284,15 @@ public class CheckRuntimeTask extends InstallerTask {
         return message.toString();
     }
 
-    private static @NotNull String getSetVersionText(@NotNull String runtimeName, @NotNull VersionFix fix) {
-        return "Set " + runtimeName + " " + fix.version() + " for This Project";
+    static @NotNull String getSetVersionText(@NotNull String runtimeName, @NotNull VersionFix fix) {
+        return LanguageServerBundle.message("server.installer.version.set.action", runtimeName, fix.version());
+    }
+
+    /**
+     * Returns the name of the runtime, as {@code Ruby}, or null if the task doesn't name it.
+     */
+    @Nullable String getRuntime() {
+        return runtime;
     }
 
     /**
@@ -296,6 +306,72 @@ public class CheckRuntimeTask extends InstallerTask {
                                         @Nullable Path directory,
                                         @NotNull Project project,
                                         @NotNull Map<String, String> environment) {
+        var shim = findShim(program, directory, project, environment);
+        if (shim == null) {
+            return null;
+        }
+        var installed = shim.manager().installedVersions(shim.executable(), shim.tool(), shim.projectDir(),
+                environment);
+        return createVersionFix(shim, RuntimeVersionManager.newest(installed), environment);
+    }
+
+    /**
+     * Returns the version of the tool which a version manager can set for the project, so that the given program, as
+     * the {@code rdbg} of the Ruby of mise, runs there, or null (#2865): the program must be a shim as for
+     * {@link #findVersionFix}, which fails since the project sets no version, and the version is one which has the
+     * program, as the shim says.
+     */
+    @Nullable VersionFix findVersionFixOfUnsetVersion(@NotNull String program,
+                                                      @NotNull Project project,
+                                                      @NotNull Map<String, String> environment) {
+        var shim = findShim(program, null, project, environment);
+        if (shim == null) {
+            return null;
+        }
+        var output = RuntimeVersionManager.run(List.of(shim.program().toString(), "--version"), shim.projectDir(),
+                environment);
+        if (output == null || output.isTimeout() || output.getExitCode() == 0) {
+            return null;
+        }
+        String version = shim.manager().versionToSet(output.getStderr() + "\n" + output.getStdout(), shim.tool());
+        return version != null
+                && shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(), environment)
+                == ThreeState.YES ? createVersionFix(shim, version, environment) : null;
+    }
+
+    /**
+     * Returns whether the project sets no version of the tool, as the version manager says whose shim the given program
+     * is, before a version is set, which must not replace the one that the user set meanwhile (#2865): unsure if the
+     * version manager doesn't say it, or if the program is no shim anymore.
+     */
+    @NotNull ThreeState setsNoVersion(@NotNull String program,
+                          @NotNull Project project,
+                          @NotNull Map<String, String> environment) {
+        var shim = findShim(program, null, project, environment);
+        return shim == null ? ThreeState.UNSURE
+                : shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(), environment);
+    }
+
+    /**
+     * A program which is a shim of a version manager that {@code versionManagers} names.
+     *
+     * @param program    the file of the shim.
+     * @param manager    the version manager.
+     * @param executable the program of the version manager.
+     * @param tool       the name of the tool for the version manager.
+     * @param projectDir the directory of the project.
+     */
+    private record Shim(@NotNull Path program,
+                        @NotNull RuntimeVersionManager manager,
+                        @NotNull Path executable,
+                        @NotNull String tool,
+                        @NotNull Path projectDir) {
+    }
+
+    private @Nullable Shim findShim(@NotNull String program,
+                                    @Nullable Path directory,
+                                    @NotNull Project project,
+                                    @NotNull Map<String, String> environment) {
         if (versionManagers.isEmpty()) {
             return null;
         }
@@ -311,19 +387,16 @@ public class CheckRuntimeTask extends InstallerTask {
         Path file = RuntimeVersionManager.findProgram(program, environment);
         RuntimeVersionManager manager = file != null ? RuntimeVersionManager.ofShim(file, environment) : null;
         String tool = manager != null ? versionManagers.get(manager.getId()) : null;
-        if (tool == null) {
-            return null;
-        }
-        Path executable = manager.findExecutable(environment);
-        if (executable == null) {
-            return null;
-        }
-        String version = RuntimeVersionManager.newest(manager.installedVersions(executable, tool, projectDir, environment));
-        if (version == null) {
-            return null;
-        }
-        return new VersionFix(manager, version,
-                manager.useCommand(executable, tool, version, projectDir, environment), projectDir, environment);
+        Path executable = tool != null ? manager.findExecutable(environment) : null;
+        return executable != null ? new Shim(file, manager, executable, tool, projectDir) : null;
+    }
+
+    private static @Nullable VersionFix createVersionFix(@NotNull Shim shim,
+                                                         @Nullable String version,
+                                                         @NotNull Map<String, String> environment) {
+        return version == null ? null : new VersionFix(shim.manager(), version,
+                shim.manager().useCommand(shim.executable(), shim.tool(), version, shim.projectDir(), environment),
+                shim.projectDir(), environment);
     }
 
     /**
@@ -374,23 +447,24 @@ public class CheckRuntimeTask extends InstallerTask {
                 () -> new Task.Backgroundable(project, getSetVersionText(runtimeName, fix), false) {
                     @Override
                     public void run(@NotNull ProgressIndicator indicator) {
-                        setVersion(fix, runtimeName, startAgain, project);
+                        setVersion(fix, runtimeName, () -> startAgain, project);
                     }
                 }.queue());
     }
 
     /**
-     * Sets the version of the given fix for the project, says how it went, and starts the server again with the given
-     * runnable once it is set, if there is one.
+     * Sets the version of the given fix for the project, says how it went, and starts the server again with the
+     * runnable which the given supplier gives once it is set, if there is one.
      */
     @VisibleForTesting
     static boolean setVersion(@NotNull VersionFix fix,
                               @NotNull String runtimeName,
-                              @Nullable Runnable startAgain,
+                              @NotNull Supplier<@Nullable Runnable> whenSet,
                               @NotNull Project project) {
         var output = RuntimeVersionManager.run(fix.command(), fix.projectDir(), fix.environment());
         String commandText = "<code>" + StringUtil.escapeXmlEntities(fix.commandText()) + "</code>";
         boolean set = output != null && output.getExitCode() == 0 && !output.isTimeout();
+        Runnable startAgain = set ? whenSet.get() : null;
         Notification notification;
         if (set) {
             notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,

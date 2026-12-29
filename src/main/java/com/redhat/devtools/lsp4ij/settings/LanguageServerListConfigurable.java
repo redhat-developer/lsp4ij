@@ -35,6 +35,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MasterDetailsComponent;
@@ -144,6 +145,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     @NonNls
     private static final String ID = "LanguageServers";
     private String displayNodeName = null;
+    private @Nullable String displayNodeId = null;
 
     private final Project project;
     private final LanguageServerDefinitionListener listener = new LanguageServerDefinitionListener() {
@@ -1262,6 +1264,28 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
                 displayNodeName = null;
             });
         }
+        selectDisplayNode();
+    }
+
+    /**
+     * Selects the node of {@link #displayNodeId}, if it is set, by its id, which tells apart language servers of the
+     * same name: the one which the project shares, which replaces the one of the IDE of its id in the project.
+     */
+    private void selectDisplayNode() {
+        String id = displayNodeId;
+        if (id == null) {
+            return;
+        }
+        ApplicationManager.getApplication().invokeLater(() -> {
+            var languageServer = project.isDisposed()
+                    ? null
+                    : LanguageServersRegistry.getInstance().getServerDefinition(project, id);
+            var node = languageServer != null ? findNodeByObject(myRoot, languageServer) : null;
+            if (node != null) {
+                selectNodeInTree(node);
+            }
+            displayNodeId = null;
+        });
     }
 
     /**
@@ -1402,6 +1426,25 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
      */
     public void setDisplayNodeName(String displayNodeName) {
         this.displayNodeName = displayNodeName;
+    }
+
+    /**
+     * Opens the settings with the language server of the given id selected. Its name isn't enough: two language servers
+     * may have the same one.
+     *
+     * @param project  the project whose settings open.
+     * @param serverId the id of the language server.
+     */
+    @ApiStatus.Internal
+    public static void showServer(@NotNull Project project, @NotNull String serverId) {
+        ShowSettingsUtil.getInstance().showSettingsDialog(project, LanguageServerListConfigurable.class,
+                configurable -> {
+                    configurable.displayNodeId = serverId;
+                    if (configurable.myRoot.getChildCount() > 0) {
+                        // Settings in a window which isn't modal, which shows this page already, don't load it again
+                        configurable.selectDisplayNode();
+                    }
+                });
     }
 
     /**

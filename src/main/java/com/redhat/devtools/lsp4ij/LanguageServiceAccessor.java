@@ -162,6 +162,12 @@ public class LanguageServiceAccessor implements Disposable {
                 }
             }
 
+            // Those which wait for their installation start once they are installed, with the new settings (#2924)
+            var startedByTheirInstaller = event.changesInstallation()
+                    ? languageServerWrappers.stream().filter(LanguageServerWrapper::isStartedByItsInstaller).toList()
+                    : List.<LanguageServerWrapper>of();
+            startedByTheirInstaller.forEach(LanguageServerWrapper::expireStartError);
+
             // Restart all servers where command, working dir or mappings has changed
             // if changes doesn't come from installer.
             if (event.getUpdatedBy() != LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
@@ -176,7 +182,12 @@ public class LanguageServiceAccessor implements Disposable {
                         || (event.workspaceFolderStrategyConfigurationChanged && languageServerWrappers.isEmpty())) {
                     replaceServers(event.serverDefinition, languageServerWrappers);
                 } else {
-                    languageServerWrappers.forEach(LanguageServerWrapper::restart);
+                    for (var languageServer : languageServerWrappers) {
+                        // A restart would only ask again whether to install it
+                        if (!startedByTheirInstaller.contains(languageServer)) {
+                            languageServer.restart();
+                        }
+                    }
                 }
             }
         }
@@ -671,6 +682,58 @@ public class LanguageServiceAccessor implements Disposable {
         }
     }
 
+    /**
+     * Returns the language servers of this project which the given file is mapped to, whatever their status, as one
+     * which starts, or one which too many failed starts switched off, without starting or connecting any. One which
+     * runs is left out if its client features aren't enabled for the file. A document matcher isn't asked, as for
+     * {@link #processLanguageServers}.
+     *
+     * @param file the file.
+     * @return the language servers which the file is mapped to.
+     */
+    @ApiStatus.Internal
+    public @NotNull Set<LanguageServerWrapper> getLanguageServersMappedTo(@NotNull PsiFile file) {
+        var virtualFile = file.getVirtualFile();
+        if (virtualFile == null || startedServers.isEmpty()) {
+            return Set.of();
+        }
+        var registry = LanguageServersRegistry.getInstance();
+        Set<LanguageServerDefinition> definitions = new HashSet<>();
+        for (var mappings : List.of(
+                registry.findLanguageServerDefinitionFor(
+                        project, LSPIJUtils.getFileLanguage(file), null, file.getName()),
+                registry.findLanguageServerDefinitionFor(project, null, file.getFileType(), file.getName()))) {
+            for (LanguageServerFileAssociation mapping : mappings) {
+                if (mapping != null) {
+                    definitions.add(mapping.getServerDefinition());
+                }
+            }
+        }
+        var instanceFilter = instancesOf(file);
+        Set<LanguageServerWrapper> servers = new HashSet<>();
+        for (var server : startedServers) {
+            try {
+                if (definitions.contains(server.getServerDefinition()) && instanceFilter.test(server)
+                        // A language server which runs says itself which files it isn't for
+                        && (server.getServerStatus() != ServerStatus.started
+                        || server.getClientFeatures().isEnabled(virtualFile))) {
+                    servers.add(server);
+                }
+            } catch (ProcessCanceledException e) {
+                throw e;
+            } catch (CancellationException e) {
+                // Of a future of the plugin, unless the caller is cancelled. The IDE doesn't log such an exception
+                ProgressManager.checkCanceled();
+                LOGGER.warn("Cannot tell whether the language server '{}' serves {}: {}",
+                        server.getServerDefinition().getId(), virtualFile.getUrl(), e.toString());
+            } catch (Exception | LinkageError e) {
+                LOGGER.warn("Cannot tell whether the language server '{}' serves {}",
+                        server.getServerDefinition().getId(), virtualFile.getUrl(), e);
+            }
+        }
+        return servers;
+    }
+
     private static boolean isMatchingStartedServer(@NotNull PsiFile file,
                                                    @NotNull LanguageServerWrapper server,
                                                    @NotNull Set<LanguageServerDefinition> matchedDefinitions,
@@ -742,6 +805,22 @@ public class LanguageServiceAccessor implements Disposable {
             return CompletableFuture.completedFuture(Collections.emptyList());
         }
         return getLanguageServers(file, beforeStartingServerFilter, afterStartingServerFilter, null, scope);
+    }
+
+    /**
+     * Connects the language servers of one definition which match the file, for one bounded operation, without waiting
+     * for the other language servers of the file, of which one can start for a while.
+     *
+     * @see #getLanguageServersForScope(PsiFile, Predicate, Predicate, DocumentConnectionScope)
+     */
+    @ApiStatus.Internal
+    public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServersForScope(
+            @NotNull PsiFile file, @NotNull LanguageServerDefinition serverDefinition,
+            @NotNull DocumentConnectionScope scope) {
+        if (project.isDisposed() || project.isDefault()) {
+            return CompletableFuture.completedFuture(Collections.emptyList());
+        }
+        return getLanguageServers(file, null, null, serverDefinition, scope);
     }
 
     @NotNull

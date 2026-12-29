@@ -18,6 +18,7 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.ui.treeStructure.Tree;
 import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -30,9 +31,18 @@ public class RestartServerAction extends TreeAction implements DumbAware {
     @Override
     protected void actionPerformed(@NotNull Tree tree, @NotNull AnActionEvent e) {
         LanguageServerWrapper languageServer = getSelectedLanguageServer(tree);
-        if (languageServer == null) {
-            return;
+        if (languageServer != null) {
+            restart(languageServer);
         }
+    }
+
+    /**
+     * Restarts the given language server, or starts the one of its root if it went meanwhile.
+     *
+     * @param languageServer the language server.
+     */
+    @ApiStatus.Internal
+    public static void restart(@NotNull LanguageServerWrapper languageServer) {
         if (!languageServer.isDisposed()) {
             languageServer.restart();
             return;

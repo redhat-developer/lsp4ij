@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.features.color.LSPColorProvider;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.inlayhint.LSPInlayHintsProvider;
 import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsProvider;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.internal.SimpleLanguageUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedInputSettings;
@@ -895,6 +896,7 @@ public class LanguageServersRegistry implements Disposable {
                 LOGGER.error("Error while server definition is removed of the language server '{}'", languageServerId, e);
             }
         }
+        ServerInstallerBase.serverRemoved(serverDefinition.getServerInstaller());
         // Disposes the client features that gave its workspace folder strategy
         serverDefinition.resetWorkspaceFolderStrategy();
     }
@@ -1353,6 +1355,10 @@ public class LanguageServersRegistry implements Disposable {
                 projectServers.fireChanged(event);
             }
             return;
+        }
+        if (event.changesInstallation()) {
+            // Before the listeners, which restart the language servers whose installer doesn't start them (#2924)
+            ServerInstallerBase.checkAgainAfterChange(event.serverDefinition.getServerInstaller(), true);
         }
         for (LanguageServerDefinitionListener listener : this.listeners) {
             try {

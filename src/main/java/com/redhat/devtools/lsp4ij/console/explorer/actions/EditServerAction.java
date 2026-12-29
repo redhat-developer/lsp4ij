@@ -15,7 +15,6 @@ import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -37,12 +36,9 @@ public class EditServerAction extends AnAction {
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
-        // Set up node override for opening the settings page with the correct node selected
         Project project = e.getProject();
         if (project != null) {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, LanguageServerListConfigurable.class, languageServerListConfigurable -> {
-                languageServerListConfigurable.setDisplayNodeName(languageServerDefinition.getDisplayName());
-            });
+            LanguageServerListConfigurable.showServer(project, languageServerDefinition.getId());
         }
     }
 

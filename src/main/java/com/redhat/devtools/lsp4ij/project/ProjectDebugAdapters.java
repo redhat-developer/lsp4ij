@@ -47,6 +47,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.Cha
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener.RemovedEvent;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.templates.TemplateUpdate;
 import com.redhat.devtools.lsp4ij.templates.TemplateUpdates;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -601,6 +602,7 @@ public final class ProjectDebugAdapters implements Disposable {
         // Each one, also once a listener cancelled what it does
         ProjectServersLoader.runEach(
                 () -> fire(listener -> listener.handleRemoved(new RemovedEvent(List.of(definition)))),
+                () -> ServerInstallerBase.serverRemoved(definition.getServerInstaller()),
                 () -> {
                     if (unshadowed != null) {
                         fire(listener -> listener.handleAdded(new AddedEvent(List.of(unshadowed))));
@@ -2177,6 +2179,10 @@ public final class ProjectDebugAdapters implements Disposable {
      * @param event the change.
      */
     public void fireChanged(@NotNull ChangedEvent event) {
+        if (event.changesInstallation()) {
+            // The question whether to install it goes, if the debug adapter is installed now, or is a new one (#2924)
+            ServerInstallerBase.checkAgainAfterChange(event.serverDefinition.getServerInstaller(), false);
+        }
         fire(listener -> listener.handleChanged(event));
     }
 

@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentFile;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentProvider;
 import com.redhat.devtools.lsp4ij.features.documentContent.DocumentContentTargets;
+import com.redhat.devtools.lsp4ij.installation.LanguageServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder;
@@ -163,6 +164,9 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     protected final boolean checkServerInstallation() {
         var serverInstaller = getServerInstaller();
         if (serverInstaller != null) {
+            if (serverInstaller instanceof LanguageServerInstallerBase installer) {
+                installer.setCommandsProject(getProject());
+            }
             var check = serverInstaller.checkInstallation();
             ServerInstallationStatus status;
             try {
@@ -462,12 +466,13 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /**
-     * Returns true if the user can stop the language server in LSP console from the context menu and false otherwise.
+     * Returns true if the user can stop or disable the language server from the context menu of the LSP console, and
+     * restart it from the status bar while it starts or runs, and false otherwise.
      * <p>
      * By default, user can stop the server.
      * </p>
      *
-     * @return true if the user can stop the language server in LSP console from the context menu and false otherwise.
+     * @return true if the user can stop the language server, and false otherwise.
      */
     public boolean canStopServerByUser() {
         return true;

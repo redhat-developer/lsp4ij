@@ -184,7 +184,7 @@ public class InitializeTask extends InstallerTask {
             // Waiting for the connection is part of the timeout
             socketProvider.setStartTimeout(Duration.ofMillis(timeout));
         }
-        // As in the Log tab of the LSP console
+        // As in the Server Log tab of the LSP console
         provider.addLogErrorHandler(context::printError);
         ExecutorService executor = Executors.newCachedThreadPool(new ThreadFactoryBuilder()
                 .setNameFormat("LSP4IJ installer initialize #%d")

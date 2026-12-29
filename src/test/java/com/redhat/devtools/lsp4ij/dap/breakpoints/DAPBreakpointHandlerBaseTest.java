@@ -62,6 +62,33 @@ public class DAPBreakpointHandlerBaseTest extends HeavyPlatformTestCase {
      * every breakpoint to every session, and only the session which owns the target binds it: the answers of the
      * other sessions must not show a bound breakpoint as invalid.
      */
+    public void testARefusedRequestFailsWithoutTheAnswerForAnotherFile() throws Exception {
+        var handler = handler();
+        var dir = Files.createTempDirectory("dap-breakpoints-");
+        handler.registerBreakpoint(breakpoint(dir.resolve("refused.lua"), 0));
+        handler.registerBreakpoint(breakpoint(dir.resolve("unanswered.lua"), 0));
+        var requests = new ArrayList<CompletableFuture<SetBreakpointsResponse>>();
+        var server = (IDebugProtocolServer) Proxy.newProxyInstance(IDebugProtocolServer.class.getClassLoader(),
+                new Class<?>[]{IDebugProtocolServer.class}, (proxy, method, arguments) -> switch (method.getName()) {
+                    case "setBreakpoints" -> {
+                        var request = new CompletableFuture<SetBreakpointsResponse>();
+                        requests.add(request);
+                        yield request;
+                    }
+                    case "equals" -> proxy == arguments[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> throw new AssertionError(method.getName());
+                });
+
+        var sent = handler.initialize(server, new Capabilities());
+        assertEquals(2, requests.size());
+        assertFalse(sent.isDone());
+        requests.get(0).completeExceptionally(new IllegalStateException("refused"));
+
+        assertTrue("It must not wait for the other file", sent.isCompletedExceptionally());
+        assertFalse(requests.get(1).isDone());
+    }
+
     public void testBreakpointBoundByOneSessionStaysVerified() throws Exception {
         var states = new ArrayList<String>();
         var handler = handler(recordingSession(states));

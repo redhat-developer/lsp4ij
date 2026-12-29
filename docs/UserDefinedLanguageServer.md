@@ -205,8 +205,8 @@ A [template](./UserDefinedLanguageServerTemplate.md#template-descriptor) sets th
 [`socket`](./UserDefinedLanguageServerTemplate.md#socket), and lists the transports which its language server supports
 in [`transports`](./UserDefinedLanguageServerTemplate.md#transports).
 
-LSP4IJ listens on the loopback addresses only, `127.0.0.1` and `::1`. The output of a language server which LSP4IJ starts is shown in the `Log`
-tab of the [LSP console](./UserGuide.md#lsp-console), since the socket carries the protocol: its standard output as
+LSP4IJ listens on the loopback addresses only, `127.0.0.1` and `::1`. The output of a language server which LSP4IJ starts is shown in the
+`Server Log` tab of the [LSP console](./UserGuide.md#lsp-console), since the socket carries the protocol: its standard output as
 information, and its standard error as errors. As with any TCP transport
 of LSP, which has no handshake to authenticate its peer, any local process can connect to a loopback port: on a machine
 shared with other users, prefer the standard input and output.

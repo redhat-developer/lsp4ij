@@ -5,10 +5,7 @@
   "check": {
     "exec": {
       "name": "Check if debugpy is installed",
-      "command": {
-        "windows": "python -m debugpy --version",
-        "default": "python3 -m debugpy --version"
-      },
+      "command": "\"${server.command.program}\" -m debugpy --version",
       "ignoreStderr": true,
       "timeout": 10000
     }
@@ -17,10 +14,7 @@
     "exec": {
       "name": "Install 'debugpy'",
       "ignoreStderr": true,
-      "command": {
-        "windows": "python -m pip install debugpy",
-        "default": "python3 -m pip install debugpy"
-      }
+      "command": "\"${server.command.program}\" -m pip install debugpy"
     }
   },
   "start": {

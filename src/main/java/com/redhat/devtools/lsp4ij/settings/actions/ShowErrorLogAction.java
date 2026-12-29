@@ -23,7 +23,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Select "log" tab (for a given language server or language server definition) action.
+ * Opens the Language Servers tool window on the log of a language server, or on its errors if it logged nothing since
+ * it started.
  */
 public class ShowErrorLogAction extends AnAction {
 
@@ -31,18 +32,19 @@ public class ShowErrorLogAction extends AnAction {
 
     public ShowErrorLogAction(@NotNull LanguageServerDefinition languageServerDefinition,
                               @NotNull Project project) {
-        this(() -> LSPConsoleToolWindowPanel.selectLogTab(languageServerDefinition, project));
+        this(showLogOf(languageServerDefinition, null, project));
     }
 
     public ShowErrorLogAction(@NotNull LanguageServerWrapper languageServer) {
         // By definition and root: another language server with that root can replace this one, and takes its node over
-        this(selectLogTabOf(languageServer.getServerDefinition(), languageServer.getInstanceRoot(), languageServer.getProject()));
+        this(showLogOf(languageServer.getServerDefinition(), languageServer.getInstanceRoot(),
+                languageServer.getProject()));
     }
 
-    private static @NotNull Runnable selectLogTabOf(@NotNull LanguageServerDefinition serverDefinition,
-                                                    @Nullable WorkspaceFolder instanceRoot,
-                                                    @NotNull Project project) {
-        return () -> LSPConsoleToolWindowPanel.selectLogTab(serverDefinition, instanceRoot, project);
+    private static @NotNull Runnable showLogOf(@NotNull LanguageServerDefinition serverDefinition,
+                                               @Nullable WorkspaceFolder instanceRoot,
+                                               @NotNull Project project) {
+        return () -> LSPConsoleToolWindowPanel.showServer(serverDefinition, instanceRoot, project, true);
     }
 
     private ShowErrorLogAction(@NotNull Runnable selectLogTab) {

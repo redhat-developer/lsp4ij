@@ -101,9 +101,10 @@ Debug server listening at 127.0.0.1:56425
 
 7. Enable DAP server traces
 
-If you wish to show DAP request/response traces when you will debug:
+If you wish to show DAP request/response traces when you will debug, in the
+[`DAP Trace` tab](../UserGuide.md#dap-server-traces):
 
-![Show DAP traces](../images/vscode-js-debug/traces_in_console.png)
+![Show DAP traces](../images/DAP_trace_tab.png)
 
 you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
 
@@ -154,9 +155,10 @@ Set a breakpoint in the `test.js` file:
 
 ### Debugging
 
-You can start the run configuration in either Run or Debug mode. Once started, you should see DAP traces in the console:
+You can start the run configuration in either Run or Debug mode. Once started, with `Trace` on, you should see the DAP
+messages in the `DAP Trace` tab:
 
-![Debugging / Console](../images/vscode-js-debug/debug_console_tab.png)
+![Debugging / DAP Trace](../images/DAP_trace_tab.png)
 
 You will also see `Threads` and `Variables`:
 

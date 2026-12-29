@@ -8,9 +8,8 @@ You can use [Vue Language Server](https://github.com/vuejs/language-tools/tree/m
    (`vue-language-server.cmd` on Windows).
 
 LSP4IJ needs these versions:
- * **@vue/language-server 2:** version 3 no longer works alone. It asks the editor to pass its requests on to a TypeScript
-   server, with the notification `tsserver/request`, which LSP4IJ doesn't answer, so a `.vue` file has no hover and no
-   errors ([#2872](https://github.com/redhat-developer/lsp4ij/issues/2872)).
+ * **@vue/language-server 2:** version 3 no longer works alone. It leaves the hover and the errors of a `.vue` file to a
+   TypeScript server, which you have to set up for it: see [Use version 3](#use-version-3).
  * **TypeScript 6:** the server loads its `typescript.js`, which TypeScript 7, the default version of
    `npm install typescript` since July 2026, no longer has.
 
@@ -38,6 +37,39 @@ To install the server yourself, run `npm install -g @vue/language-server@2 types
 `vue-language-server --stdio` (`vue-language-server.cmd --stdio` on Windows), set `typescript.tsdk` to the `lib` folder
 of that TypeScript, as `C:/Users/${user.name}/AppData/Roaming/npm/node_modules/typescript/lib` on Windows, and empty
 the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
+
+## Use version 3
+
+Version 3 of `@vue/language-server` needs the
+[TypeScript Language Server](./typescript-language-server.md) next to it. It asks the TypeScript server for what it needs
+to know about a `.vue` file, with the notification `tsserver/request`, which LSP4IJ passes on. The TypeScript server gives
+the errors, and the hover and the completion of the script. The Vue server gives the rest, such as the completion of tags
+and props.
+
+1. In the `Installer` tab of the `Vue.js Language Server`, replace `@vue/language-server@2` by `@vue/language-server@3`,
+   for your operating system, and click `Reinstall`.
+2. Create the `TypeScript Language Server` from its template, if you don't have it.
+3. In its `Mappings` > `File name patterns`, add `*.vue` with the language id `vue`.
+4. In its `Initialization Options`, add the plugin for Vue, which the Vue server installed:
+
+``` JSON
+{
+  "plugins": [
+    {
+      "name": "@vue/typescript-plugin",
+      "location": "$USER_HOME$/.lsp4ij/lsp/vue-js-language-server/node_modules/@vue/language-server",
+      "languages": ["vue"]
+    }
+  ]
+}
+```
+
+5. Restart the `TypeScript Language Server`. If it started before the Vue server was installed, it doesn't have the
+   plugin, and reads the whole `.vue` file as TypeScript, with an error on nearly every line.
+
+Without the TypeScript server, a `.vue` file has no hover and no errors.
+
+## Syntax highlighting
 
 You can use [Vue highlight](https://github.com/vuejs/vue-syntax-highlight) in the TextMate by following these instructions: 
  * Download and unzip in a folder

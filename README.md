@@ -398,7 +398,8 @@ You can select:
  * `As notification` (default value) : in this case the language server error appear as a `notification`:
 ![Error in notification](./docs/images/troubleshooting/LanguageServerErrorInNotification.png)
  The error notification shows 4 possible actions:
-   * `Show Logs` : shows the `Logs` tab of the language server in the [LSP console](./docs/UserGuide.md#lsp-console).
+   * `Show Logs` : opens the [LSP console](./docs/UserGuide.md#lsp-console) on the `Server Log` tab of the language
+     server, or on its `Errors` tab if it logged nothing since it started and has errors.
    * `Disable error reporting` : sets the error reporting to `None`.
    * `Report error in Log` : sets the error reporting to `In log`. 
    * `Open LSP4IJ documentation` : opens this documentation. 

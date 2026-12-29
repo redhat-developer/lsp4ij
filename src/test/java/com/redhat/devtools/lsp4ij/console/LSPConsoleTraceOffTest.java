@@ -37,7 +37,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * While the trace of a language server is off, its empty tab "Traces" says so, with a link which turns the trace on
+ * While the trace of a language server is off, its empty tab "LSP Trace" says so, with a link which turns the trace on
  * (#2527).
  */
 public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
@@ -81,11 +81,11 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
 
     public void testTheLinkOfTheTracesTabTurnsTheTraceOn() throws Exception {
         var processNode = openTheConsoleOfTheLanguageServer();
-        PlatformTestUtil.waitWithEventsDispatching("the tab Traces says that the trace is off",
-                () -> panel.isTraceOffShown(processNode), 10);
+        PlatformTestUtil.waitWithEventsDispatching("the tab LSP Trace says that the trace is off",
+                () -> isTraceOffShown(processNode), 10);
 
         // One sentence, in the middle of the tab, whose link turns the trace on (#2534)
-        var text = panel.getTraceOffText(processNode);
+        var text = panel.getEmptyTracesText(processNode);
         assertNotNull(text);
         assertEquals("The trace of this language server is off. Enable trace to show its messages here.",
                 text.getComponent().getCharSequence(false).toString());
@@ -97,7 +97,9 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
         // At once, as the setting changes: not only once a trace prints, as the one of $/setTrace, which tells the
         // language server
-        assertFalse("the tab Traces shows its console", panel.isTraceOffShown(processNode));
+        var withoutMessages = panel.getEmptyTracesText(processNode);
+        assertNotNull(withoutMessages);
+        assertEquals("No messages yet.", withoutMessages.getComponent().getCharSequence(false).toString());
         // The messages of the language server show from then on
         var remoteProxies = definition.getServer().getRemoteProxies();
         LanguageClient client = remoteProxies.get(remoteProxies.size() - 1);
@@ -107,16 +109,16 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
 
     public void testWhatPrintsInTheTracesTabShowsWhileTheTraceIsOff() throws Exception {
         var processNode = openTheConsoleOfTheLanguageServer();
-        PlatformTestUtil.waitWithEventsDispatching("the tab Traces says that the trace is off",
-                () -> panel.isTraceOffShown(processNode), 10);
+        PlatformTestUtil.waitWithEventsDispatching("the tab LSP Trace says that the trace is off",
+                () -> isTraceOffShown(processNode), 10);
 
-        // As an installation of the language server prints in the tab Traces
+        // As an installation of the language server prints in the tab LSP Trace
         var view = panel.getTracesConsoleView(processNode);
         assertNotNull(view);
         view.print("Installing the language server\n", ConsoleViewContentType.SYSTEM_OUTPUT);
 
-        PlatformTestUtil.waitWithEventsDispatching("the tab Traces shows its console, with what printed in it",
-                () -> !panel.isTraceOffShown(processNode), 10);
+        PlatformTestUtil.waitWithEventsDispatching("the tab LSP Trace shows its console, with what printed in it",
+                () -> panel.getEmptyTracesText(processNode) == null, 10);
         assertEquals(ServerTrace.off, languageServer.getServerTrace());
         waitForTraces(processNode, "Installing the language server");
     }
@@ -140,11 +142,12 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
     }
 
     /**
-     * Waits until the tab "Traces" of the given process node contains the given text.
+     * Waits until the tab "LSP Trace" of the given process node contains the given text.
      */
     private void waitForTraces(@NotNull LanguageServerProcessTreeNode processNode, @NotNull String text) {
         String[] traces = {""};
-        PlatformTestUtil.waitWithEventsDispatching(() -> "The tab Traces must show \"" + text + "\", but shows:\n" + traces[0], () -> {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "The tab LSP Trace must show \"" + text
+                + "\", but shows:\n" + traces[0], () -> {
             var view = panel.getTracesConsoleView(processNode);
             if (view == null) {
                 return false;
@@ -155,10 +158,15 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
         }, 10);
     }
 
+    private boolean isTraceOffShown(@NotNull LanguageServerProcessTreeNode processNode) {
+        var text = panel.getEmptyTracesText(processNode);
+        return text != null && text.getText().startsWith("The trace of this language server is off.");
+    }
+
     /**
      * Checks that the given text has a fragment with the given words, shown as a link.
      */
-    private static void assertLink(@NotNull StatusText text, @NotNull String words) {
+    static void assertLink(@NotNull StatusText text, @NotNull String words) {
         for (var fragments = text.getComponent().iterator(); fragments.hasNext(); ) {
             fragments.next();
             if (words.equals(fragments.getFragment())) {

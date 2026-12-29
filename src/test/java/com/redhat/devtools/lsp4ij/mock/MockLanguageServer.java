@@ -16,10 +16,13 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.mock;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.Either3;
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
 import org.eclipse.lsp4j.launch.LSPLauncher;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.LanguageServer;
@@ -58,6 +61,8 @@ public final class MockLanguageServer implements LanguageServer {
 	private final List<CompletableFuture<?>> inFlight = new CopyOnWriteArrayList<>();
 
 	private final List<String> notifications = new CopyOnWriteArrayList<>();
+
+	private final LinkedBlockingQueue<JsonArray> tsserverResponses = new LinkedBlockingQueue<>();
 
 	// The parameters of the notebookDocument/* notifications received
 	private final List<Object> notebookNotifications = new CopyOnWriteArrayList<>();
@@ -171,6 +176,22 @@ public final class MockLanguageServer implements LanguageServer {
 	@Override
 	public void initialized(InitializedParams params) {
 		notifications.add("initialized");
+	}
+
+	/**
+	 * Receives the answer to a {@code tsserver/request} which a test sent as the language server of Vue: the id of the
+	 * request and the answer.
+	 */
+	@JsonNotification("tsserver/response")
+	public void tsserverResponse(JsonElement params) {
+		tsserverResponses.add(params.getAsJsonArray());
+	}
+
+	/**
+	 * @return the answers to the {@code tsserver/request} notifications of this server which no test took yet, in order
+	 */
+	public LinkedBlockingQueue<JsonArray> getTsserverResponses() {
+		return tsserverResponses;
 	}
 
 	@Override

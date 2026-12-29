@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry.UpdateServerDefinitionRequest;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings.UserDefinedLanguageServerItemSettings;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
@@ -1023,6 +1024,7 @@ public final class ProjectLanguageServers implements Disposable {
             ProjectServersLoader.runEach(
                     () -> fire(listener -> listener.handleRemoved(new LanguageServerRemovedEvent(project,
                             List.of(definition)))),
+                    () -> ServerInstallerBase.serverRemoved(definition.getServerInstaller()),
                     () -> {
                         var unshadowed = LanguageServersRegistry.getInstance().getServerDefinition(serverId);
                         if (unshadowed != null) {
@@ -2076,6 +2078,10 @@ public final class ProjectLanguageServers implements Disposable {
      * @param event the change.
      */
     public void fireChanged(@NotNull LanguageServerChangedEvent event) {
+        if (event.changesInstallation()) {
+            // Before the listeners, which restart the language servers whose installer doesn't start them (#2924)
+            ServerInstallerBase.checkAgainAfterChange(event.serverDefinition.getServerInstaller(), true);
+        }
         fire(listener -> listener.handleChanged(event));
     }
 
