@@ -33,6 +33,7 @@ import com.intellij.openapi.ui.SimpleToolWindowPanel;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.openapi.ui.LoadingDecorator;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.CardLayoutPanel;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.OnePixelSplitter;
@@ -46,6 +47,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.StatusText;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LSP4IJWebsiteUrlConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -85,9 +87,11 @@ import java.awt.*;
 import java.awt.event.ActionListener;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
@@ -137,7 +141,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     private static final int LOGS_TAB = 1;
     private static final int ERRORS_TAB = 2;
 
-    // The title of a tab, with the number of its entries when it has some, as "Traces (12)"
+    // The title of a tab, with the number of its entries when it has some, as "LSP Trace (12)"
     private static @NotNull String getTabTitle(@NotNull String key, int count) {
         String title = LanguageServerBundle.message(key);
         return count > 0 ? LanguageServerBundle.message("lsp.console.tabs.title.count", title, count) : title;
@@ -173,6 +177,25 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
+     * Returns why a language server ended, in one line, from the given error: its message, or the one of its cause, if
+     * it has none of its own, without the name of its class.
+     *
+     * @param error the error.
+     * @return why the language server ended.
+     */
+    static @NotNull String getReason(@NotNull Throwable error) {
+        while (error.getCause() != null
+                && (error.getMessage() == null || error.getMessage().equals(error.getCause().toString()))) {
+            error = error.getCause();
+        }
+        String reason = error.getMessage() == null ? "" : error.getMessage().strip().lines().findFirst().orElse("");
+        if (reason.isEmpty()) {
+            return LanguageServerBundle.message("lsp.console.server.ended", error.getClass().getSimpleName());
+        }
+        return ".!?。！？".indexOf(reason.charAt(reason.length() - 1)) >= 0 ? reason : reason + ".";
+    }
+
+    /**
      * Configure language server detail toolbar on the left to provide some action like "Apply", "Reset", etc
      *
      * @param languageServerView the language server view
@@ -201,8 +224,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
     /**
      * Sets the Trace setting of the given language server to verbose for its project, as the link of an empty tab
-     * "Traces" does: the language server is told with <code>$/setTrace</code>, and the console shows its messages from
-     * then on.
+     * "LSP Trace" does: the language server is told with <code>$/setTrace</code>, and the console shows its messages
+     * from then on.
      *
      * @param languageServer the language server.
      */
@@ -229,7 +252,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Show the given message parameters in the tab "Logs" of the LSP console of the given server definition.
+     * Show the given message parameters in the tab "Server Log" of the LSP console of the given server definition.
      *
      * @param serverDefinition the language server definition.
      * @param params           the message parameters.
@@ -242,7 +265,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Show the given message parameters in the tab "Logs" of the LSP console of the given language server.
+     * Show the given message parameters in the tab "Server Log" of the LSP console of the given language server.
      *
      * @param languageServer the language server.
      * @param params         the message parameters.
@@ -253,8 +276,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Show the given message parameters in the tab "Logs" of the LSP console of the given language server, and in its
-     * tab "Errors" too if they are an error.
+     * Show the given message parameters in the tab "Server Log" of the LSP console of the given language server, and in
+     * its tab "Errors" too if they are an error.
      *
      * @param languageServer the language server.
      * @param params         the message parameters.
@@ -272,8 +295,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Selects the tab "Logs" in the LSP console of the given server definition, or its tab "Errors" if the language
-     * server logged nothing since it started and there are errors. It doesn't open the tool window.
+     * Selects the tab "Server Log" in the LSP console of the given server definition, or its tab "Errors" if the
+     * language server logged nothing since it started and there are errors. It doesn't open the tool window.
      *
      * @param serverDefinition the language server definition.
      * @param project          the project.
@@ -285,9 +308,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Selects the tab "Logs" in the LSP console of the language server instance with the given root, or of the given
-     * definition if it has none, or the tab "Errors" if the language server logged nothing since it started and there
-     * are errors. It doesn't open the tool window.
+     * Selects the tab "Server Log" in the LSP console of the language server instance with the given root, or of the
+     * given definition if it has none, or the tab "Errors" if the language server logged nothing since it started and
+     * there are errors. It doesn't open the tool window.
      *
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
@@ -307,9 +330,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
      * @param project          the project.
-     * @param log              true to select the tab "Logs", or the tab "Errors" if the language server logged nothing
-     *                         since it started and there are errors, as for one which failed, and false to leave the
-     *                         tab as it is.
+     * @param log              true to select the tab "Server Log", or the tab "Errors" if the language server logged
+     *                         nothing since it started and there are errors, as for one which failed, and false to
+     *                         leave the tab as it is.
      */
     @ApiStatus.Internal
     public static void showServer(@NotNull LanguageServerDefinition serverDefinition,
@@ -352,10 +375,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Returns the view of the tab "Traces" of the given process node.
+     * Returns the view of the tab "LSP Trace" of the given process node.
      *
      * @param processTreeNode the process node.
-     * @return the view of the tab "Traces" of the given process node.
+     * @return the view of the tab "LSP Trace" of the given process node.
      */
     @TestOnly
     @Nullable ConsoleView getTracesConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
@@ -364,32 +387,35 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Returns true if the tab "Traces" of the given process node says that the trace is off, rather than showing its
-     * console.
+     * Returns what the tab "LSP Trace" of the given process node says while it is empty.
      *
      * @param processTreeNode the process node.
-     * @return true if the tab "Traces" of the given process node says that the trace is off.
+     * @return the text, or null if the tab shows its console.
      */
     @TestOnly
-    boolean isTraceOffShown(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+    @Nullable StatusText getEmptyTracesText(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
-        return consoleOrErrorPanel != null && consoleOrErrorPanel.traceOffShown;
+        return consoleOrErrorPanel != null && consoleOrErrorPanel.tracesTab.emptyTextShown
+                ? consoleOrErrorPanel.tracesTab.emptyText
+                : null;
     }
 
     /**
-     * Returns the text which the tab "Traces" of the given process node shows while the trace is off.
+     * Returns what the tab "Server Log" of the given process node says while it is empty.
      *
      * @param processTreeNode the process node.
-     * @return the text, or null if the process node has no console panel.
+     * @return the text, or null if the tab shows its console.
      */
     @TestOnly
-    @Nullable StatusText getTraceOffText(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+    @Nullable StatusText getEmptyLogsText(@NotNull LanguageServerProcessTreeNode processTreeNode) {
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
-        return consoleOrErrorPanel != null ? consoleOrErrorPanel.traceOffText : null;
+        return consoleOrErrorPanel != null && consoleOrErrorPanel.logsTab.emptyTextShown
+                ? consoleOrErrorPanel.logsTab.emptyText
+                : null;
     }
 
     /**
-     * Returns what the link of the tab "Traces" of the given process node, which turns the trace on, does.
+     * Returns what the link of the tab "LSP Trace" of the given process node, which turns the trace on, does.
      *
      * @param processTreeNode the process node.
      * @return the action of the link, or null if the process node has no console panel.
@@ -401,10 +427,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Returns the view of the tab "Logs" of the given process node.
+     * Returns the view of the tab "Server Log" of the given process node.
      *
      * @param processTreeNode the process node.
-     * @return the view of the tab "Logs" of the given process node.
+     * @return the view of the tab "Server Log" of the given process node.
      */
     @TestOnly
     @Nullable ConsoleView getLogsConsoleView(@NotNull LanguageServerProcessTreeNode processTreeNode) {
@@ -437,6 +463,18 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         return tabbedPane != null ?
                 IntStream.range(0, tabbedPane.getTabCount()).mapToObj(tabbedPane::getTitleAt).toList() :
                 List.of();
+    }
+
+    /**
+     * Returns the tooltips of the tabs of the given process node.
+     *
+     * @param processTreeNode the process node.
+     * @return the tooltips of the tabs of the given process node.
+     */
+    @TestOnly
+    @NotNull List<String> getTabTooltips(@NotNull LanguageServerProcessTreeNode processTreeNode) {
+        var tabbedPane = consoles.getValue(processTreeNode, true).tabbedPane;
+        return IntStream.range(0, tabbedPane.getTabCount()).mapToObj(tabbedPane::getToolTipTextAt).toList();
     }
 
     /**
@@ -769,8 +807,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
-     * too.
+     * Shows the given LSP traces in the tab "LSP Trace" of the given process node, and those of errors in its tab
+     * "Errors" too.
      *
      * @param processTreeNode the process node.
      * @param traces          the LSP traces, oldest first.
@@ -812,8 +850,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Shows the lines of the Log tab of the given language server that wait for the node of its process, once the
-     * explorer has that node: until then, as before it loaded the language server, they keep waiting (#2725).
+     * Shows the lines of the Server Log tab of the given language server that wait for the node of its process, once
+     * the explorer has that node: until then, as before it loaded the language server, they keep waiting (#2725).
      *
      * @param languageServer the language server.
      */
@@ -829,8 +867,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Shows the lines of the Log tab of the given language server that wait for the given node of its process, in its
-     * tabs "Log", and "Errors" for an error, as once the explorer created the node (#2725).
+     * Shows the lines of the Server Log tab of the given language server that wait for the given node of its process,
+     * in its tabs "Server Log", and "Errors" for an error, as once the explorer created the node (#2725).
      *
      * @param processTreeNode the process node.
      * @param languageServer  the language server.
@@ -848,13 +886,21 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
         LSPLogMessage log;
         while ((log = languageServer.pollPendingLog()) != null) {
+            if (log.serverEnd() != null) {
+                consoleOrErrorPanel.showServerEnd(consoleOrErrorPanel.logsTab, log.serverEnd());
+                continue;
+            }
             consoleOrErrorPanel.showLog(log.params(), log.error());
+            if (languageServer.isFromBeforeTheLastStart(log)) {
+                // As when the tool window opens after a start which failed (#2910)
+                consoleOrErrorPanel.logCountAtStart = consoleOrErrorPanel.logCount;
+            }
         }
     }
 
     /**
-     * Tells the console of the given process node that its language server starts: what the tab "Logs" has is from
-     * before, and doesn't say why this start fails, if it does (#2910).
+     * Tells the console of the given process node that its language server starts: what the tab "Server Log" has is
+     * from before, and doesn't say why this start fails, if it does (#2910).
      *
      * @param processTreeNode the process node.
      */
@@ -882,7 +928,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Selects the tab "Logs", or "Errors", for the given language server definition, see {@link #showServer}.
+     * Selects the tab "Server Log", or "Errors", for the given language server definition, see {@link #showServer}.
      *
      * @param serverDefinition the language server definition.
      */
@@ -898,8 +944,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Selects the tab "Logs", or "Errors", for the language server instance with the given root, or for the definition
-     * if it has none, see {@link #showServer}.
+     * Selects the tab "Server Log", or "Errors", for the language server instance with the given root, or for the
+     * definition if it has none, see {@link #showServer}.
      *
      * @param serverDefinition the language server definition.
      * @param instanceRoot     the root of the language server instance, or null for a language server without one.
@@ -939,7 +985,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
         // Select the language server process node
         explorer.selectAndExpand(processTreeNode);
-        // Select the tab "Logs", or "Errors"
+        // Select the tab "Server Log", or "Errors"
         var consoleOrErrorPanel = consoles.getValue(processTreeNode, true);
         if (consoleOrErrorPanel != null) {
             consoleOrErrorPanel.selectLogTab();
@@ -1000,9 +1046,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
         private static final String NAME_VIEW_DETAIL = "detail";
         private static final String NAME_VIEW_CONSOLE = "console";
-        // The cards of the tab "Traces": its console, or what says that the trace is off, with a link which turns it on
-        private static final String NAME_TRACES_CONSOLE = "tracesConsole";
-        private static final String NAME_TRACES_OFF = "tracesOff";
         private final Set<LanguageServerSettingsListener> settingsChangeListeners = new HashSet<LanguageServerSettingsListener>();
         private final Set<LanguageServerDefinitionListener> serverDefinitionListeners = new HashSet<>();
         // The configurations of the language server of the detail, which the store of the language server keeps: those
@@ -1013,11 +1056,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private JBTabbedPane tabbedPane;
         private LanguageServerView detailView;
         private ConsoleView tracesConsoleView;
-        private JPanel tracesPanel;
-        private StatusText traceOffText;
+        private ConsoleTab tracesTab;
         private ActionListener enableTraceAction;
-        private boolean traceOffShown;
         private ConsoleView logsConsoleView;
+        private ConsoleTab logsTab;
         private ConsoleView errorsConsoleView;
         // The number of LSP traces, log messages and errors that each tab got since it was cleared last, which its
         // title shows. They change on the EDT only
@@ -1026,6 +1068,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private int errorCount;
         // The log messages of them from before the last start of the language server
         private int logCountAtStart;
+        // The exceptions which the tab "Errors" got: an end of the language server comes with the traces, with the log
+        // lines, and with its error
+        private final Set<Throwable> shownErrors = Collections.newSetFromMap(new WeakHashMap<>());
         // true while an update of the titles of the tabs waits to run
         private boolean titlesUpdatePending;
 
@@ -1038,7 +1083,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 configureDetailToolbar(detailView);
                 showDetail();
             } else if (key instanceof LanguageServerProcessTreeNode) {
-                // Create console Traces/Logs views
+                // Create the views of the tabs "LSP Trace", "Server Log" and "Errors"
                 tabbedPane = new JBTabbedPane();
                 add(tabbedPane, NAME_VIEW_CONSOLE);
 
@@ -1046,30 +1091,30 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 var serverDefinition = languageServer.getServerDefinition();
                 tracesConsoleView = createConsoleView(true, serverDefinition, project);
                 Disposer.register(LSPConsoleToolWindowPanel.this, tracesConsoleView);
-                // While the trace of the language server is off, its empty tab "Traces" says so, with a link which
-                // turns it on (#2527)
-                tracesPanel = new JPanel(new CardLayout());
-                tracesPanel.add(tracesConsoleView.getComponent(), NAME_TRACES_CONSOLE);
-                tracesPanel.add(createTraceOffPanel(languageServer), NAME_TRACES_OFF);
-                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.traces.title"), tracesPanel);
+                // While it is empty, the tab says why, as that the trace of the language server is off, with a link
+                // which turns it on (#2527), and leads to the errors, if there are any (#2921)
+                enableTraceAction = e -> enableTrace(languageServer);
+                tracesTab = new ConsoleTab(tracesConsoleView, text -> {
+                    if (languageServer.getServerTrace() == ServerTrace.off) {
+                        text.setText(LanguageServerBundle.message("lsp.console.traces.off.text") + " ")
+                                .appendText(LanguageServerBundle.message("lsp.console.traces.off.enable.text"),
+                                        SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, enableTraceAction)
+                                .appendText(" "
+                                        + LanguageServerBundle.message("lsp.console.traces.off.enable.purpose"));
+                    } else {
+                        text.setText(LanguageServerBundle.message("lsp.console.traces.empty.text"));
+                    }
+                });
+                tabbedPane.addTab(LanguageServerBundle.message("lsp.console.tabs.traces.title"), null, tracesTab.panel,
+                        LanguageServerBundle.message("lsp.console.tabs.traces.tooltip"));
                 configureConsoleToolbar(tracesConsoleView);
-                // The console shows once the trace is on, or once something prints in it, as an installation does
-                if (tracesConsoleView instanceof ConsoleViewImpl consoleViewImpl && consoleViewImpl.getEditor() != null) {
-                    consoleViewImpl.getEditor().getDocument().addDocumentListener(new DocumentListener() {
-                        @Override
-                        public void documentChanged(@NotNull DocumentEvent event) {
-                            updateTracesCard(languageServer);
-                        }
-                    }, tracesConsoleView);
-                }
                 LanguageServerSettingsListener traceListener = event -> {
                     if (event.serverTraceChanged() && event.languageServerId().equals(serverDefinition.getId())) {
-                        invokeLaterIfNeeded(() -> updateTracesCard(languageServer));
+                        invokeLaterIfNeeded(tracesTab::update);
                     }
                 };
                 ProjectLanguageServerSettings.getInstance(project).addSettingsListener(traceListener);
                 settingsChangeListeners.add(traceListener);
-                updateTracesCard(languageServer);
 
                 var serverInstaller = serverDefinition.getServerInstaller();
                 if (serverInstaller != null) {
@@ -1081,24 +1126,35 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
                 logsConsoleView = createConsoleView(false, serverDefinition, project);
                 Disposer.register(LSPConsoleToolWindowPanel.this, logsConsoleView);
-                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.logs.title"), logsConsoleView.getComponent());
+                logsTab = new ConsoleTab(logsConsoleView,
+                        text -> text.setText(LanguageServerBundle.message("lsp.console.logs.empty.text")));
+                tabbedPane.addTab(LanguageServerBundle.message("lsp.console.tabs.logs.title"), null, logsTab.panel,
+                        LanguageServerBundle.message("lsp.console.tabs.logs.tooltip"));
                 configureConsoleToolbar(logsConsoleView);
 
                 // The errors among the traces and the logs, and the exceptions. Without folding: a trace folds up to
                 // the next one, which would hide a log or an exception after it
                 errorsConsoleView = createConsoleView(false, serverDefinition, project);
                 Disposer.register(LSPConsoleToolWindowPanel.this, errorsConsoleView);
-                tabbedPane.add(LanguageServerBundle.message("lsp.console.tabs.errors.title"), errorsConsoleView.getComponent());
+                tabbedPane.addTab(LanguageServerBundle.message("lsp.console.tabs.errors.title"), null,
+                        errorsConsoleView.getComponent(),
+                        LanguageServerBundle.message("lsp.console.tabs.errors.tooltip"));
                 configureConsoleToolbar(errorsConsoleView);
 
                 // Clearing a tab sets its number back to 0
-                onClear(tracesConsoleView, () -> traceCount = 0);
+                onClear(tracesConsoleView, () -> {
+                    traceCount = 0;
+                    tracesTab.serverEnd = null;
+                });
                 onClear(logsConsoleView, () -> {
                     logCount = 0;
                     logCountAtStart = 0;
+                    logsTab.serverEnd = null;
                 });
                 onClear(errorsConsoleView, () -> errorCount = 0);
 
+                tracesTab.update();
+                logsTab.update();
                 showConsole();
             }
         }
@@ -1112,7 +1168,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
 
             // Track changes of definition + settings to reload the language server detail (command, mappings, etc):
 
-            // - 1. track changes of language server definition (command, mappings, etc) + associated settings (trace, error reporting kind)
+            // - 1. track changes of language server definition (command, mappings, etc) + associated settings (trace,
+            // error reporting kind)
             var serverDefinitionListener = createServerDefinitionListener(serverDefinition, languageServerView);
             LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(serverDefinitionListener);
             // And of a language server which the project shares, which the registry doesn't tell (#2588)
@@ -1163,32 +1220,61 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             }
             StringBuilder text = new StringBuilder();
             StringBuilder errors = new StringBuilder();
-            int errorsInTraces = 0;
             for (LSPTraceMessage trace : traces) {
+                if (trace.serverEnd() != null) {
+                    // After the traces from before it, and before those of the next start
+                    printTraces(tracesConsoleView, text);
+                    printTraces(errorsConsoleView, errors);
+                    showServerEnd(tracesTab, trace.serverEnd());
+                    continue;
+                }
                 text.append(trace.text());
+                traceCount++;
                 if (trace.error()) {
                     errors.append(trace.text());
-                    errorsInTraces++;
+                    errorCount++;
                 }
             }
-            tracesConsoleView.print(text.toString(), ConsoleViewContentType.SYSTEM_OUTPUT);
-            traceCount += traces.size();
-            if (errorsInTraces > 0) {
-                errorsConsoleView.print(errors.toString(), ConsoleViewContentType.SYSTEM_OUTPUT);
-                errorCount += errorsInTraces;
-            }
+            printTraces(tracesConsoleView, text);
+            printTraces(errorsConsoleView, errors);
             scheduleTitlesUpdate();
+        }
+
+        private static void printTraces(@NotNull ConsoleView consoleView, @NotNull StringBuilder text) {
+            if (!text.isEmpty()) {
+                consoleView.print(text.toString(), ConsoleViewContentType.SYSTEM_OUTPUT);
+                text.setLength(0);
+            }
         }
 
         public void showError(@Nullable Throwable exception) {
             if (tracesConsoleView == null) {
                 return;
             }
-            String stacktrace = getStackTrace(exception);
-            tracesConsoleView.print(stacktrace, ConsoleViewContentType.ERROR_OUTPUT);
-            errorsConsoleView.print(stacktrace, ConsoleViewContentType.ERROR_OUTPUT);
+            if (exception != null && (shownErrors.contains(exception) || shownErrors.contains(exception.getCause()))) {
+                // Shown already with the end of the language server, which keeps the error of a failed start wrapped
+                return;
+            }
+            if (exception != null) {
+                shownErrors.add(exception);
+            }
+            errorsConsoleView.print(getStackTrace(exception), ConsoleViewContentType.ERROR_OUTPUT);
             errorCount++;
             scheduleTitlesUpdate();
+        }
+
+        /**
+         * Shows, in one line in the given tab, that the language server ended with the given exception, and the
+         * exception in the tab "Errors", unless it is there already: when the console opens only after the language
+         * server ended and started again, nothing else shows it (#2921).
+         */
+        private void showServerEnd(@NotNull ConsoleTab tab, @NotNull Throwable exception) {
+            showError(exception);
+            tab.showServerEnd(getReason(exception));
+        }
+
+        private void selectErrorsTab() {
+            tabbedPane.setSelectedIndex(ERRORS_TAB);
         }
 
         public void showLog(@NotNull MessageParams params, boolean error) {
@@ -1208,46 +1294,13 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         }
 
         /**
-         * Selects the tab "Logs", or the tab "Errors" if the language server logged nothing since it started and there
-         * are errors, as when its process can't start: it wrote no log, and its exception says why (#2910).
+         * Selects the tab "Server Log", or the tab "Errors" if the language server logged nothing since it started and
+         * there are errors, as when its process can't start: it wrote no log, and its exception says why (#2910).
          */
         public void selectLogTab() {
             // Select "Console" tab
             showConsole();
             tabbedPane.setSelectedIndex(logCount == logCountAtStart && errorCount > 0 ? ERRORS_TAB : LOGS_TAB);
-        }
-
-        /**
-         * Shows, in the tab "Traces", what says that the trace of the given language server is off while it is off and
-         * its console is empty, and the console otherwise.
-         *
-         * @param languageServer the language server of this panel.
-         */
-        private void updateTracesCard(@NotNull LanguageServerWrapper languageServer) {
-            if (tracesPanel == null || LSPConsoleToolWindowPanel.this.isDisposed() || project.isDisposed()) {
-                return;
-            }
-            traceOffShown = languageServer.getServerTrace() == ServerTrace.off && tracesConsoleView.getContentSize() == 0;
-            ((CardLayout) tracesPanel.getLayout()).show(tracesPanel, traceOffShown ? NAME_TRACES_OFF : NAME_TRACES_CONSOLE);
-        }
-
-        /**
-         * Creates what the tab "Traces" shows while the trace of the given language server is off: one sentence, in the
-         * middle of the tab as the empty text of a view, that it is off, with a link which turns it on, at the verbose
-         * level (#2534).
-         *
-         * @param languageServer the language server of this panel.
-         * @return the panel.
-         */
-        private @NotNull JPanel createTraceOffPanel(@NotNull LanguageServerWrapper languageServer) {
-            var panel = new JBPanelWithEmptyText();
-            traceOffText = panel.getEmptyText();
-            enableTraceAction = e -> enableTrace(languageServer);
-            traceOffText.setText(LanguageServerBundle.message("lsp.console.traces.off.text") + " ")
-                    .appendText(LanguageServerBundle.message("lsp.console.traces.off.enable.text"),
-                            SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, enableTraceAction)
-                    .appendText(" " + LanguageServerBundle.message("lsp.console.traces.off.enable.purpose"));
-            return panel;
         }
 
         private void onClear(@NotNull ConsoleView consoleView, @NotNull Runnable resetCount) {
@@ -1272,6 +1325,9 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                     tabbedPane.setTitleAt(TRACES_TAB, getTabTitle("lsp.console.tabs.traces.title", traceCount));
                     tabbedPane.setTitleAt(LOGS_TAB, getTabTitle("lsp.console.tabs.logs.title", logCount));
                     tabbedPane.setTitleAt(ERRORS_TAB, getTabTitle("lsp.console.tabs.errors.title", errorCount));
+                    // Their texts lead to the errors once there are any
+                    tracesTab.update();
+                    logsTab.update();
                 }
             }, ModalityState.any());
         }
@@ -1323,5 +1379,100 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             }
         }
 
+        /**
+         * A tab whose console shows once something prints in it, as an installation does in the tab "LSP Trace", and
+         * which says in one sentence, in the middle, as the empty text of a view, why it is empty until then (#2534).
+         */
+        private class ConsoleTab {
+
+            private static final String NAME_CONSOLE = "console";
+            private static final String NAME_EMPTY = "empty";
+
+            private final ConsoleView consoleView;
+            private final Consumer<StatusText> emptyTextProvider;
+            private final JPanel panel = new JPanel(new CardLayout());
+            private final JBPanelWithEmptyText emptyPanel = new JBPanelWithEmptyText();
+            private final StatusText emptyText = emptyPanel.getEmptyText();
+            private boolean emptyTextShown;
+            // The last line which says that the language server ended, and the size of the console after it
+            private @Nullable String serverEnd;
+            private int sizeAfterServerEnd;
+
+            ConsoleTab(@NotNull ConsoleView consoleView, @NotNull Consumer<StatusText> emptyTextProvider) {
+                this.consoleView = consoleView;
+                this.emptyTextProvider = emptyTextProvider;
+                panel.add(consoleView.getComponent(), NAME_CONSOLE);
+                panel.add(emptyPanel, NAME_EMPTY);
+                if (consoleView instanceof ConsoleViewImpl consoleViewImpl && consoleViewImpl.getEditor() != null) {
+                    consoleViewImpl.getEditor().getDocument().addDocumentListener(new DocumentListener() {
+                        @Override
+                        public void documentChanged(@NotNull DocumentEvent event) {
+                            if (emptyTextShown == event.getDocument().getTextLength() > 0) {
+                                update();
+                            }
+                        }
+                    }, consoleView);
+                }
+            }
+
+            /**
+             * Shows the console, or what says why it is empty, with a link to the errors if there are any.
+             */
+            void update() {
+                if (LSPConsoleToolWindowPanel.this.isDisposed() || project.isDisposed()) {
+                    return;
+                }
+                boolean wasEmpty = emptyTextShown;
+                emptyTextShown = consoleView.getContentSize() == 0;
+                if (emptyTextShown) {
+                    emptyText.clear();
+                    emptyTextProvider.accept(emptyText);
+                    if (errorCount > 0) {
+                        emptyText.appendText(" ")
+                                .appendText(LanguageServerBundle.message("lsp.console.see.errors.text"),
+                                        SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, e -> selectErrorsTab())
+                                .appendText(".");
+                    }
+                }
+                // The focus stays in the tab, as after Clear All, rather than go on to another component
+                boolean moveFocus = emptyTextShown != wasEmpty && UIUtil.isFocusAncestor(panel);
+                ((CardLayout) panel.getLayout()).show(panel, emptyTextShown ? NAME_EMPTY : NAME_CONSOLE);
+                if (moveFocus) {
+                    (emptyTextShown ? emptyPanel : consoleView.getPreferredFocusableComponent()).requestFocusInWindow();
+                }
+            }
+
+            /**
+             * Prints one line with the given reason why the language server ended, with a link to the errors, unless
+             * the console is empty, or shows this line as its last one, as for a start which LSP4IJ tries again by
+             * itself.
+             */
+            void showServerEnd(@NotNull String reason) {
+                int size = consoleView.getContentSize();
+                if (size == 0 || (reason.equals(serverEnd) && (size == sizeAfterServerEnd || endsWithServerEnd()))) {
+                    return;
+                }
+                consoleView.print(reason + " ", ConsoleViewContentType.ERROR_OUTPUT);
+                consoleView.printHyperlink(LanguageServerBundle.message("lsp.console.see.errors.text"),
+                        project -> selectErrorsTab());
+                consoleView.print(".\n", ConsoleViewContentType.ERROR_OUTPUT);
+                serverEnd = reason;
+                sizeAfterServerEnd = consoleView.getContentSize();
+            }
+
+            /**
+             * Returns true if the text which the console shows ends with the last line which says that the language
+             * server ended, and nothing waits to be printed after it, as in a full console, which cuts its first lines
+             * off, so that its size says nothing.
+             */
+            private boolean endsWithServerEnd() {
+                if (!(consoleView instanceof ConsoleViewImpl consoleViewImpl) || consoleViewImpl.getEditor() == null) {
+                    return false;
+                }
+                var text = consoleViewImpl.getEditor().getDocument().getImmutableCharSequence();
+                return text.length() == consoleView.getContentSize() && StringUtil.endsWith(text,
+                        serverEnd + " " + LanguageServerBundle.message("lsp.console.see.errors.text") + ".\n");
+            }
+        }
     }
 }

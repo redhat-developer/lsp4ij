@@ -11,6 +11,8 @@ import com.intellij.execution.impl.ConsoleViewImpl;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.openapi.wm.RegisterToolWindowTask;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -30,6 +32,7 @@ import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.LanguageServerException;
+import com.redhat.devtools.lsp4ij.server.ServerWasStoppedException;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -370,6 +373,109 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
         }
     }
 
+    public void testShowLogsOfAStartWhichFailedBeforeTheViewOpenedShowsItsErrorRatherThanAnEarlierLog() {
+        var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        languageServer.updateStatus(ServerStatus.starting);
+        ServerMessageHandler.logStandardError(languageServer, "A line of the start which succeeded");
+        languageServer.updateStatus(ServerStatus.started);
+        // Started again by the user, once its command is gone
+        languageServer.updateStatus(ServerStatus.stopped);
+        languageServer.updateStatus(ServerStatus.starting);
+        languageServer.setServerError(new LanguageServerException("Cannot run program"));
+        var panel = new LSPConsoleToolWindowPanel(project);
+        var toolWindow = ToolWindowManager.getInstance(project).registerToolWindow(
+                RegisterToolWindowTask.notClosable(LSPConsoleToolWindowPanel.LANGUAGE_SERVERS_TOOL_WINDOW_ID));
+        try {
+            toolWindow.getContentManager().addContent(ContentFactory.getInstance().createContent(panel, "", false));
+            waitForLogs(panel, "A line of the start which succeeded");
+            var serverNode = panel.getExplorer().findNodeForServer(definition);
+            assertNotNull(serverNode);
+            var node = serverNode.getActiveProcessTreeNode();
+            assertNotNull(node);
+            PlatformTestUtil.waitWithEventsDispatching("The view must show the error",
+                    () -> panel.getTabTitles(node).contains("Errors (1)"), 10);
+
+            LSPConsoleToolWindowPanel.selectLogTab(definition, null, project);
+
+            PlatformTestUtil.waitWithEventsDispatching(() -> "Show Logs must select the error, not "
+                    + panel.getSelectedTabTitle(node), () -> "Errors (1)".equals(panel.getSelectedTabTitle(node)), 10);
+        } finally {
+            languageServer.setServerError(null);
+            languageServer.updateStatus(ServerStatus.stopped);
+            toolWindow.remove();
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testTheViewShowsEachRunFromBeforeItOpenedWithItsEnd() {
+        var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        languageServer.updateStatus(ServerStatus.starting);
+        ServerMessageHandler.logStandardError(languageServer, "A");
+        var stopped = new ServerWasStoppedException("The server was stopped unexpectedly.");
+        languageServer.setServerError(stopped);
+        languageServer.addServerEnd(stopped);
+        // LSP4IJ starts it again by itself
+        languageServer.updateStatus(ServerStatus.stopped);
+        languageServer.updateStatus(ServerStatus.starting);
+        languageServer.setServerError(null);
+        languageServer.updateStatus(ServerStatus.started);
+        ServerMessageHandler.logStandardError(languageServer, "B");
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            assertEquals("A\nThe server was stopped unexpectedly. See Errors.\nB\n", waitForLogs(panel, "B\n"));
+            // Which are there, though the language server runs again and has forgotten its error, and once
+            var serverNode = panel.getExplorer().findNodeForServer(definition);
+            assertNotNull(serverNode);
+            var node = serverNode.getActiveProcessTreeNode();
+            assertNotNull(node);
+            PlatformTestUtil.waitWithEventsDispatching(() -> "The error must show once: " + panel.getTabTitles(node),
+                    () -> panel.getTabTitles(node).contains("Errors (1)") && !languageServer.hasTraces(), 10);
+            var errors = (ConsoleViewImpl) panel.getErrorsConsoleView(node);
+            assertNotNull(errors);
+            errors.flushDeferredText();
+            assertEquals(1, StringUtil.getOccurrenceCount(errors.getText(), "ServerWasStoppedException"));
+        } finally {
+            languageServer.updateStatus(ServerStatus.stopped);
+            Disposer.dispose(panel);
+        }
+    }
+
+    public void testTheViewShowsThatALanguageServerEndedBeforeItOpenedAfterItsLastMessages() {
+        traceWith(ServerTrace.messages);
+        var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+        ServerMessageHandler.logStandardError(languageServer, "The last line");
+        var notification = new NotificationMessage();
+        notification.setMethod("test/last");
+        LanguageServerLifecycleManager.getInstance(project).logLSPMessage(notification,
+                new RemoteEndpoint(message -> {
+                }, new GenericEndpoint(new Object())), languageServer);
+        var stopped = new ServerWasStoppedException("The server was stopped unexpectedly.");
+        languageServer.setServerError(stopped);
+        languageServer.addServerEnd(stopped);
+        var panel = new LSPConsoleToolWindowPanel(project);
+        try {
+            String logs = waitForLogs(panel, "See Errors.");
+            assertEquals("The last line\nThe server was stopped unexpectedly. See Errors.\n", logs);
+            var serverNode = panel.getExplorer().findNodeForServer(definition);
+            assertNotNull(serverNode);
+            var processNode = serverNode.getActiveProcessTreeNode();
+            assertNotNull(processNode);
+            String[] traces = {""};
+            PlatformTestUtil.waitWithEventsDispatching(() -> "The end must show after the traces, but it shows: "
+                    + traces[0], () -> {
+                var view = (ConsoleViewImpl) panel.getTracesConsoleView(processNode);
+                assertNotNull(view);
+                view.flushDeferredText();
+                traces[0] = view.getText();
+                return traces[0].endsWith("The server was stopped unexpectedly. See Errors.\n");
+            }, 10);
+            assertTrue(traces[0], traces[0].contains("test/last"));
+        } finally {
+            languageServer.setServerError(null);
+            Disposer.dispose(panel);
+        }
+    }
+
     private void traceWith(@NotNull ServerTrace serverTrace) {
         var settings = ProjectLanguageServerSettings.getInstance(project);
         settings.updateSettings(definition.getId(), new LanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(serverTrace));
@@ -396,7 +502,8 @@ public class LanguageServerExplorerLoadTest extends LSPCodeInsightFixtureTestCas
     }
 
     /**
-     * Waits until the Log tab of the language server in the given view contains the given text, and returns its text.
+     * Waits until the Server Log tab of the language server in the given view contains the given text, and returns its
+     * text.
      */
     private @NotNull String waitForLogs(@NotNull LSPConsoleToolWindowPanel panel, @NotNull String text) {
         var explorer = panel.getExplorer();

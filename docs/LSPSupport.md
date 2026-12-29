@@ -13,8 +13,8 @@ Current state of [Base protocol](https://microsoft.github.io/language-server-pro
 [$/logTrace](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#logTrace): the
 trace of a language server follows its Trace setting in the LSP console, as VS Code's `trace.server` setting does. The
 `initialize` request sends it as `trace` (unless the connection provider asks for more than `off` with `getTrace`), and
-`$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Logs` tab of its LSP
-console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
+`$/setTrace` sends it again when it changes. The `$/logTrace` of the language server shows in the `Server Log` tab of
+its LSP console, as `[Trace - HH:mm:ss] message`, with its `verbose` details on the lines below.
 
 A language server can register a language feature dynamically with
 [client/registerCapability](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#client_registerCapability),

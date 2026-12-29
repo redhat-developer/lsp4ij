@@ -30,7 +30,8 @@ import java.util.List;
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
 /**
- * Language server listener to refresh the language server explorer according to the server state and fill the LSP console.
+ * Language server listener to refresh the language server explorer according to the server state and fill the LSP
+ * console.
  *
  * @author Angelo ZERR
  */
@@ -57,7 +58,7 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
         @Nullable LanguageServerProcessTreeNode processTreeNode = updateServerStatus(languageServer, serverStatus, selectProcess);
         if (processTreeNode != null && languageServer.hasTraces()) {
             // The traces from before the node, as from before the LSP console opened (#19)
-            scheduleFlushLogs(languageServer, processTreeNode);
+            scheduleFlushLogs(languageServer, processTreeNode, TRACE_FLUSH_DELAY_MS);
         }
     }
 
@@ -94,21 +95,19 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
         // LanguageServerLifecycleManager has kept the trace of the message, if the language server is traced
         if (processTreeNode != null && languageServer.hasTraces()) {
             // Display traces in LSP console
-            scheduleFlushLogs(languageServer, processTreeNode);
+            scheduleFlushLogs(languageServer, processTreeNode, TRACE_FLUSH_DELAY_MS);
         }
     }
 
     private void scheduleFlushLogs(@NotNull LanguageServerWrapper languageServer,
-                                   @NotNull LanguageServerProcessTreeNode processTreeNode) {
+                                   @NotNull LanguageServerProcessTreeNode processTreeNode,
+                                   long delayMs) {
         var traceFlushAlarm = languageServer.getTraceFlushAlarm();
         if (traceFlushAlarm == null) {
             return;
         }
         traceFlushAlarm.addRequest(() -> {
             if (disposed || explorer.isDisposed()) return;
-
-            // Get cached LSP traces
-            if (!languageServer.hasTraces()) return;
 
             // There are some LSP traces to display in the LSP console, which shows them at once
             List<LSPTraceMessage> batch = new ArrayList<>();
@@ -121,9 +120,8 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
             if (!batch.isEmpty()) {
                 invokeLaterIfNeeded(() -> showTraces(processTreeNode, batch));
             }
-        }, TRACE_FLUSH_DELAY_MS);
+        }, delayMs);
     }
-
 
     @Override
     public void handleError(@NotNull LanguageServerWrapper languageServer, @Nullable Throwable exception) {
@@ -137,8 +135,14 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                 return;
             }
             showError(processTreeNode, exception);
+            // The end of the language server, if it ended, after its log lines (#2921)
+            explorer.showPendingLogs(processTreeNode, languageServer);
             processTreeNode.refresh();
         });
+        if (languageServer.hasTraces()) {
+            // And after its traces
+            scheduleFlushLogs(languageServer, processTreeNode, 0L);
+        }
     }
 
     @Override
@@ -238,7 +242,8 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     refreshProcessNodes(serverNode);
                 }
                 if ((inserted || replaced) && node.getLanguageServer() == languageServer) {
-                    // The lines of its Log tab from before the node, as from before the LSP console opened (#2725)
+                    // The lines of its Server Log tab from before the node, as from before the LSP console opened
+                    // (#2725)
                     explorer.showPendingLogs(node, languageServer);
                 }
                 if (select && !explorer.isEditingCommand(serverNode)) {

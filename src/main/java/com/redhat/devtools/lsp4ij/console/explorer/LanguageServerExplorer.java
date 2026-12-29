@@ -461,8 +461,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     }
 
     /**
-     * Shows the given LSP traces in the tab "Traces" of the given process node, and those of errors in its tab "Errors"
-     * too.
+     * Shows the given LSP traces in the tab "LSP Trace" of the given process node, and those of errors in its tab
+     * "Errors" too.
      *
      * @param processTreeNode the process node.
      * @param traces          the LSP traces, oldest first.
@@ -474,8 +474,8 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     }
 
     /**
-     * Shows the lines of the Log tab of the given language server that wait for the given node of its process, which
-     * the explorer just created or gave to it (#2725).
+     * Shows the lines of the Server Log tab of the given language server that wait for the given node of its process,
+     * which the explorer just created or gave to it (#2725).
      *
      * @param processTreeNode the process node.
      * @param languageServer  the language server.

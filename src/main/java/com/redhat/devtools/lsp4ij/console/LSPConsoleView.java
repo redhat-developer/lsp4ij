@@ -18,6 +18,7 @@ import com.intellij.execution.impl.EditorHyperlinkSupport;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.console.actions.AutoFoldingAction;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
@@ -62,9 +63,12 @@ public class LSPConsoleView extends LSPConsoleViewBase {
             String foldingPaceholder = null;
             int lineNumber = 0;
             boolean expanded = AutoFoldingAction.shouldLSPTracesBeExpanded(editor);
+            // The line which says that the language server ended isn't part of the trace before it (#2921)
+            String serverEnd = " " + LanguageServerBundle.message("lsp.console.see.errors.text") + ".";
             for (int line = startLine; line <= endLine; line++) {
                 var lineText = EditorHyperlinkSupport.getLineText(document, line, false);
-                if (lineText.startsWith("[Trace")) {
+                boolean startsTrace = lineText.startsWith("[Trace");
+                if (startsTrace || lineText.endsWith(serverEnd)) {
                     var foldingEndOffset = document.getLineStartOffset(line) - 1;
                     if (foldingStartOffset != -1 && lineNumber > 0) {
                         // Fold the previous Trace
@@ -73,7 +77,7 @@ public class LSPConsoleView extends LSPConsoleViewBase {
                             region.setExpanded(expanded);
                         }
                     }
-                    foldingStartOffset = foldingEndOffset + 1;
+                    foldingStartOffset = startsTrace ? foldingEndOffset + 1 : -1;
                     foldingPaceholder = lineText;
                     lineNumber = 0;
                 } else {
@@ -94,9 +98,11 @@ public class LSPConsoleView extends LSPConsoleViewBase {
     }
 
     /**
-     * Returns true if language server settings is configured with "verbose" level trace for the language server and false otherwise.
+     * Returns true if language server settings is configured with "verbose" level trace for the language server and
+     * false otherwise.
      *
-     * @return true if language server settings is configured with "verbose" level trace for the language server and false otherwise.
+     * @return true if language server settings is configured with "verbose" level trace for the language server and
+     * false otherwise.
      */
     private boolean canApplyFolding() {
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings settings = ProjectLanguageServerSettings.getInstance(getProject()).getLanguageServerSettings(serverDefinition.getId());
