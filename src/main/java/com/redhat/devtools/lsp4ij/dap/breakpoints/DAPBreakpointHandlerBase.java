@@ -21,6 +21,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.*;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
@@ -294,7 +295,8 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                         .thenRun(() -> sentSources.remove(source, token));
             }
         }
-        return CompletableFuture.allOf(setBreakpointsFutures.toArray(EMPTY_COMPLETABLE_FUTURES));
+        // A refused request fails the start of a debug session at once, without the answers for the other files (#2939)
+        return CompletableFutures.allOfOrFirstFailure(setBreakpointsFutures);
     }
 
     /**

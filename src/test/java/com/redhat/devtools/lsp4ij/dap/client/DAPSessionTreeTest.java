@@ -42,6 +42,9 @@ import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -106,6 +109,24 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         waitForDisconnect(child);
         PlatformTestUtil.waitWithEventsDispatching("the client closes the connection of the child session",
                 child.listening::isDone, BOUND_SECONDS);
+        assertTheDebugSessionKeepsRunning(root);
+
+        root.terminated();
+        waitForTheDebugSessionToStop();
+    }
+
+    public void testAChildSessionWhoseStartIsRefusedEndsAndDoesNotKeepTheDebugSessionRunning() throws Exception {
+        var root = debug();
+        server.refuseAttach = true;
+
+        var answer = root.startChildSession();
+        var child = nextSession("the child session connects");
+
+        PlatformTestUtil.waitWithEventsDispatching("the debug adapter gets the error as the answer to 'startDebugging'",
+                answer::isCompletedExceptionally, BOUND_SECONDS);
+        waitForDisconnect(child);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console shows the error: " + console(),
+                () -> console().contains(Session.ATTACH_ERROR), BOUND_SECONDS);
         assertTheDebugSessionKeepsRunning(root);
 
         root.terminated();
@@ -648,6 +669,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         // The sessions which no test has taken yet, and all of them
         private final LinkedBlockingQueue<Session> sessions = new LinkedBlockingQueue<>();
         private final List<Session> all = new CopyOnWriteArrayList<>();
+        // Whether the next sessions refuse 'attach'
+        private volatile boolean refuseAttach;
         private final Future<?> accepting;
 
         SessionServer() throws IOException {
@@ -655,7 +678,7 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
             this.accepting = executor.submit(() -> {
                 try {
                     while (!serverSocket.isClosed()) {
-                        var session = new Session(serverSocket.accept(), executor);
+                        var session = new Session(serverSocket.accept(), executor, refuseAttach);
                         all.add(session);
                         sessions.add(session);
                     }
@@ -695,7 +718,10 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
      */
     private static class Session implements IDebugProtocolServer {
 
+        static final String ATTACH_ERROR = "The target is gone";
+
         private final Socket socket;
+        private final boolean refuseAttach;
         private final IDebugProtocolClient client;
         private final RemoteEndpoint remoteEndpoint;
         // Done once the client has closed the connection
@@ -713,8 +739,9 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         private volatile Session answerOnceDisconnected;
         private volatile @Nullable CompletableFuture<Void> disconnectAnswer;
 
-        Session(@NotNull Socket socket, @NotNull ExecutorService executor) throws IOException {
+        Session(@NotNull Socket socket, @NotNull ExecutorService executor, boolean refuseAttach) throws IOException {
             this.socket = socket;
+            this.refuseAttach = refuseAttach;
             var launcher = DSPLauncher.createServerLauncher(this, socket.getInputStream(), socket.getOutputStream(),
                     executor, consumer -> consumer);
             this.client = launcher.getRemoteProxy();
@@ -725,11 +752,11 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         /**
          * Asks the client to start a child session, which connects to the server on its own connection.
          */
-        void startChildSession() {
+        CompletableFuture<Void> startChildSession() {
             var args = new StartDebuggingRequestArguments();
             args.setConfiguration(Map.of());
             args.setRequest(StartDebuggingRequestArgumentsType.ATTACH);
-            client.startDebugging(args);
+            return client.startDebugging(args);
         }
 
         void terminated() {
@@ -807,6 +834,10 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
         @Override
         public CompletableFuture<Void> attach(Map<String, Object> args) {
+            if (refuseAttach) {
+                return CompletableFuture.failedFuture(new ResponseErrorException(
+                        new ResponseError(ResponseErrorCode.RequestFailed, ATTACH_ERROR, null)));
+            }
             return CompletableFuture.completedFuture(null).thenRun(client::initialized);
         }
 
