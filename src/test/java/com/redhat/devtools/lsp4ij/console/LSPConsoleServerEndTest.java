@@ -262,9 +262,13 @@ public class LSPConsoleServerEndTest extends LSPCodeInsightFixtureTestCase {
         waitForLogs(LINE);
         int size = textOf(panel.getLogsConsoleView(node)).length();
 
-        panel.getLogsConsoleView(node).clear();
-        PlatformTestUtil.waitWithEventsDispatching("Clear All must empty the tab",
-                () -> panel.getEmptyLogsText(node) != null && panel.getTabTitles(node).contains("Server Log"), TIMEOUT);
+        var logs = (ConsoleViewImpl) panel.getLogsConsoleView(node);
+        assertNotNull(logs);
+        logs.clear();
+        // The console clears its text after the title and the text of the empty tab say so: a flush before then, as
+        // that of waitForLogs, would add the next lines to the old text
+        PlatformTestUtil.waitWithEventsDispatching("Clear All must empty the tab", () -> logs.getText().isEmpty()
+                && panel.getEmptyLogsText(node) != null && panel.getTabTitles(node).contains("Server Log"), TIMEOUT);
         // As long as what was there before, the line included
         ServerMessageHandler.logStandardError(languageServer, "x".repeat(size - 1));
         end(new ServerWasStoppedException(STOPPED));
