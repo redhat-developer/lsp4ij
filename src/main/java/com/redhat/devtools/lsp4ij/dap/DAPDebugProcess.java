@@ -253,6 +253,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     private volatile Status status;
     private final Object statusLock = new Object();
     private Supplier<TransportStreams> streamsSupplier;
+    // Whether the first session talks with the debug adapter over its standard input and output
+    private volatile boolean stdioTransport;
     // Set by the task which starts the debug session, and read by stop(), which another thread can run
     private volatile DAPClient parentClient;
     // The evaluator of Evaluate Expression while the program runs
@@ -354,7 +356,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                                 // Call again serverReadyFuture.getPort() because the trace tracker could extract it.
                                 // ex: with Go DAP server, the server start command doesn't define some port, but the DAP server generates
                                 // the following trace "DAP server listening at: 127.0.0.1:51694"
-                                return getTransportStreams(executionResult, serverReadyFuture.getAddress(), serverReadyFuture.getPort());
+                                Integer port = serverReadyFuture.getPort();
+                                stdioTransport = port == null;
+                                return getTransportStreams(executionResult, serverReadyFuture.getAddress(), port);
                             } catch (IOException e) {
                                 throw new RuntimeException(e);
                             }
@@ -971,6 +975,44 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
     public Supplier<TransportStreams> getStreamsSupplier() {
         return streamsSupplier;
+    }
+
+    /**
+     * Connects a new DAP session to the debug adapter, and returns the streams of its connection.
+     * <p>
+     * A session which the debug adapter starts with 'startDebugging', and has attach, connects to the address which its
+     * configuration names, if it names one (#2947). Any other connects to the port of the debug adapter, as the first
+     * session. It can't share the standard input and output of the debug adapter with the first session: neither would
+     * know which messages are its own.
+     *
+     * @param childSession  true for a session which the debug adapter starts, and false for the first one.
+     * @param debugMode     launch or attach.
+     * @param configuration the configuration of the session.
+     * @return the streams of the connection.
+     * @throws RuntimeException if the connection fails, or the session has none of its own to the debug adapter.
+     */
+    @ApiStatus.Internal
+    public @NotNull TransportStreams connect(boolean childSession,
+                                             @NotNull DebugMode debugMode,
+                                             @NotNull Map<String, Object> configuration) {
+        if (childSession) {
+            var address = debugMode == DebugMode.ATTACH ? serverDescriptor.getChildSessionAddress(configuration) : null;
+            if (address != null && address.getPort() != null) {
+                try {
+                    return new TransportStreams.SocketTransportStreams(address.getAddress(), address.getPort());
+                } catch (RuntimeException e) {
+                    var cause = e.getCause() != null ? e.getCause() : e;
+                    String host = StringUtils.isNotBlank(address.getAddress()) ? address.getAddress() : "localhost";
+                    throw new IllegalStateException(DAPBundle.message("dap.child.session.connection.failed",
+                            host + ":" + address.getPort(),
+                            cause.getMessage() != null ? cause.getMessage() : cause.toString()), e);
+                }
+            }
+            if (stdioTransport) {
+                throw new IllegalStateException(DAPBundle.message("dap.child.session.without.address"));
+            }
+        }
+        return streamsSupplier.get();
     }
 
     /**

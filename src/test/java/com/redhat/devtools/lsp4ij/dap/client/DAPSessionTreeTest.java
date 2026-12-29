@@ -10,11 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client;
 
+import com.google.gson.JsonParser;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
@@ -48,11 +51,14 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +88,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
     private SessionServer server;
     private XDebugSession session;
+    // The debug adapter of a session which starts one, rather than attach to the server
+    private @Nullable ProcessHandler adapterProcess;
     // What the console of the session prints, also once IntelliJ disposed it as the session stopped
     private DebugSessionConsoleText consoleText;
 
@@ -90,6 +98,14 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         try {
             if (session != null && !session.isStopped()) {
                 session.stop();
+            }
+            if (adapterProcess != null) {
+                // The project is disposed once the end of the process is told to all its listeners, see
+                // DebugAdapterProcessEnd, and the threads which read its output are gone
+                PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends with its session",
+                        () -> adapterProcess.waitFor(0), BOUND_SECONDS);
+                PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
+                        DAPAttachStartsTheDebugAdapterSessionTest::isConnectionClosed, BOUND_SECONDS);
             }
             if (server != null) {
                 server.close();
@@ -113,6 +129,86 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
 
         root.terminated();
         waitForTheDebugSessionToStop();
+    }
+
+    public void testAChildSessionSendsTheRequestWhichTheDebugAdapterAsksFor() throws Exception {
+        var root = debug();
+        assertEquals("attach", root.startedWith);
+
+        var launched = startChildSession(root, StartDebuggingRequestArgumentsType.LAUNCH);
+        assertEquals("launch", launched.startedWith);
+
+        // As debugpy, which has the client attach to each process that the launched program starts (#2947)
+        var attached = startChildSession(launched, StartDebuggingRequestArgumentsType.ATTACH);
+        assertEquals("attach", attached.startedWith);
+
+        // Without the request, which the protocol requires: as the session which starts it
+        assertEquals("launch", startChildSession(launched, null).startedWith);
+        root.terminated();
+    }
+
+    public void testAChildSessionOfAnAdapterOnItsStandardStreamsConnectsToTheAddressItNames() throws Exception {
+        server = new SessionServer();
+        Path trace = launchOnStandardStreams(server.getPort());
+
+        var child = nextSession("the child session connects to the address of its configuration");
+        PlatformTestUtil.waitWithEventsDispatching("the child session is configured", child.configured::isDone,
+                BOUND_SECONDS);
+        assertEquals("attach", child.startedWith);
+        waitForLine(trace, "startDebugging succeeded");
+        // The first session goes on over the standard streams, whose requests are its own
+        assertEquals(1, Files.readAllLines(trace).stream().filter("initialize"::equals).count());
+
+        session.stop();
+        waitForLine(trace, "disconnect");
+        PlatformTestUtil.waitWithEventsDispatching("the client closes the connection of the child session",
+                child.listening::isDone, BOUND_SECONDS);
+    }
+
+    public void testAChildSessionOfAnAdapterOnItsStandardStreamsWithoutAnAddressIsRefused() throws Exception {
+        Path trace = launchOnStandardStreams(0);
+        String message = DAPBundle.message("dap.child.session.without.address");
+
+        waitForLine(trace, "startDebugging failed: " + message);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says why: " + console(),
+                () -> console().contains(message), BOUND_SECONDS);
+        assertFalse("the debug session keeps running", getDebugProcess().isStopping());
+        assertEquals(1, Files.readAllLines(trace).stream().filter("initialize"::equals).count());
+    }
+
+    /**
+     * Launches a program with a {@link StdioChildSessionAdapter}, whose child session gets the given port, and returns
+     * the file where it records what it gets, once the debug session started.
+     */
+    private @NotNull Path launchOnStandardStreams(int port) throws Exception {
+        Path trace = getTempDir().createDir().resolve("trace.txt");
+        var configuration = createConfiguration();
+        configuration.setDebugMode(DebugMode.LAUNCH);
+        String classPath = PathManager.getJarPathForClass(StdioChildSessionAdapter.class) + File.pathSeparator
+                + PathManager.getJarPathForClass(JsonParser.class);
+        Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        configuration.setCommand("\"" + java + "\" -cp \"" + classPath + "\" "
+                + StdioChildSessionAdapter.class.getName() + " " + port + " \"" + trace + "\"");
+        // As the template of debugpy
+        configuration.setAttachAddress("$connect.host");
+        configuration.setAttachPort("$connect.port");
+        execute(configuration);
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts", this::findSession, BOUND_SECONDS);
+        adapterProcess = session.getDebugProcess().getProcessHandler();
+        return trace;
+    }
+
+    private static void waitForLine(@NotNull Path trace, @NotNull String line) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the debug adapter gets '" + line + "', not only "
+                + readLines(trace), () -> readLines(trace).contains(line), BOUND_SECONDS);
+    }
+
+    private static @NotNull List<String> readLines(@NotNull Path file) {
+        try {
+            return Files.exists(file) ? Files.readAllLines(file) : List.of();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     public void testAChildSessionWhoseStartIsRefusedEndsAndDoesNotKeepTheDebugSessionRunning() throws Exception {
@@ -563,37 +659,54 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
      */
     private @NotNull Session debug() throws Exception {
         server = new SessionServer();
+        var configuration = createConfiguration();
+        configuration.setDebugMode(DebugMode.ATTACH);
+        configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
+        configuration.setAttachPort(String.valueOf(server.getPort()));
+        execute(configuration);
+        var root = nextSession("the debug session connects");
+        PlatformTestUtil.waitWithEventsDispatching("the debug session starts and its root session is configured",
+                () -> findSession() && root.configured.isDone(), BOUND_SECONDS);
+        return root;
+    }
+
+    private @NotNull DAPRunConfiguration createConfiguration() {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("session tree", type.getConfigurationFactories()[0]);
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
-        configuration.setDebugMode(DebugMode.ATTACH);
-        configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
-        configuration.setAttachPort(String.valueOf(server.getPort()));
         configuration.setDapParameters("{}");
+        return configuration;
+    }
+
+    private void execute(@NotNull DAPRunConfiguration configuration) throws Exception {
         // the debug process connects to the DAP server in the background, as it does outside tests
         PlatformTestUtil.withSystemProperty("intellij.progress.task.ignoreHeadless", "true", () ->
                 ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                         .buildAndExecute());
-        var root = nextSession("the debug session connects");
-        PlatformTestUtil.waitWithEventsDispatching("the debug session starts and its root session is configured", () -> {
-            // no session tab is selected in tests, so there is no current session
-            var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
-            if (session == null && sessions.length == 1) {
-                session = sessions[0];
-                // Before the session can stop, as IntelliJ disposes its console then
-                consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
-            }
-            return session != null && root.configured.isDone();
-        }, BOUND_SECONDS);
-        return root;
+    }
+
+    private boolean findSession() {
+        // no session tab is selected in tests, so there is no current session
+        var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
+        if (session == null && sessions.length == 1) {
+            session = sessions[0];
+            // Before the session can stop, as IntelliJ disposes its console then
+            consoleText = DebugSessionConsoleText.keep(session, getTestRootDisposable());
+        }
+        return session != null;
     }
 
     /**
      * Asks the client of the given session to start a child session, and returns it once it is configured.
      */
     private @NotNull Session startChildSession(@NotNull Session parent) {
-        parent.startChildSession();
+        return startChildSession(parent, StartDebuggingRequestArgumentsType.ATTACH);
+    }
+
+    private @NotNull Session startChildSession(@NotNull Session parent,
+                                               @Nullable StartDebuggingRequestArgumentsType request) {
+        parent.startChildSession(request);
         var child = nextSession("the child session connects");
         PlatformTestUtil.waitWithEventsDispatching("the child session is configured", child.configured::isDone, BOUND_SECONDS);
         return child;
@@ -738,6 +851,8 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         private volatile Session droppedOnDisconnect;
         private volatile Session answerOnceDisconnected;
         private volatile @Nullable CompletableFuture<Void> disconnectAnswer;
+        // The request which started this session, once it got it: 'launch' or 'attach'
+        private volatile @Nullable String startedWith;
 
         Session(@NotNull Socket socket, @NotNull ExecutorService executor, boolean refuseAttach) throws IOException {
             this.socket = socket;
@@ -753,9 +868,15 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
          * Asks the client to start a child session, which connects to the server on its own connection.
          */
         CompletableFuture<Void> startChildSession() {
+            return startChildSession(StartDebuggingRequestArgumentsType.ATTACH);
+        }
+
+        CompletableFuture<Void> startChildSession(@Nullable StartDebuggingRequestArgumentsType request) {
             var args = new StartDebuggingRequestArguments();
             args.setConfiguration(Map.of());
-            args.setRequest(StartDebuggingRequestArgumentsType.ATTACH);
+            if (request != null) {
+                args.setRequest(request);
+            }
             return client.startDebugging(args);
         }
 
@@ -833,7 +954,14 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
         }
 
         @Override
+        public CompletableFuture<Void> launch(Map<String, Object> args) {
+            startedWith = "launch";
+            return CompletableFuture.completedFuture(null).thenRun(client::initialized);
+        }
+
+        @Override
         public CompletableFuture<Void> attach(Map<String, Object> args) {
+            startedWith = "attach";
             if (refuseAttach) {
                 return CompletableFuture.failedFuture(new ResponseErrorException(
                         new ResponseError(ResponseErrorCode.RequestFailed, ATTACH_ERROR, null)));
