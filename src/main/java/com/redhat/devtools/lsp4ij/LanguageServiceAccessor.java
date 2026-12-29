@@ -807,6 +807,22 @@ public class LanguageServiceAccessor implements Disposable {
         return getLanguageServers(file, beforeStartingServerFilter, afterStartingServerFilter, null, scope);
     }
 
+    /**
+     * Connects the language servers of one definition which match the file, for one bounded operation, without waiting
+     * for the other language servers of the file, of which one can start for a while.
+     *
+     * @see #getLanguageServersForScope(PsiFile, Predicate, Predicate, DocumentConnectionScope)
+     */
+    @ApiStatus.Internal
+    public CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServersForScope(
+            @NotNull PsiFile file, @NotNull LanguageServerDefinition serverDefinition,
+            @NotNull DocumentConnectionScope scope) {
+        if (project.isDisposed() || project.isDefault()) {
+            return CompletableFuture.completedFuture(Collections.emptyList());
+        }
+        return getLanguageServers(file, null, null, serverDefinition, scope);
+    }
+
     @NotNull
     CompletableFuture<@NotNull List<LanguageServerItem>> getLanguageServers(@NotNull PsiFile psiFile,
                                                                             @Nullable Predicate<LSPClientFeatures> beforeStartingServerFilter,
