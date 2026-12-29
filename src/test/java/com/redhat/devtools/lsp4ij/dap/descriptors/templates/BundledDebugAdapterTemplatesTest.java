@@ -28,6 +28,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -117,17 +118,15 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
     }
 
     /**
-     * Debugpy's installer installs debugpy with the Python that its check and its launch command run, on each OS: a
-     * {@code pip} of another Python would install it where the launch doesn't find it.
+     * Debugpy's installer checks and installs debugpy with the Python of its launch command, also once the user changed
+     * it in the settings (#2924): a {@code pip} of another Python would install it where the launch doesn't find it.
      */
     public void testDebugpyInstallsWithThePythonOfItsCheckAndItsLaunch() {
         var template = template("python-debugpy");
         JsonObject installer = JsonParser.parseString(template.getInstallerConfiguration()).getAsJsonObject();
-        JsonObject check = installer.getAsJsonObject("check").getAsJsonObject("exec").getAsJsonObject("command");
-        JsonObject run = installer.getAsJsonObject("run").getAsJsonObject("exec").getAsJsonObject("command");
-        for (String os : List.of("windows", "default")) {
-            String python = interpreter(check.get(os).getAsString());
-            assertEquals(os, python + " -m pip install debugpy", run.get(os).getAsString());
+        for (var command : Map.of("check", "-m debugpy --version", "run", "-m pip install debugpy").entrySet()) {
+            assertEquals("\"${server.command.program}\" " + command.getValue(),
+                    installer.getAsJsonObject(command.getKey()).getAsJsonObject("exec").get("command").getAsString());
         }
         String launchPython = interpreter(template.getOSProgramArgs());
         assertEquals(SystemInfo.isWindows ? "python" : "python3", launchPython);

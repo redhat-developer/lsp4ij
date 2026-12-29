@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
@@ -306,6 +307,13 @@ public class CancellationSupport implements CancelChecker {
         notification.setSubtitle(subtitle);
         addStartCheckActions(notification, error);
         notification.addAction(new ShowErrorLogAction(languageServer));
+        if (error instanceof ServerNotInstalledException) {
+            // As the question whether to install it, which the user answered with Not now (#2924)
+            var editServer = new EditServerAction(languageServerDefinition);
+            // A link, as the other actions, which have no icon
+            editServer.getTemplatePresentation().setIcon(null);
+            notification.addAction(editServer);
+        }
         if (withErrorReportingActions) {
             notification.addAction(new DisableLanguageServerErrorAction(notification, languageServerDefinition, project));
             notification.addAction(new ReportErrorInLogAction(notification, languageServerDefinition, project));

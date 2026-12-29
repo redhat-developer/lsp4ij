@@ -17,6 +17,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Collection;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Debug Adapter Protocol (DAP) descriptor factory listener API.
@@ -65,6 +66,8 @@ public interface DebugAdapterServerListener {
         private final boolean installerConfigurationChanged;
         // How LSP4IJ talks to the debug adapter (#2563)
         public final boolean transportChanged;
+        // Whether an installer made the change, as its configureServer does, rather than the user (#2924)
+        private boolean updatedByInstaller;
 
         public ChangedEvent(@NotNull DebugAdapterServerDefinition serverDefinition,
                             boolean nameChanged,
@@ -131,6 +134,31 @@ public interface DebugAdapterServerListener {
             this.attachStartServerChanged = attachStartServerChanged;
             this.installerConfigurationChanged = installerConfigurationChanged;
             this.transportChanged = transportChanged;
+        }
+
+        /**
+         * Says that an installer made this change, as with its {@code configureServer}, rather than the user.
+         *
+         * @return this event.
+         */
+        @ApiStatus.Internal
+        public @NotNull ChangedEvent byInstaller() {
+            updatedByInstaller = true;
+            return this;
+        }
+
+        /**
+         * Returns true if the user changed what the check or the run of the installer of the debug adapter depends on:
+         * its installer, or how it starts, with its environment. Not if the installer did, whose check would otherwise
+         * run again because of itself.
+         */
+        @ApiStatus.Internal
+        public boolean changesInstallation() {
+            return !updatedByInstaller && (installerConfigurationChanged
+                    || commandChanged
+                    || userEnvironmentVariablesChanged
+                    || includeSystemEnvironmentVariablesChanged
+                    || transportChanged);
         }
     }
 

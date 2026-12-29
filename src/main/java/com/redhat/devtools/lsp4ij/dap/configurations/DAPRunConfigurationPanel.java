@@ -15,7 +15,6 @@ import com.intellij.ide.nls.NlsMessages;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.HyperlinkLabel;
@@ -1027,8 +1026,7 @@ public final class DAPRunConfigurationPanel implements Disposable {
             return;
         }
         // By its id: two debug adapters may have the same name
-        ShowSettingsUtil.getInstance().showSettingsDialog(project, DebugAdapterServerListConfigurable.class,
-                configurable -> configurable.setDisplayNodeId(debugAdapter.getId()));
+        DebugAdapterServerListConfigurable.showServer(project, debugAdapter.getId());
     }
 
     /**

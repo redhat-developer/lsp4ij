@@ -10,15 +10,27 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation;
 
+import com.intellij.ide.actions.ShowSettingsUtilImpl;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.popup.Balloon;
+import com.intellij.openapi.ui.popup.JBPopupListener;
+import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.wm.IdeFrame;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -31,19 +43,26 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerChangedEvent;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -56,6 +75,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -84,6 +104,8 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     // The notifications of the IDE and of the project
     private final Set<Notification> notifications = new CopyOnWriteArraySet<>();
     private volatile boolean checkPasses;
+    // What happens while the next check runs, after it read the settings: the check fails or passes as it did before
+    private volatile @Nullable Runnable duringCheck;
     // The first run of a "slow" task waits until it is cancelled: whether it started, and whether it was cancelled
     private final CompletableFuture<Void> slowRunStarted = new CompletableFuture<>();
     private final CompletableFuture<Void> slowRunCancelled = new CompletableFuture<>();
@@ -114,7 +136,13 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                     if ("stubborn".equals(name) && stubbornRunStarted.complete(null)) {
                         stubbornRelease.join();
                     }
-                    return !"check".equals(name) || checkPasses;
+                    boolean passes = checkPasses;
+                    var during = duringCheck;
+                    if ("check".equals(name) && during != null) {
+                        duringCheck = null;
+                        during.run();
+                    }
+                    return !"check".equals(name) || passes;
                 }
             };
         });
@@ -650,6 +678,462 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertSize(2, questions);
     }
 
+    public void testAChangedInstallerAsksANewQuestionWithItsOwnCommands() throws Exception {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+        assertEquals(List.of(), questions.get(0).commands());
+        assertEquals(settingsPage(), questions.get(0).settings());
+
+        definition.setInstallerConfigurationContent("""
+                {
+                  "name": "Test server",
+                  "scope": "global",
+                  "check": {"%s": {"name": "check"}},
+                  "run": {"exec": {"name": "New", "command": "install-the-new-one"}}
+                }""".formatted(TASK));
+        change(false, true);
+
+        PlatformTestUtil.waitWithEventsDispatching("The changed installer must ask", () -> questions.size() == 2,
+                TIMEOUT);
+        assertTrue("The question of the old installer goes", answers.get(0).isDone());
+        assertEquals("Install runs these", List.of("install-the-new-one"), questions.get(1).commands());
+        PlatformTestUtil.waitWithEventsDispatching("It waits for its answer", installer::isAskingToInstall, TIMEOUT);
+        assertFalse("What waits for the installation goes on waiting", installation.isDone());
+        assertEquals(List.of("check", "check"), runs);
+        assertEmpty(notInstalledNotifications());
+
+        answers.get(1).complete(false);
+        assertNotInstalled(end(installation));
+        assertSize(2, questions);
+    }
+
+    public void testACommandWhichIsInstalledAnswersTheQuestion() throws Exception {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        // As with the command of a server which is installed somewhere else
+        checkPasses = true;
+        var changed = LanguageServersRegistry.getInstance().updateServerDefinition(
+                new LanguageServersRegistry.UpdateServerDefinitionRequest(getProject(), definition, SERVER_NAME, null,
+                        "/installed/elsewhere --stdio", null, Map.of(), false, List.of(), null,
+                        definition.getInstallerConfigurationContent(), null, definition.getTransport()), false);
+        assertNotNull(changed);
+        assertTrue(changed.changesInstallation());
+        LanguageServersRegistry.getInstance().handleChangeEvent(changed);
+
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+        assertEquals("Nothing is installed", List.of("check", "check"), runs);
+        assertTrue("The question goes", answers.get(0).isDone());
+        assertSize(1, questions);
+    }
+
+    public void testAChangedCommandWhichIsNotInstalledAsksOnceRatherThanForTheRestartToo() {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        // Which restarts a language server that runs
+        change(true, false);
+
+        PlatformTestUtil.waitWithEventsDispatching("The change must ask again", () -> questions.size() == 2, TIMEOUT);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertSize(2, questions);
+        assertEquals(List.of("check", "check"), runs);
+        assertTrue(installer.isAskingToInstall());
+        assertEmpty(notInstalledNotifications());
+    }
+
+    public void testAChangeWhileTheCheckRunsChecksAgainBeforeItAsks() throws Exception {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        // As another command, applied right after one with a typo
+        duringCheck = () -> {
+            checkPasses = true;
+            change(true, false);
+        };
+
+        var installation = end(installer.checkInstallation());
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals(List.of("check", "check"), runs);
+        assertEmpty(questions);
+    }
+
+    public void testACheckWhichPassesForTheCommandFromBeforeAChangeRunsAgain() {
+        var installer = installerOf(definition);
+        checkPasses = true;
+        duringCheck = () -> {
+            checkPasses = false;
+            change(true, false);
+        };
+
+        installer.checkInstallation();
+
+        PlatformTestUtil.waitWithEventsDispatching("The new command isn't installed", installer::isAskingToInstall,
+                TIMEOUT);
+        assertEquals(List.of("check", "check"), runs);
+        assertSize(1, questions);
+    }
+
+    public void testALanguageServerDisabledWhileTheCheckRunsDoesNotAsk() {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        duringCheck = () -> enable(false);
+        try {
+            var installation = installer.checkInstallation();
+
+            assertNotInstalled(end(installation));
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEmpty(questions);
+            assertFalse("It isn't Not now", installer.isInstallationDeclined());
+        } finally {
+            enable(true);
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("Once it is enabled, it asks", installer::isAskingToInstall,
+                TIMEOUT);
+        assertSize(1, questions);
+    }
+
+    public void testALanguageServerDisabledAndEnabledWhileTheCheckRunsAsks() {
+        var installer = installerOf(definition);
+        duringCheck = () -> {
+            enable(false);
+            enable(true);
+        };
+
+        installer.checkInstallation();
+
+        PlatformTestUtil.waitWithEventsDispatching("It is enabled, so it asks", installer::isAskingToInstall, TIMEOUT);
+        assertSize(1, questions);
+    }
+
+    public void testALanguageServerRemovedWhileTheCheckRunsDoesNotAsk() {
+        var other = addOtherDefinition();
+        duringCheck = () -> LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), other);
+
+        var installation = installerOf(other).checkInstallation();
+
+        assertNotInstalled(end(installation));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(questions);
+    }
+
+    public void testTheServersOfOtherProjectsDoNotWaitForACheckWhichStartsNone() throws Exception {
+        checkPasses = true;
+        ServerInstallerBase installer = new UserDefinedLanguageServerInstaller(definition);
+        List<Boolean> waitedFor = new CopyOnWriteArrayList<>();
+        duringCheck = () -> waitedFor.add(installer.isCheckingOrAsking());
+
+        // As Install if Needed, which starts only the language server of its project again
+        end(installer.checkInstallation(new ServerInstallationContext().setStartServerAfterInstallation(false))).get();
+        assertEquals(List.of(false), waitedFor);
+
+        installer.reset();
+        duringCheck = () -> waitedFor.add(installer.isCheckingOrAsking());
+        end(installer.checkInstallation()).get();
+        assertEquals(List.of(false, true), waitedFor);
+    }
+
+    public void testAChangeOfADisabledLanguageServerAfterNotNowDoesNotAsk() {
+        var installer = installerOf(definition);
+        givenAnswers.add(false);
+        end(installer.checkInstallation());
+        assertTrue(installer.isInstallationDeclined());
+        enable(false);
+        try {
+            change(false, true);
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+            assertSize(1, questions);
+            assertEquals(List.of("check"), runs);
+        } finally {
+            enable(true);
+        }
+    }
+
+    public void testInstallWhichTheUserChoseWinsOverAChange() throws Exception {
+        var installer = installerOf(definition);
+        givenAnswers.add(true);
+        var installation = end(installer.checkInstallation());
+
+        change(true, false);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.get());
+        assertEquals("Nothing is checked again", List.of("check", "run"), runs);
+        assertSize(1, questions);
+    }
+
+    public void testAChangeAfterNotNowChecksAgainAndAsksOnce() {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        givenAnswers.add(false);
+        end(installer.checkInstallation());
+        PlatformTestUtil.waitWithEventsDispatching("The language server must say that it isn't installed",
+                () -> !notInstalledNotifications().isEmpty(), TIMEOUT);
+
+        var notInstalled = notInstalledNotifications().get(0);
+
+        // Also a change of the installer only, which restarts no language server
+        change(false, true);
+
+        PlatformTestUtil.waitWithEventsDispatching("The change must ask again", installer::isAskingToInstall, TIMEOUT);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertSize(2, questions);
+        assertEquals(List.of("check", "check"), runs);
+        assertTrue("The question replaces the notification", notInstalled.isExpired());
+    }
+
+    public void testAChangeByTheInstallerItselfDoesNotCheckAgain() {
+        var installer = installerOf(definition);
+        installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        LanguageServersRegistry.getInstance().handleChangeEvent(changeEvent(UpdatedBy.INSTALLER, true, false));
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+
+        assertFalse(answers.get(0).isDone());
+        assertEquals(List.of("check"), runs);
+    }
+
+    public void testADisabledLanguageServerWithdrawsTheQuestionAndAsksAgainOnceItIsEnabled() {
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        var installer = installerOf(definition);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        enable(false);
+        try {
+            assertTrue("The question goes", answers.get(0).isDone());
+            assertFalse(installer.isAskingToInstall());
+            assertNotInstalled(end(installation));
+            assertFalse("It isn't Not now", installer.isInstallationDeclined());
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+            assertEmpty(notInstalledNotifications());
+            assertFalse("The installation isn't done, so that it asks again", settings().isInstallAlreadyDone());
+        } finally {
+            enable(true);
+        }
+
+        installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask again", installer::isAskingToInstall,
+                TIMEOUT);
+        assertSize(2, questions);
+    }
+
+    public void testARemovedLanguageServerWithdrawsTheQuestion() {
+        var other = addOtherDefinition();
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(other);
+        var installer = installerOf(other);
+        var installation = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("The installer must ask", installer::isAskingToInstall, TIMEOUT);
+
+        LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), other);
+
+        assertTrue("The question goes", answers.get(0).isDone());
+        assertNotInstalled(end(installation));
+        assertFalse("It isn't Not now", installer.isInstallationDeclined());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(notInstalledNotifications());
+    }
+
+    /**
+     * Adds another language server, which the test removes, or the end of the test.
+     */
+    private @NotNull UserDefinedLanguageServerDefinition addOtherDefinition() {
+        var other = addDefinition(true);
+        otherDefinitions.add(other);
+        return other;
+    }
+
+    private void enable(boolean enabled) {
+        LanguageServerEnablement.setEnabled(definition, LanguageServerEnablement.Scope.PROJECT, enabled, getProject());
+    }
+
+    public void testABalloonWhichTheSettingsCloseLeavesTheQuestionOpen() throws Exception {
+        var closings = new ArrayList<Runnable>();
+        var balloon = balloon(closings);
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(Notifications.TOPIC, new Notifications() {
+                    @Override
+                    public void notify(@NotNull Notification notification) {
+                        if (notification.getActions().size() == 3) {
+                            notification.setBalloon(balloon);
+                        }
+                    }
+                });
+        recordSettings(() -> closings.forEach(Runnable::run));
+        // Of no project, whose question comes over the message bus of the IDE
+        var answer = InstallQuestion.notify(new InstallQuestion("Test server", List.of(), settingsPage()), null);
+        PlatformTestUtil.waitWithEventsDispatching("The balloon must show", () -> !closings.isEmpty(), TIMEOUT);
+
+        fire(questionNotification(), 2);
+        dispatchTheNextEvents();
+        assertFalse("The settings closed the balloon, not the user", answer.isDone());
+
+        closings.forEach(Runnable::run);
+        PlatformTestUtil.waitWithEventsDispatching("The user closes the balloon", answer::isDone, TIMEOUT);
+        assertFalse("As Not now", answer.get());
+    }
+
+    public void testAQuestionWhileTheSettingsAreActiveShowsInTheFrameBehindThem() {
+        var frame = (IdeFrame) Proxy.newProxyInstance(IdeFrame.class.getClassLoader(), new Class<?>[]{IdeFrame.class},
+                (proxy, method, arguments) -> "getProject".equals(method.getName()) ? getProject() : null);
+
+        // No frame is active, as while another window is
+        assertSame(getProject(), InstallQuestion.getProjectBehind(null, frame));
+        assertNull("As on the welcome screen", InstallQuestion.getProjectBehind(null, null));
+    }
+
+    private @NotNull InstallQuestion.ServerSettingsPage settingsPage() {
+        return new InstallQuestion.ServerSettingsPage(ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER,
+                definition.getId());
+    }
+
+    /**
+     * Returns a balloon without UI, which adds what closes it, as its listeners hear it, to the given list.
+     */
+    private static @NotNull Balloon balloon(@NotNull List<Runnable> closings) {
+        return (Balloon) Proxy.newProxyInstance(Balloon.class.getClassLoader(), new Class<?>[]{Balloon.class},
+                (proxy, method, arguments) -> {
+                    if ("addListener".equals(method.getName())) {
+                        var listener = (JBPopupListener) arguments[0];
+                        closings.add(() -> listener.onClosed(new LightweightWindowEvent((Balloon) proxy)));
+                    }
+                    return switch (method.getName()) {
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == arguments[0];
+                        case "toString" -> "balloon";
+                        default -> method.getReturnType() == boolean.class ? Boolean.FALSE : null;
+                    };
+                });
+    }
+
+    /**
+     * Dispatches the events until one which is added now, which those added before run before.
+     */
+    private static void dispatchTheNextEvents() {
+        var ran = new CompletableFuture<Void>();
+        ApplicationManager.getApplication().invokeLater(() -> ran.complete(null));
+        PlatformTestUtil.waitWithEventsDispatching("The events must run", ran::isDone, TIMEOUT);
+    }
+
+    public void testEditServerOpensTheSettingsOfTheLanguageServerAndLeavesTheQuestionOpen() throws Exception {
+        var opened = recordSettings();
+        var installation = askWithTheNotification();
+        var question = questionNotification();
+        assertEquals(List.of("Install", "Not now", "Edit Server"),
+                question.getActions().stream().map(AnAction::getTemplateText).toList());
+
+        fire(question, 2);
+
+        assertEquals(List.of(LanguageServerListConfigurable.class), opened);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertFalse("The question stays", question.isExpired());
+        assertFalse(installation.isDone());
+
+        Notification.fire(question, question.getActions().get(0), null);
+        assertEquals(ServerInstallationStatus.INSTALLED, end(installation).get());
+    }
+
+    public void testTheNotificationAfterNotNowHasEditServer() {
+        var opened = recordSettings();
+        LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
+        givenAnswers.add(false);
+        end(installerOf(definition).checkInstallation());
+        PlatformTestUtil.waitWithEventsDispatching("The language server must say that it isn't installed",
+                () -> !notInstalledNotifications().isEmpty(), TIMEOUT);
+
+        var notification = notInstalledNotifications().get(0);
+        // Before the documentation, which goes into More first when the actions don't fit
+        int edit = notification.getActions().size() - 2;
+        assertEquals("Edit Server", notification.getActions().get(edit).getTemplateText());
+        fire(notification, edit);
+
+        assertEquals(List.of(LanguageServerListConfigurable.class), opened);
+        assertFalse(notification.isExpired());
+    }
+
+    private static @NotNull ServerInstallerBase installerOf(@NotNull UserDefinedLanguageServerDefinition definition) {
+        var installer = (ServerInstallerBase) definition.getServerInstaller();
+        assertNotNull(installer);
+        return installer;
+    }
+
+    /**
+     * Records the pages of the settings which open, rather than opening them.
+     */
+    private @NotNull List<Class<?>> recordSettings() {
+        return recordSettings(() -> {
+        });
+    }
+
+    private @NotNull List<Class<?>> recordSettings(@NotNull Runnable whenOpened) {
+        var opened = new CopyOnWriteArrayList<Class<?>>();
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ShowSettingsUtil.class,
+                new ShowSettingsUtilImpl() {
+                    @Override
+                    public <T extends Configurable> void showSettingsDialog(@Nullable Project project,
+                                                                            @NotNull Class<T> page,
+                                                                            @Nullable Consumer<? super T> prepare) {
+                        assertSame(getProject(), project);
+                        opened.add(page);
+                        whenOpened.run();
+                    }
+                }, getTestRootDisposable());
+        return opened;
+    }
+
+    /**
+     * Clicks the given action of the given notification, in the frame of the project.
+     */
+    private void fire(@NotNull Notification notification, int action) {
+        Notification.fire(notification, notification.getActions().get(action),
+                SimpleDataContext.builder()
+                        .add(CommonDataKeys.PROJECT, getProject())
+                        .add(Notification.KEY, notification)
+                        .build());
+    }
+
+    /**
+     * Tells that the user changed the command or the installer of the language server in its settings.
+     */
+    private void change(boolean command, boolean installer) {
+        LanguageServersRegistry.getInstance().handleChangeEvent(changeEvent(UpdatedBy.USER, command, installer));
+    }
+
+    private @NotNull LanguageServerChangedEvent changeEvent(@NotNull UpdatedBy updatedBy,
+                                                            boolean command,
+                                                            boolean installer) {
+        return new LanguageServerChangedEvent(updatedBy, getProject(), definition, false, command, false, false, false,
+                false, false, installer, false);
+    }
+
+    public void testTheQuestionNamesTheProgramOfTheServerWhichTheInstallerRuns() {
+        // As the installer of debugpy, with the Python of the settings
+        definition.setInstallerConfigurationContent("""
+                {
+                  "name": "Test server",
+                  "scope": "global",
+                  "run": {"exec": {"name": "Run", "command": "\\"${server.command.program}\\" -m pip install it"}}
+                }""");
+        for (var expected : Map.of("/venv/bin/python -m server", "/venv/bin/python -m pip install it",
+                "\"/my venv/python\" -m server", "\"/my venv/python\" -m pip install it").entrySet()) {
+            definition.setCommandLine(expected.getKey());
+            var question = InstallQuestion.of(definition.getServerInstallerDescriptor(), "", getProject(), definition,
+                    null);
+            assertNotNull(question);
+            assertEquals(List.of(expected.getValue()), question.commands());
+        }
+    }
+
     public void testTheInstallActionOfTheLspConsoleStartsTheLanguageServerAfterNotNow() {
         var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
         var installer = (ServerInstallerBase) definition.getServerInstaller();
@@ -723,7 +1207,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                   }
                 }""");
 
-        var question = InstallQuestion.of(descriptor, "", getProject());
+        var question = InstallQuestion.of(descriptor, "", getProject(), null, null);
 
         assertNotNull(question);
         assertEquals("Ruby LSP", question.serverName());
@@ -743,7 +1227,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                   "scope": "lsp4ij",
                   "run": {"exec": {"name": "Install Ruby LSP", "command": "gem install ruby-lsp"}}
                 }""");
-        assertNull(InstallQuestion.of(lsp4ijDescriptor, "Ruby LSP", getProject()));
+        assertNull(InstallQuestion.of(lsp4ijDescriptor, "Ruby LSP", getProject(), null, null));
     }
 
     /**

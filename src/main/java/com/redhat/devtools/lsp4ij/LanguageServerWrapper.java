@@ -1222,6 +1222,25 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
+     * Returns true if the installer of this language server checks whether it is installed, or asks whether to install
+     * it, as after the user changed its settings (#2924): the language server starts once it is installed.
+     */
+    boolean isStartedByItsInstaller() {
+        return getClientFeatures().getServerInstaller() instanceof ServerInstallerBase installer
+                && installer.isCheckingOrAsking();
+    }
+
+    /**
+     * Expires the notification which says that this language server couldn't start, as it isn't installed, which its
+     * installer checks again, or asks again.
+     */
+    void expireStartError() {
+        if (errorNotification != null && !errorNotification.isExpired()) {
+            errorNotification.expire();
+        }
+    }
+
+    /**
      * Asks the user again whether to install this language server, if the user answered Not now to the question of its
      * installer, which installs it into the user's environment outside LSP4IJ, as a restart, which the user asks for,
      * does: the installer then starts the language server once it installed it (#1958). While the question waits for

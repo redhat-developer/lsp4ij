@@ -17,6 +17,7 @@ import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Collection;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Language server definition listener API.
@@ -130,6 +131,21 @@ public interface LanguageServerDefinitionListener {
             this.installerConfigurationContentChanged = installerConfigurationContentChanged;
             this.workspaceFolderStrategyConfigurationChanged = workspaceFolderStrategyConfigurationChanged;
             this.templateIdChanged = templateIdChanged;
+        }
+
+        /**
+         * Returns true if the user changed what the check or the run of the installer of the language server depends
+         * on: its installer, or how it starts, with its environment. Not for a change of the installer itself, as of
+         * the command which it sets.
+         */
+        @ApiStatus.Internal
+        public boolean changesInstallation() {
+            return getUpdatedBy() != UpdatedBy.INSTALLER
+                    && (installerConfigurationContentChanged
+                    || commandChanged
+                    || workingDirChanged
+                    || userEnvironmentVariablesChanged
+                    || includeSystemEnvironmentVariablesChanged);
         }
     }
 

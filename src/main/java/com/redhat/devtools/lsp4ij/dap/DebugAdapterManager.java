@@ -29,6 +29,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
@@ -191,6 +192,7 @@ public class DebugAdapterManager implements DebuggableFile {
                 LOGGER.error("Error while DAP server definition is added with id='" + serverDefinition.getId() + "'", e);
             }
         }
+        ServerInstallerBase.serverRemoved(serverDefinition.getServerInstaller());
     }
 
     /**
@@ -474,6 +476,10 @@ public class DebugAdapterManager implements DebuggableFile {
                 projectAdapters.fireChanged(event);
             }
             return;
+        }
+        if (event.changesInstallation()) {
+            // The question whether to install it goes, if the debug adapter is installed now, or is a new one (#2924)
+            ServerInstallerBase.checkAgainAfterChange(event.serverDefinition.getServerInstaller(), false);
         }
         for (DebugAdapterServerListener listener : this.listeners) {
             try {
