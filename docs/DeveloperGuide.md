@@ -153,6 +153,11 @@ server of the client used so far, and then start the one of the other client, wh
 * in the module for the LSP client of the IDE, with `stopServers` and `startServersIfNeeded` of `LspServerManager`;
 * in the module for LSP4IJ, with `stop` and `start` of `LanguageServerManager`, see [Start / Stop](#start--stop).
 
+`startServersIfNeeded` skips open files which are outside the content of the project, for example a file from another
+folder, or any file of a project without a module. LSP4IJ also works with such files, but the LSP client of the IDE then
+doesn't start after the change: in IntelliJ 2026.3, it starts only when the next file is opened, and in 2026.1 not at all.
+If your plugin supports such files in 2026.3, call `ensureServerStarted` of `LspServerManager` instead when one is open.
+
 The code of your setting calls both modules through an extension point, as the next section describes.
 
 #### Use the clients from the shared code
