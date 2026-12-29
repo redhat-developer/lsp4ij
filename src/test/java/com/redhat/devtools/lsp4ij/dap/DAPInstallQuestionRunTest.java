@@ -53,6 +53,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -411,6 +412,9 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
                     "onSuccess": {"%s": {"name": "start"}}
                   }}
                 }""".formatted(NAME, TASK, TASK));
+        // IntelliJ takes the value of $USER_HOME$ from the home of the user once, for all the tests after this one:
+        // have it do so before this test changes the home
+        CommandUtils.resolveCommandLine("$USER_HOME$", getProject());
         PlatformTestUtil.withSystemProperty("user.home", home.toString(), () -> inBackground(() -> {
             debug();
             endsAtTheQuestion(answerAtOnce != null, DAPBundle.message("dap.installer.question.version.not.set",

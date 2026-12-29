@@ -26,7 +26,6 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
-import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -403,7 +402,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         // As an LSP4IJ before 0.31.0 saved them, by the id of the language server alone, with those of another IDE
         settings.loadState(state(Map.of(server.getId(), "{\"a\": 1}", withoutTemplate.getId(), "{\"b\": 2}",
                 OTHER_IDE_ID, "{\"c\": 3}")));
-        waitForTheLoadOfTheProject();
+        waitForTheTemplate(settings, server.getId(), "luau-lsp");
 
         var loaded = settings.getState().myState;
         assertEquals("luau-lsp", loaded.get(server.getId()).getServerTemplateId());
@@ -421,8 +420,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         // And a later load, as after a pull
         initialize(settings);
         settings.loadState(state(Map.of(server.getId(), "{\"a\": 2}")));
-        waitForTheLoadOfTheProject();
-        assertEquals("luau-lsp", settings.getState().myState.get(server.getId()).getServerTemplateId());
+        waitForTheTemplate(settings, server.getId(), "luau-lsp");
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
     }
 
@@ -716,16 +714,16 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
     }
 
     /**
-     * Waits for the load of the language servers of the project, and for what the settings do once it is done: the
-     * settings remember the template and the name of a language server once the language servers of the project are
-     * loaded. A load may still run as the test starts, as that of the project of the tests as it opens, which a slow
-     * machine hasn't ended yet, and the settings remember them later then.
+     * Waits until the given settings have the template of the language server with the given id: they remember the
+     * template and the name of a language server once the language servers of the project are loaded. A load may still
+     * run as the test starts, as that of the project of the tests as it opens, which a slow machine hasn't ended yet,
+     * and the settings remember them later then, a moment after the end of the load.
      */
-    private void waitForTheLoadOfTheProject() {
-        var loaded = ProjectServersLoader.getInstance(getProject()).whenLoaded();
-        PlatformTestUtil.waitWithEventsDispatching("the language servers of the project must be loaded", loaded::isDone,
-                30);
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+    private static void waitForTheTemplate(@NotNull ProjectLanguageServerSettings settings,
+                                           @NotNull String languageServerId,
+                                           @NotNull String templateId) {
+        PlatformTestUtil.waitWithEventsDispatching("the settings must get the template of their language server",
+                () -> templateId.equals(settings.getState().myState.get(languageServerId).getServerTemplateId()), 30);
     }
 
     /**
