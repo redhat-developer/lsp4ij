@@ -5,6 +5,7 @@
 > with their base classes, is stable since LSP4IJ 0.31.1: it is no longer `@ApiStatus.Experimental`, and LSP4IJ keeps
 > it compatible. Its part that is still experimental is marked `@ApiStatus.Experimental` itself:
 > - `LSPClientFeatures#handleTelemetryEvent`, which is new in 0.31.1.
+> - `LSPMonikerFeature`, with `LSPClientFeatures#getMonikerFeature` and `#setMonikerFeature`, which is new in 0.31.3.
 >
 > `LSPInlineCompletionFeature`, with `LSPClientFeatures#getInlineCompletionFeature` and `#setInlineCompletionFeature`,
 > and `LSPCodeActionFeature#getDocumentation` are stable since LSP4IJ 0.31.2, as LSP 3.18, which they are for, is final.
@@ -36,6 +37,7 @@ The [LSPClientFeatures](https://github.com/redhat-developer/lsp4ij/blob/main/src
 - [LSP inlayHint feature](#lsp-inlayHint-feature)
 - [LSP inlineValue feature](#lsp-inlineValue-feature)
 - [LSP linkedEditingRange feature](#lsp-linkededitingrange-feature)
+- [LSP moniker feature](#lsp-moniker-feature)
 - [LSP progress feature](#lsp-progress-feature) 
 - [LSP references feature](#lsp-references-feature)
 - [LSP rename feature](#lsp-rename-feature)
@@ -684,6 +686,16 @@ The inline value feature gives the positions of the values which a DAP debug ses
 
 The linked editing range feature edits the ranges which the language server links at the caret together while typing,
 once linked editing is turned on in `Settings | Editor | General | Smart Keys`. It is off by default.
+
+## LSP Moniker Feature
+
+The text of `Copy LSP Qualified Name` (since 0.31.3, see [Moniker](./LSPSupport.md#moniker)).
+
+| API                               | Description | Default Behaviour           |
+|-----------------------------------|-------------|-----------------------------|
+| boolean isEnabled(PsiFile file)   | Returns `true` if the LSP feature is enabled for the given file and `false` otherwise. `Copy LSP Qualified Name` is hidden in a file for which no language server enables it. | `true`                      |
+| boolean isSupported(PsiFile file) | Returns `true` if the LSP feature is supported for the given file and `false` otherwise. <br/>This supported state is called after starting the language server, which matches the file and user with the LSP server capabilities. | Check the server capability |
+| String getText(Moniker moniker)   | Returns the text to copy for the given moniker, or `null` to ignore it. | the identifier of the moniker |
 
 ## LSP Progress Feature
 

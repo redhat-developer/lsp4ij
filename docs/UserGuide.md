@@ -485,6 +485,24 @@ declaration renames all three to `subtotal`, and one undo reverts them together.
 
 ![Linked editing in action](./images/lsp-support/textDocument_linkedEditingRange.gif)
 
+## Copy LSP Qualified Name
+
+`Copy LSP Qualified Name` copies the name which the language server gives the symbol at the caret in the whole project,
+such as `App\Service\Mailer::greet` for a PHP method, to search for it, or to name it in an issue or a chat. It is
+available if the language server supports [textDocument/moniker](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_moniker),
+below `Copy Reference` in `Copy / Paste Special` of the editor's context menu, and in the `Edit` menu.
+
+Here it copies the name of a method which is called, with [php-lsp](https://github.com/jorgsowa/php-lsp), a PHP language
+server:
+
+![Copy LSP Qualified Name in the context menu of a call of the method greet](./images/LSPCopyQualifiedName.png)
+
+A hint says when the name is there, as the language server is asked for it in the background:
+
+![The hint says that App\Service\Mailer::greet has been copied](./images/LSPCopyQualifiedNameCopied.png)
+
+IntelliJ's own `Copy Reference` copies the file and the line of the caret here, `src/Checkout.php:13`.
+
 ## Semantic Tokens support
 
 LSP4IJ supports [LSP Semantic Tokens](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_semanticTokens):

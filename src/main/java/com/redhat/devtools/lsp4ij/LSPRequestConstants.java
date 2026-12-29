@@ -33,6 +33,7 @@ public class LSPRequestConstants {
     public static final String DOCUMENT_LINK_RESOLVE = "documentLink/resolve";
     public static final String TEXT_DOCUMENT_FOLDING_RANGE = "textDocument/foldingRange";
     public static final String TEXT_DOCUMENT_SELECTION_RANGE = "textDocument/selectionRange";
+    public static final String TEXT_DOCUMENT_MONIKER = "textDocument/moniker";
     public static final String TEXT_DOCUMENT_SEMANTIC_TOKENS = "textDocument/semanticTokens";
     public static final String TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL = "textDocument/semanticTokens/full";
     public static final String TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA = "textDocument/semanticTokens/full/delta";

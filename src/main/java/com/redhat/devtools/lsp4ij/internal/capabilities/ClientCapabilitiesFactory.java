@@ -398,6 +398,9 @@ public class ClientCapabilitiesFactory {
 
         // textDocument/selectionRange, which a server can also register dynamically
         textDocumentClientCapabilities.setSelectionRange(new SelectionRangeCapabilities(Boolean.TRUE));
+
+        // Moniker
+        textDocumentClientCapabilities.setMoniker(new MonikerCapabilities(Boolean.TRUE));
         return textDocumentClientCapabilities;
     }
 

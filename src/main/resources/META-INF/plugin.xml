@@ -28,6 +28,7 @@
       <li>Debugging (DAP): <code>Break on Change</code> in the context menu of the bytes which you select in the Memory view, and in its toolbar, stops the program when one of them changes, when the debug adapter can watch a range of memory, as CodeLLDB does for C, C++, Rust and Swift (#2952)</li>
       <li>A user-defined language server which needs the TypeScript server, as <code>@vue/language-server</code> does from its version 3 on, gets its answers from the TypeScript language server of the project: LSP4IJ passes its <code>tsserver/request</code> notifications on, and answers them also when there is no TypeScript language server, rather than leaving the language server waiting. The docs of the Vue.js Language Server say how to use version 3; its template still installs version 2 (#2925)</li>
       <li>Debugging (DAP): when a debug adapter which is installed doesn't run because mise or asdf has no version of its runtime set for the project, as <code>rdbg</code> without a Ruby version, the question says so, and offers <code>Set Ruby 4.0.9 for This Project</code> first, with the version which has the debug adapter. LSP4IJ then checks it again, and the debug session starts. Before, it offered only an installation, which didn't help. A version which the project sets is never replaced. It works for the Ruby Debug and Delve templates (#2865)</li>
+      <li><code>Copy LSP Qualified Name</code>, below <code>Copy Reference</code> in the context menu of the editor and in the <code>Edit</code> menu, copies the name which the language server gives the symbol at the caret in the whole project, as <code>App\Service\Mailer::greet</code> of a PHP method, if the language server supports monikers (<code>textDocument/moniker</code>). A plugin turns it off, or changes the text, with <code>LSPMonikerFeature</code> (#2963)</li>
       <li>The <code>check</code> and the <code>run</code> of the installer of a language server which is created from a template, or by hand, run in the directory of the project whose files start it, as those of a debug adapter do, unless they name a <code>workingDir</code>. Before, they ran where the IDE was started, so that mise and asdf took another version than the one of the project, and LSP4IJ asked to install a language server which the project has. The Ruby LSP and gopls templates offer to set a version for the project too, as Ruby Debug and Delve do (#2945)</li>
       <li>Language servers and debug adapters which a project shares in <code>.lsp4ij</code>: a file of theirs which isn't in UTF-8 keeps its characters, which a write of LSP4IJ replaced, and one which would have to change is refused, with a message; <code>Delete Server</code> says so when a pull renamed the folder of the server while the settings show, rather than do nothing; and a running server hears of a change whose update was cancelled (#2961)</li>
       <li>The Chinese UI is complete again: texts which showed in English have a first version made by machine translation, and some older Chinese texts are corrected. Everyone who is fluent in Chinese is invited to look them over (#2933)</li>
@@ -982,6 +983,12 @@
         <action id="LSP.Refactorings"
                 class="com.redhat.devtools.lsp4ij.features.codeAction.refactoring.LSPRefactoringsAction">
             <add-to-group group-id="RefactoringMenu" anchor="last"/>
+        </action>
+        <!-- After Copy Reference, in the Edit menu and in Copy / Paste Special of an editor's context menu -->
+        <action id="LSP.CopyQualifiedName"
+                class="com.redhat.devtools.lsp4ij.features.moniker.CopyLSPQualifiedNameAction">
+            <add-to-group group-id="CutCopyPasteGroup" anchor="after" relative-to-action="CopyReferencePopupGroup"/>
+            <add-to-group group-id="Copy.Paste.Special" anchor="after" relative-to-action="CopyReference"/>
         </action>
         <action
                 id="lsp.console.explorer.restart"
