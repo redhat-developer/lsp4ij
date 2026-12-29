@@ -714,6 +714,8 @@ For the last type of code action, you can enable/disable them using the `Intenti
 
 ![Language Server Intentions](./images/lsp-support/textDocument_codeAction_intentions.png)
 
+`LSP Refactorings…` shows the refactorings alone, in a popup by their kind, as `Extract` and `Inline`: in the `Refactor` menu, in the one of the editor's context menu, and in `Refactor This`. LSP4IJ asks the language servers once you choose it, for the kinds of refactorings which they list, or for `refactor` if they list none, with the trigger kind `Invoked`, for the selection or the caret, and with the diagnostics there, so that the menu doesn't wait for them. The entry is hidden in a file without a language server, and in one whose language servers list other kinds of code actions only. A disabled refactoring is marked as not available here, and choosing it shows the reason.
+
 LSP4IJ declares the `isPreferredSupport` and `disabledSupport` client capabilities of code actions:
 
  * A code action which the language server marks as preferred (`isPreferred`) has a high priority, so that IntelliJ lists it before the other quick fixes of the same diagnostic, or before the other intentions of the language server.

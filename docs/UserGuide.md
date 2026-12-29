@@ -455,6 +455,14 @@ reference that both the plugin and the language server find is listed once, in t
 
 ### Refactoring
 
+#### From the Refactor menu
+
+If the language server offers refactorings, as code actions of the kind `refactor`, `LSP Refactorings…` shows them for
+the selection, or at the caret, by their kind, as `Extract` and `Inline`. It is in the `Refactor` menu, in the `Refactor`
+menu of the editor's context menu, and in `Refactor This`. The refactorings are among the intentions of `Alt+Enter` too.
+
+A refactoring which the language server disabled is marked as not available here: choose it to see the reason.
+
 #### On file operation
 
 If the language server can support [workspace/willRenameFiles](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_willRenameFiles), when a file is
