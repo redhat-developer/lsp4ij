@@ -77,6 +77,9 @@ public class InstallerPanelServerDistTest extends LightPlatformTestCase {
             installerPanel.getInstallerConfigurationWidget().setText(INSTALLER);
             var console = UIUtil.findComponentOfType(builder.getPanel(), ConsoleViewImpl.class);
             assertNotNull("The Installer tab has a console", console);
+            // The console asks to be flushed as it is created. If that runs while the thread of the check clears the
+            // console and prints its line, the line is flushed ahead of the clear, which then removes it for good
+            console.waitAllRequests();
             installerPanel.processInstall(InstallerContext.InstallerAction.CHECK);
             // The end of the check, which a notification of the installer says, and what it printed, which the console
             // shows once it flushes it: another notification, as one of the IDE, or a console which hasn't got the
