@@ -802,8 +802,8 @@ and override what you need:
 # Customize the DAP client
 
 * `createInitializeRequestArguments(Map)` returns the arguments of the `initialize` request: the client's id and name,
-  the adapter id (the `type` of the DAP parameters), and the client's capabilities, such as `supportsANSIStyling`, which
-  tells the DAP server that the debug console shows ANSI styles. Call `super` and change its result: an override which
+  the adapter id (the `type` of the DAP parameters), the language of the IDE (`locale`, since 0.31.3), and the client's
+  capabilities, such as `supportsANSIStyling`, which tells the DAP server that the debug console shows ANSI styles. Call `super` and change its result: an override which
   creates the arguments itself must set these capabilities too.
 * `createClient(...)` creates the `DAPClient` of the session. Override it with a subclass of `DAPClient` to handle
   requests or events of your own DAP server, or to send it requests that LSP4IJ does not send.

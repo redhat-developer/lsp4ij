@@ -42,7 +42,7 @@ Current state of [Requests](https://microsoft.github.io/debug-adapter-protocol//
 * ✅ [ExceptionInfo](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_ExceptionInfo).
 * ✅ [Goto](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Goto), with the `supportsGotoTargetsRequest` capability (see [user guide](./UserGuide.md#jump-to-cursor)).
 * ✅ [GotoTargets](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_GotoTargets), with the `supportsGotoTargetsRequest` capability (see [user guide](./UserGuide.md#jump-to-cursor)).
-* ✅ [Initialize](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Initialize).
+* ✅ [Initialize](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Initialize), with the language of the IDE as its `locale`.
 * ✅ [Launch](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Launch). 
 * ✅ [LoadedSources](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_LoadedSources).
 * ✅ [Locations](https://microsoft.github.io/debug-adapter-protocol//specification.html#Requests_Locations), for the `valueLocationReference` of a variable or an evaluated expression, which `Jump to Value Source` opens, and for the `declarationLocationReference` of a variable, which `Jump to Source` opens (see [user guide](./UserGuide.md#jump-to-value-source)).

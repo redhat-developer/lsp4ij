@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.descriptors;
 
+import com.intellij.DynamicBundle;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.RunConfigurationOptions;
@@ -325,6 +326,8 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             adapterId = type;
         }
         args.setAdapterID(adapterId);
+        // The language of the IDE, as its language pack sets it (#2948)
+        args.setLocale(DynamicBundle.getLocale().toLanguageTag());
         args.setPathFormat(InitializeRequestArgumentsPathFormat.PATH);
         args.setSupportsVariableType(true);
         // A large variable's indexed children are asked for a page at a time (DAPVariableChildren)
