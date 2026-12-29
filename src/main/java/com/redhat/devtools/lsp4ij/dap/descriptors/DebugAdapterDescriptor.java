@@ -41,6 +41,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.configurations.DebuggableFile;
 import com.redhat.devtools.lsp4ij.dap.configurations.options.AttachConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandler;
 import com.redhat.devtools.lsp4ij.dap.disassembly.breakpoints.DisassemblyBreakpointHandlerBase;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
@@ -412,15 +413,8 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
     public ServerReadyConfig getServerReadyConfig(@NotNull DebugMode debugMode) {
         if (options instanceof AttachConfigurable dapOptions && !dapOptions.isAttachStartServer()) {
             if (debugMode == DebugMode.ATTACH) {
-                // Those of a DAP run configuration, else those of its user-defined debug adapter
-                String attachAddress = options instanceof DAPRunConfigurationOptions runOptions
-                        ? runOptions.resolveAttachAddress()
-                        : dapOptions.getAttachAddress();
-                String attachPort = options instanceof DAPRunConfigurationOptions runOptions
-                        ? runOptions.resolveAttachPort()
-                        : dapOptions.getAttachPort();
-                String address = LaunchUtils.resolveAttachAddress(attachAddress, getDapParameters());
-                int port = LaunchUtils.resolveAttachPort(attachPort, getDapParameters());
+                String address = LaunchUtils.resolveAttachAddress(getAttachAddress(dapOptions), getDapParameters());
+                int port = LaunchUtils.resolveAttachPort(getAttachPort(dapOptions), getDapParameters());
                 return new ServerReadyConfig(address, port);
             }
         }
@@ -440,6 +434,66 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             };
         }
         return new ServerReadyConfig(500);
+    }
+
+    /**
+     * Returns the attach address of a DAP run configuration, else the one of its user-defined debug adapter.
+     */
+    private static @Nullable String getAttachAddress(@NotNull AttachConfigurable options) {
+        return options instanceof DAPRunConfigurationOptions runOptions
+                ? runOptions.resolveAttachAddress() : options.getAttachAddress();
+    }
+
+    /**
+     * Returns the attach port of a DAP run configuration, else the one of its user-defined debug adapter.
+     */
+    private static @Nullable String getAttachPort(@NotNull AttachConfigurable options) {
+        return options instanceof DAPRunConfigurationOptions runOptions
+                ? runOptions.resolveAttachPort() : options.getAttachPort();
+    }
+
+    /**
+     * Returns where a session which the debug adapter starts with 'startDebugging', and has attach, connects to, when
+     * the given configuration of that session names it as an attach configuration of this debug adapter does: with the
+     * parameters which its attach address and port refer to, as {@code $connect.host} and {@code $connect.port} of
+     * debugpy, for each process that the debugged program starts (#2947).
+     * <p>
+     * An address or a port which is no reference, but the address or the port itself, is the one of a running program
+     * which the user attaches to: a run which attaches to it connects its other sessions there too. A run which
+     * launches the program uses what the debug adapter refers to only, as the fields of the run configuration are
+     * disabled and keep what an earlier attach had.
+     *
+     * @param configuration the configuration of the session.
+     * @return the address, which can be blank, and the port, or null if the configuration names no port: the session
+     * then connects as the one which starts it.
+     */
+    @ApiStatus.Internal
+    public @Nullable ServerReadyConfig getChildSessionAddress(@NotNull Map<String, Object> configuration) {
+        if (!(options instanceof AttachConfigurable attachOptions)) {
+            return null;
+        }
+        String attachAddress = getAttachAddress(attachOptions);
+        String attachPort = getAttachPort(attachOptions);
+        if (options instanceof DAPRunConfigurationOptions runOptions && runOptions.getDebugMode() == DebugMode.LAUNCH
+                && runOptions.getDebugAdapterServer() instanceof UserDefinedDebugAdapterServerDefinition server) {
+            attachAddress = getReference(server.getAttachAddress());
+            attachPort = getReference(server.getAttachPort());
+        }
+        int port = LaunchUtils.getParameterKey(attachPort) != null
+                ? LaunchUtils.resolveAttachPort(attachPort, configuration) : -1;
+        if (port <= 0) {
+            return null;
+        }
+        String address = LaunchUtils.resolveAttachAddress(attachAddress, configuration);
+        // "?" says that the configuration doesn't have it: this machine
+        return new ServerReadyConfig("?".equals(address) ? "" : address, port);
+    }
+
+    /**
+     * Returns the given value if it is a reference into the DAP parameters, else null.
+     */
+    private static @Nullable String getReference(@Nullable String value) {
+        return LaunchUtils.getParameterKey(value) != null ? value : null;
     }
 
     /**

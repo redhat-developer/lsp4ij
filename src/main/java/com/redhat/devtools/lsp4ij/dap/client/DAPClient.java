@@ -60,6 +60,7 @@ import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
 
 import org.jetbrains.annotations.Nls;
@@ -243,7 +244,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                      @NotNull DebugMode debugMode,
                      @NotNull ServerTrace serverTrace,
                      @Nullable DAPClient parentClient) {
-        this.transportStreams = debugProcess.getStreamsSupplier().get();
+        this.transportStreams = debugProcess.connect(parentClient != null, debugMode, dapParameters);
         this.debugProcess = debugProcess;
         this.dapParameters = dapParameters;
         this.isDebug = isDebug;
@@ -691,7 +692,21 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     @Override
     public CompletableFuture<Void> startDebugging(StartDebuggingRequestArguments args) {
         final var parameters = new HashMap<String, Object>(args.getConfiguration());
-        DAPClient client = getServerDescriptor().createClient(debugProcess, parameters, isDebug, debugMode, serverTrace, this);
+        // Not the one of this session: debugpy, whose program is launched, has the client attach to each process which
+        // that program starts, and refuses 'launch' (#2947). The protocol requires it, so without it, as this session
+        DebugMode childDebugMode = args.getRequest() == null ? debugMode
+                : args.getRequest() == StartDebuggingRequestArgumentsType.ATTACH ? DebugMode.ATTACH : DebugMode.LAUNCH;
+        DAPClient client;
+        try {
+            client = getServerDescriptor().createClient(debugProcess, parameters, isDebug, childDebugMode, serverTrace,
+                    this);
+        } catch (RuntimeException e) {
+            // The session has no connection to the debug adapter
+            String message = StringUtils.isNotBlank(e.getMessage()) ? e.getMessage() : e.toString();
+            debugProcess.print(message, ConsoleViewContentType.LOG_ERROR_OUTPUT);
+            return CompletableFuture.failedFuture(new ResponseErrorException(
+                    new ResponseError(ResponseErrorCode.RequestFailed, message, null)));
+        }
         childrenClient.add(client);
         return client.connectToServer(new EmptyProgressIndicator()).whenComplete((ignored, error) -> {
             if (error != null && !client.disposed.get()) {

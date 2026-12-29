@@ -203,6 +203,72 @@ public class DebugAdapterDescriptorTest {
     }
 
     @Test
+    public void testAChildSessionOfALaunchConnectsWhereTheDebugAdapterRefersTo() {
+        // #2947: what the fields of the run configuration keep of an earlier attach, disabled for a launch, isn't used
+        var options = optionsOfDebugpy(DebugMode.LAUNCH);
+        assertChildSessionAddress("127.0.0.1", 5680, options, CHILD_CONFIGURATION);
+
+        options.setAttachAddress("10.0.0.5");
+        options.setAttachPort("5678");
+        assertChildSessionAddress("127.0.0.1", 5680, options, CHILD_CONFIGURATION);
+        // Nor when they refer to other parameters than those of the debug adapter
+        options.setAttachAddress("$host");
+        options.setAttachPort("$port");
+        assertChildSessionAddress("127.0.0.1", 5680, options, CHILD_CONFIGURATION);
+
+        assertChildSessionAddress("", 5680, options, Map.of("connect", Map.of("port", 5680.0)));
+        // As vscode-js-debug, whose child sessions name no address
+        Assert.assertNull(new TestDescriptor(options).getChildSessionAddress(Map.of("__pendingTargetId", "1")));
+    }
+
+    @Test
+    public void testAChildSessionOfAnAttachConnectsToTheHostWhichTheRunConfigurationAttachesTo() {
+        var options = optionsOfDebugpy(DebugMode.ATTACH);
+        assertChildSessionAddress("127.0.0.1", 5680, options, CHILD_CONFIGURATION);
+
+        // The program runs in a container, whose host the program doesn't know
+        options.setAttachAddress("10.0.0.5");
+        assertChildSessionAddress("10.0.0.5", 5680, options, CHILD_CONFIGURATION);
+
+        // With a mapped port: the child session connects as the first one, to the port which it attached to
+        options.setAttachPort("15678");
+        Assert.assertNull(new TestDescriptor(options).getChildSessionAddress(CHILD_CONFIGURATION));
+    }
+
+    // As LSP4J reads the configuration of 'startDebugging', whose numbers are doubles
+    private static final Map<String, Object> CHILD_CONFIGURATION =
+            Map.of("connect", Map.of("host", "127.0.0.1", "port", 5680.0));
+
+    private static void assertChildSessionAddress(@NotNull String address,
+                                                  int port,
+                                                  @NotNull DAPRunConfigurationOptions options,
+                                                  @NotNull Map<String, Object> configuration) {
+        var config = new TestDescriptor(options).getChildSessionAddress(configuration);
+        Assert.assertNotNull(config);
+        Assert.assertEquals(address, config.getAddress());
+        Assert.assertEquals(Integer.valueOf(port), config.getPort());
+    }
+
+    /**
+     * Returns the options of a run configuration whose debug adapter has the attach of the debugpy template.
+     */
+    private static @NotNull DAPRunConfigurationOptions optionsOfDebugpy(@NotNull DebugMode debugMode) {
+        var server = new UserDefinedDebugAdapterServerDefinition("dap-child-test", "Child test", "dap-server",
+                List.of(), List.of());
+        server.setAttachAddress("$connect.host");
+        server.setAttachPort("$connect.port");
+        var options = new DAPRunConfigurationOptions() {
+            @Override
+            public @Nullable DebugAdapterServerDefinition getDebugAdapterServer() {
+                return server;
+            }
+        };
+        options.setRefersToDebugAdapter();
+        options.setDebugMode(debugMode);
+        return options;
+    }
+
+    @Test
     public void testWithoutAWaitOfItsOwnARunConfigurationWaitsAsItsDebugAdapterDoesNow() {
         var server = new UserDefinedDebugAdapterServerDefinition("dap-wait-test", "Wait test", "dap-server", List.of(),
                 List.of());

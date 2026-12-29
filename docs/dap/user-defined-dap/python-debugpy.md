@@ -105,6 +105,12 @@ and its output goes to the console of the debug session. To run it with another 
 environment, click `Edit DAP parameters` and set its path as the `python` of the DAP parameters, or start the command
 of the debug adapter with it.
 
+The Python processes which the program starts, as with `subprocess` or `multiprocessing`, are debugged in the same debug
+session (since LSP4IJ 0.31.3): a breakpoint in one of them stops it. To let them run without the debugger, set
+`"subProcess": false` in the DAP parameters. LSP4IJ connects to these processes with the `Address` and the `Port` of the
+attach of the debug adapter, `$connect.host` and `$connect.port`, which the template sets, also when the run
+configuration launches the program.
+
 ## Configure the Python file to run/debug with attach
 
 The `Python - Debugpy` debug adapter has an `Attach` configuration, which the run configuration uses in the `Attach`

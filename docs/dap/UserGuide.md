@@ -455,6 +455,10 @@ In the `Attach` debug mode, the client sends the JSON of `DAP parameters (JSON)`
 starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` under `Attach`, as
 one that `dlv dap --listen` starts, or the debuggee of debugpy. Both are disabled for `Launch`.
 
+The references of the debug adapter's own `Address` and `Port` are used for `Launch` too, when the debug adapter asks
+LSP4IJ to attach to another process which the program starts, as debugpy does for each Python process: they say where
+the configuration of that session has its address (since LSP4IJ 0.31.3).
+
 The `Address` and the `Port` take the address or the port itself, as `localhost` or `5678`, or a reference to a value of
 the `DAP parameters (JSON)` of the attach: `$` and its key, with `.` for a value of a nested object, as `$port` or
 `$connect.host`, or the same in braces, as `${port}` or `${connect.host}`. A reference keeps the field and the JSON the
