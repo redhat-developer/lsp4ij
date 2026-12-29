@@ -36,6 +36,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
 public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSPDeclarationParams, List<LocationData>> {
 
     private Integer previousOffset;
+    private boolean previousGoToAction;
 
     public LSPDeclarationSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -49,12 +50,15 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
      * @param params the parameters of textDocument/declaration.
      * @return the declarations that the language servers found.
      */
-    public CompletableFuture<List<LocationData>> getDeclarations(LSPDeclarationParams params) {
+    public synchronized CompletableFuture<List<LocationData>> getDeclarations(LSPDeclarationParams params) {
         int offset = params.getOffset();
-        if (previousOffset != null && !previousOffset.equals(offset)) {
+        // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
+        if (previousOffset != null
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
             super.cancel();
         }
         previousOffset = offset;
+        previousGoToAction = params.isGoToAction();
         return super.getFeatureData(params);
     }
 
@@ -86,7 +90,9 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
                                                                                   @NotNull LSPDeclarationParams params,
                                                                                   @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> f.getDeclarationFeature().isEnabled(file),
+                f -> params.isGoToAction()
+                        ? f.getDeclarationFeature().isGoToActionEnabled(file)
+                        : f.getDeclarationFeature().isEnabled(file),
                 f -> f.getDeclarationFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file

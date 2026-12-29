@@ -80,7 +80,10 @@ public class LSPWorkspaceImplementationsSearch extends QueryExecutorBase<PsiElem
 
         // Check if the file can support the feature
         if (!LanguageServiceAccessor.getInstance(project)
-                .hasAny(file, ls -> ls.getClientFeatures().getImplementationFeature().isSupported(file))) {
+                .hasAny(file, ls -> {
+                    var feature = ls.getClientFeatures().getImplementationFeature();
+                    return feature.isEnabled(file) && feature.isSupported(file);
+                })) {
             return;
         }
 

@@ -20,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP typeDefinition feature.
  */
-public class LSPTypeDefinitionFeature extends AbstractLSPDocumentFeature {
+public class LSPTypeDefinitionFeature extends AbstractLSPGoToFeature {
 
     private TypeDefinitionCapabilityRegistry typeDefinitionCapabilityRegistry;
 

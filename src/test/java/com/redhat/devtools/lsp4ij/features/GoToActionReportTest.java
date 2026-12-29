@@ -14,6 +14,7 @@ import com.intellij.codeInsight.TargetElementUtil;
 import com.intellij.codeInsight.hint.EditorHintListener;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
@@ -261,9 +262,9 @@ public class GoToActionReportTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testARequestThatNoLanguageServerCanBeAskedShowsNothing() throws Exception {
-        // The other language server supports textDocument/implementation, which enables LSP Go to Implementation, but
-        // its client features don't send it for the file, and the mock language server doesn't support it: no
-        // language server is asked, as when the only one stops just before the request
+        // The other language server supports textDocument/implementation, but its client features don't send it for the
+        // file, and the mock language server doesn't support it. LSP Go to Implementation is disabled then, so run what
+        // it does, as when the only language server stops just before the request
         addOtherServer(answering(params -> CompletableFuture.completedFuture(Either.forLeft(List.of()))), false);
         open(answering(params -> CompletableFuture.completedFuture(Either.forLeft(List.of()))),
                 MockLanguageServer::defaultServerCapabilities);
@@ -271,7 +272,12 @@ public class GoToActionReportTest extends LSPCodeInsightFixtureTestCase {
         int offset = TargetElementUtil.adjustOffset(file, document, myFixture.getCaretOffset());
         var params = new LSPImplementationParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
 
-        myFixture.performEditorAction("LSP.GotoImplementation");
+        var editor = myFixture.getEditor();
+        var action = (AbstractLSPGoToAction) ActionManager.getInstance().getAction("LSP.GotoImplementation");
+        action.goTo(myFixture.getProject(), file, document, editor, offset, SimpleDataContext.builder()
+                .add(CommonDataKeys.PROJECT, myFixture.getProject())
+                .add(CommonDataKeys.EDITOR, editor)
+                .build());
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
         assertEquals("no language server is asked", 0, implementationRequests.get());

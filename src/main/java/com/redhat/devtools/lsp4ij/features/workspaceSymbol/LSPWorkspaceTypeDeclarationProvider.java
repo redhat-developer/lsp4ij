@@ -83,7 +83,10 @@ public class LSPWorkspaceTypeDeclarationProvider implements TypeDeclarationPlace
         }
 
         if (!LanguageServiceAccessor.getInstance(project)
-                .hasAny(file, ls -> ls.getClientFeatures().getTypeDefinitionFeature().isSupported(file))) {
+                .hasAny(file, ls -> {
+                    var feature = ls.getClientFeatures().getTypeDefinitionFeature();
+                    return feature.isEnabled(file) && feature.isSupported(file);
+                })) {
             return null;
         }
 
