@@ -9,6 +9,12 @@
 
     <change-notes><![CDATA[
 
+    <h3>0.31.3</h3>
+    <ul>
+      <li>The Chinese UI is complete again: texts which showed in English have a first version made by machine translation, and some older Chinese texts are corrected. Everyone who is fluent in Chinese is invited to look them over (#2933)</li>
+    </ul>
+	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
+
     <h3>0.31.2</h3>
     <ul>
       <li><strong>Installers</strong>: LSP4IJ says when a newer release of an installed language server or debug adapter is available, with a <code>Reinstall</code> link. The installers still get the latest release when the GitHub API gives none, as at its rate limit</li>
