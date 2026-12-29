@@ -34,10 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The texts of the language servers and of the debug adapters which a project shares (#2588) are translated in Chinese,
- * with the same values as in English, and each of them shows its values once formatted: a single quote, which
- * MessageFormat reads as the start of a quoted text, would leave out those after it. A value which the English text
- * formats as a number, as a count with {@code choice}, is one in Chinese too, and shows as the number of its plural.
+ * The Chinese texts have the same values as the English ones, and each of them shows its values once formatted: a
+ * single quote, which MessageFormat reads as the start of a quoted text, would leave out those after it. A value which
+ * the English text formats as a number, as a count with {@code choice}, is one in Chinese too, and shows as the number
+ * of its plural: Chinese has no plural form, so {@code {0}} alone is right there.
+ * <p>
+ * A text which has no Chinese one is left out here (#2933): {@code UiTextBundleMarkupTest} reports it.
  */
 class ProjectServerBundleTest {
 
@@ -45,34 +47,33 @@ class ProjectServerBundleTest {
     private static final Pattern NUMBER = Pattern.compile("\\{(\\d+)\\s*,\\s*(?:choice|number)");
 
     @Test
-    void theTextsOfTheLanguageServersOfAProjectAreTranslatedWithTheirValues() throws IOException {
-        assertTranslatedWithTheirValues("LanguageServerBundle", "language.server.project.");
+    void theChineseTextsOfTheLanguageServerBundleHaveTheValuesOfTheEnglishOnes() throws IOException {
+        assertTranslatedWithTheirValues("LanguageServerBundle");
     }
 
     @Test
-    void theTextsOfTheDebugAdaptersOfAProjectAreTranslatedWithTheirValues() throws IOException {
-        assertTranslatedWithTheirValues("DAPBundle", "dap.project.");
+    void theChineseTextsOfTheDAPBundleHaveTheValuesOfTheEnglishOnes() throws IOException {
+        assertTranslatedWithTheirValues("DAPBundle");
     }
 
-    private static void assertTranslatedWithTheirValues(@NotNull String bundle, @NotNull String prefix)
-            throws IOException {
+    private static void assertTranslatedWithTheirValues(@NotNull String bundle) throws IOException {
         Properties english = load(bundle + ".properties");
         Properties chinese = load(bundle + "_zh_CN.properties");
         List<String> problems = new ArrayList<>();
         Set<String> keys = new TreeSet<>(english.stringPropertyNames());
-        keys.removeIf(key -> !key.startsWith(prefix));
-        assertFalse(keys.isEmpty(), prefix);
+        keys.retainAll(chinese.stringPropertyNames());
+        assertFalse(keys.isEmpty(), bundle);
         for (String key : keys) {
             String text = english.getProperty(key);
             String translated = chinese.getProperty(key);
-            if (translated == null) {
-                problems.add(key + " isn't translated");
-                continue;
-            }
             Set<Integer> values = placeholdersOf(text);
             if (!values.equals(placeholdersOf(translated))) {
                 problems.add(key + " has the values " + placeholdersOf(translated) + " in Chinese, but " + values
                         + " in English");
+            }
+            if (values.isEmpty()) {
+                // Such a text isn't formatted.
+                continue;
             }
             Set<Integer> numbers = numbersOf(text);
             for (String formatted : List.of(format(text, values, numbers), format(translated, values, numbers))) {
