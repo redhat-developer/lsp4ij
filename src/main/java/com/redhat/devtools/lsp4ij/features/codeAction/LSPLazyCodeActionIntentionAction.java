@@ -23,6 +23,7 @@ import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.IncorrectOperationException;
 import com.redhat.devtools.lsp4ij.ChangeAnnotations;
@@ -38,6 +39,7 @@ import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -116,7 +118,8 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
         var codeAction = offered.codeAction().isRight() ? offered.codeAction().getRight() : null;
         if (codeAction != null && codeAction.getDisabled() != null) {
             // A disabled code action is listed, but neither resolved nor applied: only its reason is shown
-            HintManager.getInstance().showErrorHint(editor, codeAction.getDisabled().getReason());
+            HintManager.getInstance().showErrorHint(editor,
+                    StringUtil.escapeXmlEntities(codeAction.getDisabled().getReason()));
             return;
         }
         if (codeAction != null) {
@@ -128,7 +131,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 // The reply arrives after this intention's command has ended, so capture the documents now: the
                 // edit is applied only to the text it was made for, in a command of its own that Undo reverts.
                 // The resolved code action's command is executed after its edit.
-                var snapshot = WorkspaceEditSnapshot.capture(languageServer);
+                var snapshot = getSnapshot(languageServer);
                 if (ApplicationManager.getApplication().isUnitTestMode()) {
                     // In Test mode, collect the resolve code actions synchronously, otherwise tests will fail
                     try {
@@ -158,7 +161,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 // The user confirms the changes whose change annotation needs confirmation in a dialog, which doesn't
                 // open in this intention's write action: the edit is applied later, in a command of its own, and only
                 // to the text it was made for
-                var snapshot = WorkspaceEditSnapshot.capture(languageServer);
+                var snapshot = getSnapshot(languageServer);
                 ApplicationManager.getApplication().invokeLater(() ->
                         applyResolved(codeAction, snapshot, project, file, editor, languageServer), project.getDisposed());
             } else {
@@ -180,6 +183,18 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
     protected @Nullable CodeActionData getOfferedCodeAction(@Nullable Editor editor, @NotNull PsiFile file) {
         var loaded = this.action;
         return isValidCodeAction(loaded) ? loaded.getLeft() : null;
+    }
+
+    /**
+     * Returns the documents which the edit of the code action is for, if it is applied after this intention's command:
+     * those of the language server now, as the user invokes the intention.
+     *
+     * @param languageServer the language server of the code action.
+     * @return the documents which the edit of the code action is for.
+     */
+    @ApiStatus.Internal
+    protected @NotNull WorkspaceEditSnapshot getSnapshot(@NotNull LanguageServerItem languageServer) {
+        return WorkspaceEditSnapshot.capture(languageServer);
     }
 
     /**
