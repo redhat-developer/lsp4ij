@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -26,13 +27,18 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPMonikerFeature;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
+import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
+import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.DefinitionParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
@@ -50,9 +56,11 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,6 +68,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * {@code Copy LSP Qualified Name} copies the moniker which the language server gives the definition of the symbol at
@@ -79,6 +88,7 @@ public class CopyLSPQualifiedNameTest extends LSPCodeInsightFixtureTestCase {
     private volatile boolean enabled = true;
     private volatile boolean schemeInText;
     private volatile boolean failing;
+    private final AtomicInteger failedRequests = new AtomicInteger();
 
     public CopyLSPQualifiedNameTest() {
         super("*.foo");
@@ -200,6 +210,41 @@ public class CopyLSPQualifiedNameTest extends LSPCodeInsightFixtureTestCase {
         assertEmpty(hints);
     }
 
+    public void testALanguageServerWhichFailsKeepsNoOtherOneFromItsName() throws Exception {
+        var other = addAServerWhichFails();
+        try {
+            open(true, true);
+            definition = new Location(LSPIJUtils.toUriAsString(myFixture.getFile()),
+                    new Range(new Position(1, 0), new Position(1, 3)));
+            // Of the caret, as the definition has none
+            monikers.put("main.foo:0", List.of(moniker("npm:mailer:greet", UniquenessLevel.Scheme)));
+            var file = myFixture.getFile();
+            var servers = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                    .getLanguageServers(file, null, null).get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            assertSize(2, servers);
+            // Both orders, as the one of the action is the one in which the language servers started
+            var failingFirst = servers.stream()
+                    .sorted(Comparator.comparing(server -> server.getServerDefinition() != other))
+                    .toList();
+            assertSame(other, failingFirst.get(0).getServerDefinition());
+
+            assertEquals("npm:mailer:greet", findName(failingFirst));
+            assertEquals("The one which fails was asked", 1, failedRequests.get());
+            assertEquals("npm:mailer:greet", findName(List.of(failingFirst.get(1), failingFirst.get(0))));
+        } finally {
+            other.getServer().waitBeforeTearDown();
+            LanguageServersRegistry.getInstance().removeServerDefinition(myFixture.getProject(), other);
+        }
+    }
+
+    private @Nullable String findName(@NotNull List<LanguageServerItem> servers) throws Exception {
+        var names = new LSPQualifiedNames(myFixture.getFile(), new CancellationSupport());
+        var name = ApplicationManager.getApplication().executeOnPooledThread(
+                () -> names.find(servers, new Position(0, 9)));
+        PlatformTestUtil.waitWithEventsDispatching("The name is looked for", name::isDone, IN_MEMORY_TIMEOUT_SECONDS);
+        return name.get();
+    }
+
     public void testTheNameOfTheWidestScopeIsCopied() throws Exception {
         open(true, false);
         monikers.put("main.foo:0", List.of(moniker("main.foo#greet", UniquenessLevel.Document),
@@ -295,6 +340,41 @@ public class CopyLSPQualifiedNameTest extends LSPCodeInsightFixtureTestCase {
         // The first change of the visible area of the new editor comes in a later event, and would hide a hint
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         return servers.get(0);
+    }
+
+    /**
+     * Adds a second language server for the file of the test, whose request for the definition fails.
+     */
+    private @NotNull MockLanguageServerDefinition addAServerWhichFails() {
+        var server = new MockLanguageServer(() -> {
+            var capabilities = MockLanguageServer.defaultServerCapabilities();
+            capabilities.setMonikerProvider(true);
+            capabilities.setDefinitionProvider(true);
+            return capabilities;
+        });
+        server.setTextDocumentService(new MockTextDocumentService(CompletableFuture::completedFuture) {
+            @Override
+            public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> definition(
+                    DefinitionParams params) {
+                failedRequests.incrementAndGet();
+                return CompletableFuture.failedFuture(new ResponseErrorException(
+                        new ResponseError(ResponseErrorCode.InternalError, "Cannot compute the definition", null)));
+            }
+        });
+        var other = new MockLanguageServerDefinition("mock-server-other", true) {
+            @Override
+            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
+                return new MockConnectionProvider(server);
+            }
+
+            @Override
+            public @NotNull MockLanguageServer getServer() {
+                return server;
+            }
+        };
+        LanguageServersRegistry.getInstance().addServerDefinition(myFixture.getProject(), other,
+                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.foo"), null)));
+        return other;
     }
 
     private static @NotNull String nameOf(@NotNull String uri) {
