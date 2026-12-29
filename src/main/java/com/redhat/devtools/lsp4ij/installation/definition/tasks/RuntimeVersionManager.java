@@ -57,7 +57,7 @@ enum RuntimeVersionManager {
     // The name of a distribution before its version, as temurin- in asdf-java's temurin-21.0.1+12.0.LTS
     private static final Pattern DISTRIBUTION = Pattern.compile("^\\D*?-(?=\\d)");
     // How long a command of the version manager may run, as one which lists the installed versions
-    private static final int TIMEOUT_MILLIS = 30_000;
+    static final int TIMEOUT_MILLIS = 30_000;
     private static final Pattern VERSION = Pattern.compile("(\\d+)\\.(\\d+)");
     // How a shim fails in a directory which sets no version of its tool, as mise's "No version is set for shim: rdbg"
     // and asdf's "No version is set for command rdbg"
@@ -413,12 +413,23 @@ enum RuntimeVersionManager {
     static @Nullable ProcessOutput run(@NotNull List<String> command,
                                        @NotNull Path directory,
                                        @NotNull Map<String, String> environment) {
+        return run(command, directory, environment, TIMEOUT_MILLIS);
+    }
+
+    /**
+     * Runs the given command in the given directory for the given time at most, and returns its output, or null if it
+     * couldn't run.
+     */
+    static @Nullable ProcessOutput run(@NotNull List<String> command,
+                                       @NotNull Path directory,
+                                       @NotNull Map<String, String> environment,
+                                       int timeoutMillis) {
         var commandLine = new GeneralCommandLine(command)
                 .withEnvironment(environment)
                 .withCharset(StandardCharsets.UTF_8)
                 .withWorkingDirectory(directory);
         try {
-            return new CapturingProcessHandler(commandLine).runProcess(TIMEOUT_MILLIS);
+            return new CapturingProcessHandler(commandLine).runProcess(timeoutMillis);
         } catch (ExecutionException e) {
             LOGGER.info("'" + String.join(" ", command) + "' couldn't run in " + directory + ": " + e.getMessage());
             return null;

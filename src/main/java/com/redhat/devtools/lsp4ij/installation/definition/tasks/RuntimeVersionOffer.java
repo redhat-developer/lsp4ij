@@ -13,19 +13,16 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
-import com.intellij.notification.Notification;
-import com.intellij.notification.NotificationType;
-import com.intellij.notification.Notifications;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.HtmlChunk;
-import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -49,54 +46,90 @@ public final class RuntimeVersionOffer {
     // Weakly, as the installer, which the projects share, keeps its last question after its answer
     private final @NotNull WeakReference<Project> project;
     private final @NotNull String projectName;
-    private final @NotNull Supplier<@Nullable Runnable> whenSet;
+    private final @NotNull ServerInstallerBase installer;
+    private final boolean beforeInstall;
 
     private RuntimeVersionOffer(@NotNull CheckRuntimeTask checkRuntime,
                                 @NotNull String runtime,
                                 @NotNull String program,
                                 @NotNull CheckRuntimeTask.VersionFix fix,
                                 @NotNull Project project,
-                                @NotNull Supplier<@Nullable Runnable> whenSet) {
+                                @NotNull ServerInstallerBase installer,
+                                boolean beforeInstall) {
+        this.beforeInstall = beforeInstall;
         this.checkRuntime = checkRuntime;
         this.runtime = runtime;
         this.program = program;
         this.fix = fix;
         this.project = new WeakReference<>(project);
         this.projectName = project.getName();
-        this.whenSet = whenSet;
+        this.installer = installer;
     }
 
     /**
      * Returns the offer for the given program of a server, whose check failed, or null if a version of its runtime
      * wouldn't help: the {@code checkRuntime} of the {@code start} of the installer says which tool of mise and asdf
-     * the runtime is. It runs the program, so not on the EDT.
+     * the runtime is. If the server isn't in any version, the offer is for the program which installs it, as
+     * {@code gem}, which would install it for another runtime ({@link #isBeforeInstall()}, #2968). It runs the
+     * programs, so not on the EDT.
      *
      * @param descriptor  the installer of the server.
      * @param program     the program of the command of the server, or null if it is unknown.
      * @param project     the project, or null for none.
      * @param environment the environment of the server.
-     * @param whenSet     gives what runs once the version is set, as the check of the installation, or null if nothing
-     *                    does anymore: the user is then told to start the server again.
+     * @param installer   the installer which asks the question: once the version is set, it checks the installation
+     *                    again while its question waits, and otherwise the user is told to start the server again.
      * @return the offer, or null.
      */
     public static @Nullable RuntimeVersionOffer find(@Nullable ServerInstallerDescriptor descriptor,
                                                      @Nullable String program,
                                                      @Nullable Project project,
                                                      @NotNull Map<String, String> environment,
-                                                     @NotNull Supplier<@Nullable Runnable> whenSet) {
+                                                     @NotNull ServerInstallerBase installer) {
         if (descriptor == null || program == null || program.isBlank() || project == null) {
             return null;
         }
         for (InstallerTask task = descriptor.getStart(); task != null; task = task.getOnSuccess()) {
             if (task instanceof CheckRuntimeTask checkRuntime && checkRuntime.getRuntime() != null) {
-                var fix = checkRuntime.findVersionFixOfUnsetVersion(program, project, environment);
+                var fix = checkRuntime.findVersionFixOfUnsetVersion(program, null, project, environment,
+                        RuntimeVersionManager.TIMEOUT_MILLIS);
                 if (fix != null) {
                     return new RuntimeVersionOffer(checkRuntime, checkRuntime.getRuntime(), program, fix, project,
-                            whenSet);
+                            installer, false);
+                }
+                String installProgram = getInstallProgram(descriptor.getRun(), project);
+                fix = installProgram != null
+                        ? checkRuntime.findVersionFixBeforeInstall(installProgram, project, environment) : null;
+                if (fix != null) {
+                    return new RuntimeVersionOffer(checkRuntime, checkRuntime.getRuntime(), installProgram, fix,
+                            project, installer, true);
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the program of the first command which the {@code run} of an installer runs, as {@code gem}, or null if
+     * it has none, or if its name depends on the installation.
+     */
+    private static @Nullable String getInstallProgram(@Nullable InstallerTask run, @NotNull Project project) {
+        for (InstallerTask task = run; task != null; task = task.getOnSuccess()) {
+            if (task instanceof ExecTask exec) {
+                String program = exec.getCommand().isEmpty() ? ""
+                        : CommandUtils.resolveCommandLine(exec.getCommand().get(0), project);
+                return program.isBlank() || program.contains("${") ? null : program;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Returns true if the server isn't installed for any version, so that the version is to set before its
+     * installation, and false if it is there, and only a version is missing.
+     */
+    public boolean isBeforeInstall() {
+        return beforeInstall;
     }
 
     /**
@@ -126,8 +159,10 @@ public final class RuntimeVersionOffer {
      * Returns why the program doesn't run, and what the action does, in HTML.
      */
     public @NotNull String getContent() {
-        return LanguageServerBundle.messageHtmlBody("server.installer.version.not.set.content", program,
-                fix.manager().getId(), runtime, HtmlChunk.text(getActionText()).italic(), fix.commandText());
+        return beforeInstall
+                ? LanguageServerBundle.messageHtmlBody("server.installer.version.before.install", program,
+                fix.manager().getId(), runtime, HtmlChunk.text(getActionText()).italic(), fix.commandText())
+                : CheckRuntimeTask.getUnsetVersionContent(program, runtime, fix);
     }
 
     /**
@@ -150,7 +185,16 @@ public final class RuntimeVersionOffer {
      * Sets the version for the project, in the background, says how it went, and goes on once it is set.
      */
     public void setVersion() {
-        setVersion(whenSet);
+        setVersion(() -> installer.isAskingToInstall() ? this::checkAgain : null);
+    }
+
+    private void checkAgain() {
+        var project = this.project.get();
+        if (!installer.checkAgainIfAsking() && project != null) {
+            // Not now came since the version is set
+            ApplicationManager.getApplication()
+                    .executeOnPooledThread(() -> installer.checkAgainAfterVersionSet(project));
+        }
     }
 
     /**
@@ -164,39 +208,14 @@ public final class RuntimeVersionOffer {
     private void setVersion(@NotNull Supplier<@Nullable Runnable> whenSet) {
         var project = this.project.get();
         if (project == null || project.isDisposed()) {
-            goOn(whenSet);
+            CheckRuntimeTask.goOn(whenSet);
             return;
         }
         new Task.Backgroundable(project, getActionText(), false) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                switch (checkRuntime.setsNoVersion(program, project, fix.environment())) {
-                    case YES -> CheckRuntimeTask.setVersion(fix, runtime, whenSet, project);
-                    // The user set a version meanwhile, which stays
-                    case NO -> goOn(whenSet);
-                    case UNSURE -> notifyUnsure(project);
-                }
+                checkRuntime.setUnsetVersion(fix, runtime, program, whenSet, project, installer);
             }
         }.queue();
-    }
-
-    /**
-     * Says that the version isn't set, since it could replace one which the project sets. The question stays, as when
-     * the version can't be set.
-     */
-    private void notifyUnsure(@NotNull Project project) {
-        Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.unsure.title",
-                        runtime, fix.version())),
-                LanguageServerBundle.messageHtmlBody("server.installer.version.unsure.content", fix.commandText(),
-                        fix.manager().getId(), runtime),
-                NotificationType.ERROR), project);
-    }
-
-    private static void goOn(@NotNull Supplier<@Nullable Runnable> whenSet) {
-        var next = whenSet.get();
-        if (next != null) {
-            ApplicationManager.getApplication().invokeLater(next);
-        }
     }
 }

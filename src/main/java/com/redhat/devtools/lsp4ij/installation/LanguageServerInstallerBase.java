@@ -240,6 +240,16 @@ public abstract class LanguageServerInstallerBase extends ServerInstallerBase im
         commandsProject = askingProject;
     }
 
+    @Override
+    protected @Nullable Project getProjectOfCheck() {
+        return getCommandsProject();
+    }
+
+    @Override
+    protected void setProjectOfNextCheck(@NotNull Project project) {
+        setCommandsProject(project);
+    }
+
     /**
      * Returns the project in whose directory the commands of this installer run, which isn't the one of
      * {@link #getProject()} for an installer which the projects share: the installed language server then starts in all

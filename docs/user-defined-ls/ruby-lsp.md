@@ -15,6 +15,10 @@
    puts `ruby-lsp` in the executable folder of your gems (see `gem environment`), which must be on the PATH of your
    IDE. Otherwise, set the command in the `Server` tab to the full path of `ruby-lsp`.
 
+   When your Ruby comes from [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), and the project sets no
+   version of it, the question also has an action such as **Set Ruby 4.0.9 for This Project**. Choose it before
+   **Install**: `gem` could otherwise install `ruby-lsp` for the Ruby of the system.
+
    To install the server yourself, run `gem install ruby-lsp` in a terminal.
 
    ![Ruby LSP template](../images/user-defined-ls/ruby-lsp/select_template.png)

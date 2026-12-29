@@ -206,7 +206,8 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
                 asked.set(true);
                 var offer = question != null ? question.versionOffer() : null;
                 // Not the one for another project, whose debug run asked first
-                versionOffer.set(offer != null && offer.isFor(env.getProject()) ? offer : null);
+                versionOffer.set(offer != null && offer.isFor(env.getProject()) && !offer.isBeforeInstall()
+                        ? offer : null);
             }, () -> {
                 if (!promise.isDone()) {
                     endedAtQuestion.set(true);

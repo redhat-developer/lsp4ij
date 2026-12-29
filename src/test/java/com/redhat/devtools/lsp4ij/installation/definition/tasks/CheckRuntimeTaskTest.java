@@ -565,6 +565,28 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertFalse("the server doesn't start again", startedAgain.get());
     }
 
+    public void testAProgramWhichWaitsForItsClientRunsOnlyOnceForAVersion() throws IOException {
+        Path tools = getTempDir().createDir();
+        script(tools.resolve("bin/mise"), "echo '[]'", "@echo []");
+        Map<String, String> environment = environment(tools.resolve("bin"));
+        var task = task(List.of("fakeruntime", "--version"), Map.of("mise", "fakeruntime"), null);
+        String notSet = "mise ERROR No version is set for shim: NAME. Run `mise use -g fakeruntime@1.10.0`";
+        String failsInShell = "echo '" + notSet + "' >&2\nexit 1";
+        String failsOnWindows = "@echo off\necho " + notSet + ">&2\nexit /b 1";
+        Path shims = tools.resolve(".local/share/mise/shims");
+        Path fails = script(shims.resolve("fails"), failsInShell, failsOnWindows);
+        assertNotNull(task.findVersionFixOfUnsetVersion(fails.toString(), null, getProject(), environment,
+                RuntimeVersionManager.TIMEOUT_MILLIS));
+        // As a server which doesn't know --version, and waits for its client
+        Path waits = script(shims.resolve("waits"), "read line", "@set /p line=");
+
+        assertNull(task.findVersionFixOfUnsetVersion(waits.toString(), null, getProject(), environment, 500));
+
+        script(shims.resolve("waits"), failsInShell, failsOnWindows);
+        assertNull("It doesn't delay each start", task.findVersionFixOfUnsetVersion(waits.toString(), null,
+                getProject(), environment, RuntimeVersionManager.TIMEOUT_MILLIS));
+    }
+
     public void testAServerWhichStartsOutsideTheProjectGetsNoVersionForTheProject() throws IOException {
         // A version set for the project doesn't apply outside it
         Path tools = getTempDir().createDir();

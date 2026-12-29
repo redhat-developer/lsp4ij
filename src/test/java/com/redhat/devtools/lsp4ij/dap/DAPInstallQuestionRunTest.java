@@ -98,6 +98,7 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
 
     private final List<String> runs = new CopyOnWriteArrayList<>();
     private final List<CompletableFuture<Boolean>> questions = new CopyOnWriteArrayList<>();
+    private final List<InstallQuestion> askedQuestions = new CopyOnWriteArrayList<>();
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private final List<ConsoleView> consoles = new CopyOnWriteArrayList<>();
     private final List<ExecutionEnvironment> scheduled = new CopyOnWriteArrayList<>();
@@ -164,6 +165,7 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
         // The questions wait for the answer which a test gives, without UI
         InstallQuestion.setAsker((question, project) -> {
             var answer = new CompletableFuture<Boolean>();
+            askedQuestions.add(question);
             questions.add(answer);
             var atFirst = atFirstQuestion;
             if (atFirst != null && questions.size() == 1) {
@@ -437,6 +439,41 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
             assertSize(1, questions);
             String set = Files.readString(directory.toNioPath().resolve("version-is-set.txt"));
             assertTrue(set, set.contains("use ruby@4.0.9"));
+        }));
+    }
+
+    public void testTheConsoleSaysThatADebugAdapterWhichIsInNoVersionIsNotInstalled() throws Throwable {
+        if (SystemInfo.isWindows || PathEnvironmentVariableUtil.findInPath("mise") != null) {
+            // As above
+            return;
+        }
+        Path home = getTempDir().createDir();
+        var directory = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(getTempDir().createDir());
+        assertNotNull(directory);
+        PsiTestUtil.addContentRoot(getModule(), directory);
+        script(home.resolve(".local/bin/mise"),
+                "[ \"$2\" = --installed ] && echo '[{\"version\": \"4.0.9\"}]' || echo '[]'");
+        Path gem = script(home.resolve(".local/share/mise/shims/gem"), "exit 0");
+        debugAdapter.setInstallerConfiguration("""
+                {
+                  "name": "%s",
+                  "scope": "global",
+                  "check": {"exec": {"name": "check", "command": "\\"${server.command.program}\\" --version"}},
+                  "run": {"exec": {"name": "run", "command": "\\"%s\\" install fake-dap"}},
+                  "start": {"checkRuntime": {
+                    "name": "Ruby runs", "runtime": "Ruby", "program": "true", "command": "true",
+                    "versionManagers": {"mise": "ruby"}
+                  }}
+                }""".formatted(NAME, gem));
+        CommandUtils.resolveCommandLine("$USER_HOME$", getProject());
+        PlatformTestUtil.withSystemProperty("user.home", home.toString(), () -> inBackground(() -> {
+            debug();
+
+            // With the link which installs it, and without the one which sets a version, which wouldn't start it
+            endsAtTheQuestion();
+            var offer = askedQuestions.get(0).versionOffer();
+            assertNotNull("The question itself offers the version", offer);
+            assertTrue(offer.isBeforeInstall());
         }));
     }
 
