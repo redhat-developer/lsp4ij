@@ -95,9 +95,9 @@ yourself.
 8. Enable DAP server traces
 
 If you wish to show DAP request/response traces when you will debug, you need to add `Trace` with `Modify options` in
-the run configuration, and select `verbose`.
+the run configuration, and select `verbose`. The [`DAP Trace` tab](../UserGuide.md#dap-server-traces) shows them.
 
-![Show DAP traces](../images/ruby-rdbg/traces_in_console.png)
+![Show DAP traces](../images/DAP_trace_tab.png)
 
 ![Set verbose traces](../images/ruby-rdbg/set_traces.png)
 
@@ -188,9 +188,10 @@ This will make the script wait for a debugger to attach.
 To attach, check first that the port which the run configuration shows next to `Port` is the one where `rdbg` listens,
 `12345`.
 
-You can start the run configuration in either Run or Debug mode. Once started, you should see DAP traces in the console.
+You can start the run configuration in either Run or Debug mode. Once started, with `Trace` on, you should see the DAP
+messages in the `DAP Trace` tab.
 
-![Debugging / Console](../images/ruby-rdbg/traces_in_console.png)
+![Debugging / DAP Trace](../images/DAP_trace_tab.png)
 
 You will also see `Threads` and `Variables`.
 

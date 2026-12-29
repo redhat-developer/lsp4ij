@@ -264,17 +264,11 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             MessageConsumer result = consumer;
             if (tracing != null) {
                 result = message -> {
-                    // Display DAP message in the console
-                    String log = tracing.log(message, consumer, serverTrace);
-                    debugProcess.print(log, ConsoleViewContentType.SYSTEM_OUTPUT);
+                    // In the tab "DAP Trace", with the error of a request which failed
+                    ResponseError error = message instanceof ResponseMessage response ? response.getError() : null;
+                    debugProcess.printTrace(tracing.log(message, consumer, serverTrace),
+                            error != null && StringUtils.isNotBlank(error.getMessage()) ? error.getMessage() : null);
                     consumer.consume(message);
-                    // Display DAP response error in the console if needed
-                    if (message instanceof ResponseMessage responseMessage) {
-                        ResponseError responseError = responseMessage.getError();
-                        if (responseError != null && StringUtils.isNotBlank(responseError.getMessage())) {
-                            debugProcess.print(responseError.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
-                        }
-                    }
                 };
             }
             return result;

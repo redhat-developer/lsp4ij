@@ -45,7 +45,8 @@ those which it shows, and a hint below them of the selected one:
   runs or debugs, see [Working directory and file](#working-directory-and-file).
 - `DAP parameters`, under `Debug`: the DAP parameters which the client sends, with `Edit DAP parameters`, which gives
   the run configuration its own copy of them, see [DAP parameters](#dap-parameters).
-- `Trace`, under `Debug`: whether the console shows the DAP messages, see [DAP server traces](#dap-server-traces).
+- `Trace`, under `Debug`: whether the `DAP Trace` tab shows the DAP messages, see
+  [DAP server traces](#dap-server-traces).
 - `Allow multiple instances`, under `Operating System`, and, under `Before Launch`,
   `Open run/debug tool window when started`, `Focus run/debug tool window when started`,
   `Show the run/debug configuration settings before start` and `Add before launch task`: the platform's options, as
@@ -1300,7 +1301,7 @@ program's standard output and error:
   that talks over a socket keeps its standard output in the console. A DAP server that talks over its process's
   standard input and output, as debugpy's adapter does, writes the DAP messages there, which only the DAP client reads:
   once the client talks to it, its standard output isn't shown, whatever the `Trace` setting, as in VS Code. The DAP
-  messages show only in the [traces](#dap-server-traces).
+  messages show only in the [`DAP Trace` tab](#dap-server-traces).
 
 ## Debugged process
 
@@ -1440,13 +1441,22 @@ Click on right button open existing / new DAP run configuration:
 
 ## DAP server traces
 
-If you wish to show DAP request/response traces when you will debug:
+A debug session can show the DAP messages which LSP4IJ and the DAP server send each other, in a tab of their own,
+`DAP Trace`, apart from the output of the program in the `Console`:
 
-![Show DAP traces](./images/vscode-js-debug/traces_in_console.png)
+![The DAP Trace tab of a debug session](./images/DAP_trace_tab.png)
 
-you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
+To get the tab, add `Trace` with `Modify options` in the run configuration, and select a level:
+
+- `messages` shows a line for each message, with its time and its name;
+- `verbose` shows the content of each message too, folded under this line. `Collapse/Expand All`, in the toolbar of the
+  tab, unfolds all of them.
 
 ![Set verbose traces](./images/vscode-js-debug/set_traces.png)
+
+The error of a request which failed shows in red below its response. The tab has the messages from the first one on, and
+keeps them when the session ends. As in each console of the IDE, the oldest ones go once there are more than 1 MB of
+them, which `Override console cycle buffer size` changes, in `Settings | Editor | General | Console`.
 
 ## Templates
 

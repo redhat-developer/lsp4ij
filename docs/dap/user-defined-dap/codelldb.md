@@ -76,9 +76,10 @@ extracted the `.vsix` file of a [CodeLLDB release](https://github.com/vadimcn/co
 
 5. Enable DAP server traces
 
-If you wish to show DAP request/response traces when you will debug:
+If you wish to show DAP request/response traces when you will debug, in the
+[`DAP Trace` tab](../UserGuide.md#dap-server-traces):
 
-![Show DAP traces](../images/codelldb/traces_in_console.png)
+![Show DAP traces](../images/DAP_trace_tab.png)
 
 you need to add `Trace` with `Modify options` in the run configuration, and select `verbose`.
 
@@ -140,9 +141,9 @@ To change the [Installer Descriptor](https://github.com/redhat-developer/lsp4ij/
 `Installer` tab of the debug adapter in the settings (see
 [Installer tab](../UserGuide.md#installer-tab)).
 
-Once started, you should see DAP traces in the console:
+Once started, with `Trace` on, you should see the DAP messages in the `DAP Trace` tab:
 
-![Debugging / Console](../images/codelldb/traces_in_console.png)
+![Debugging / DAP Trace](../images/DAP_trace_tab.png)
 
 You will also see `Threads` and `Variables`:
 

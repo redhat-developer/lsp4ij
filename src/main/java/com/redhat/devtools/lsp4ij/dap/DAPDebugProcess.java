@@ -35,6 +35,7 @@ import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.Anchor;
 import com.intellij.openapi.actionSystem.Constraints;
@@ -91,6 +92,7 @@ import com.redhat.devtools.lsp4ij.dap.client.variables.DAPValueFormat;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.console.DAPConsoleView;
 import com.redhat.devtools.lsp4ij.dap.console.DAPOutputDecoder;
+import com.redhat.devtools.lsp4ij.dap.console.DAPTraceConsoleView;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
@@ -139,9 +141,11 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -231,6 +235,12 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
     // Debug console: whether what it printed last ends its line, so that a message of LSP4IJ's own starts a line
     private final Object consoleLock = new Object();
     private boolean consoleLineEnded = true;
+    // The trace of the session, which the EDT prints in the tab "DAP Trace" (#2923), in the order of the messages
+    private final Queue<TracedMessage> tracedMessages = new ConcurrentLinkedQueue<>();
+    // The console and the content of that tab, both only used on the EDT: null without a trace, and the content also
+    // until the layout of the debug tab exists, which can be after the first messages
+    private @Nullable DAPTraceConsoleView traceConsole;
+    private @Nullable Content traceContent;
 
     // Reset Frame
     private final @NotNull DAPDropFrameHandler dropFrameHandler;
@@ -681,8 +691,9 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * adapter which closed its connection before it answered, and whose process goes on running for longer than the
      * session waits for it to end, or which LSP4IJ didn't start, as one that an attach connects to, didn't start either:
      * the message then says that it closed its connection before the debug session could start (#2503), which also
-     * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error the console shows. A debug adapter which ends after it has answered, as
-     * at the end of the program, or which the session asked to end, as the Stop button asks, is no failure to start.
+     * fits a debug adapter that answered 'initialize' with an error before it closed it, whose error only the trace
+     * shows. A debug adapter which ends after it has answered, as at the end of the program, or which the session asked
+     * to end, as the Stop button asks, is no failure to start.
      * Nor did a debug adapter start which printed lines, none of which matches its ready pattern, and then nothing for
      * the timeout, as one whose pattern doesn't match what it prints: the message names the pattern and the last lines
      * that it printed (#2633).
@@ -1096,6 +1107,90 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      */
     public void endOutputGroup(@NotNull Object session) {
         runOnDAPConsole(console -> console.endOutputGroup(session));
+    }
+
+    /**
+     * Prints the trace of a DAP message in the tab "DAP Trace" of the debug session, which has the trace from its first
+     * message on, also when the message comes before the tabs of the session exist (#2923).
+     *
+     * @param trace the trace of the message.
+     * @param error the error of the message, if it is the response of a request which failed, or null.
+     */
+    @ApiStatus.Internal
+    public void printTrace(@NotNull String trace, @Nullable String error) {
+        tracedMessages.add(new TracedMessage(trace, error));
+        // Prints also those which another thread added before, so that one which the EDT sends comes after them
+        AppUIUtil.invokeOnEdt(this::printTracedMessages);
+    }
+
+    private record TracedMessage(@NotNull String trace, @Nullable String error) {
+    }
+
+    private void printTracedMessages() {
+        if (getProject().isDisposed()) {
+            return;
+        }
+        showTrace();
+        TracedMessage message;
+        while ((message = tracedMessages.poll()) != null) {
+            if (traceConsole != null) {
+                traceConsole.printTrace(message.trace(), message.error());
+            }
+        }
+    }
+
+    /**
+     * Creates the console of the trace, and adds its tab once the layout of the debug tab exists. Called on the EDT.
+     */
+    private void showTrace() {
+        if (traceConsole == null) {
+            var console = new DAPTraceConsoleView(getProject());
+            // Goes with the console of the session, as when its tab is closed, whether the trace has a tab or not
+            if (!Disposer.tryRegister(executionResult.getExecutionConsole(), console)) {
+                Disposer.dispose(console);
+                return;
+            }
+            traceConsole = console;
+        }
+        RunnerLayoutUi ui = layoutUi;
+        // Not once IntelliJ disposed the consoles of the session, as of one which stops before its layout exists: the
+        // component of a disposed console gets a new editor, which nothing would release
+        if (ui == null || traceContent != null || traceConsole.isReleased()) {
+            return;
+        }
+        var component = traceConsole.getComponent();
+        Content content = ui.createContent("dap-trace-tab", component, DAPBundle.message("dap.panels.trace"), null,
+                traceConsole.getPreferredFocusableComponent());
+        content.setCloseable(false);
+        // As the tab "Console" has them
+        content.setActions(new DefaultActionGroup(traceConsole.createConsoleActions()), ActionPlaces.RUNNER_TOOLBAR,
+                component);
+        ui.addContent(content);
+        traceContent = content;
+    }
+
+    /**
+     * Returns true once the layout of the debug tab exists, which the tabs of the session are added to.
+     */
+    @TestOnly
+    boolean hasLayout() {
+        return layoutUi != null;
+    }
+
+    /**
+     * Returns the content of the tab "DAP Trace", or null if the session has none.
+     */
+    @TestOnly
+    @Nullable Content getTraceContent() {
+        return traceContent;
+    }
+
+    /**
+     * Returns the console of the trace, or null if the session has none.
+     */
+    @TestOnly
+    @Nullable DAPTraceConsoleView getTraceConsole() {
+        return traceConsole;
     }
 
     /**
@@ -1577,6 +1672,11 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
 
                 // Register "Threads" panel
                 registerThreadsPanel(ui);
+
+                if (traceConsole != null || dapState.getServerTrace() != ServerTrace.off) {
+                    // Register the "DAP Trace" tab, with the messages which came before this layout existed
+                    showTrace();
+                }
 
                 if (serverDescriptor.isShowInstallerTab()) {
                     // Register the "Installer" tab, which shows what the installer printed at the start of the session

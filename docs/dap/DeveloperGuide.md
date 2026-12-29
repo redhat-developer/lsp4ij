@@ -922,7 +922,7 @@ The others are made by hand, and must be made again by hand when what they show 
 configurations (`DAP_config_type.png`), the other steps of the Docker Buildx page
 (`buildx-dockerfile/setup-01-create-config.png`, `setup-03-template-selection.png`, `setup-04-env-var.png` and
 `setup-06-start-debug.png`), and the screenshots of debug sessions, as `codelldb/installer_tab.png` or
-`*/traces_in_console.png`.
+`DAP_trace_tab.png`.
 
 To make the screenshots of the test, run it alone, with `--tests`, and with the environment variable
 `LSP4IJ_DOC_SCREENSHOTS` set to the images directory of the DAP guides:
