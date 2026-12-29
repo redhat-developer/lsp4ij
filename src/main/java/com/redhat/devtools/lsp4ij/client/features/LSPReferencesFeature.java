@@ -20,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP references feature.
  */
-public class LSPReferencesFeature extends AbstractLSPDocumentFeature {
+public class LSPReferencesFeature extends AbstractLSPGoToFeature {
 
     private ReferencesCapabilityRegistry referencesCapabilityRegistry;
 

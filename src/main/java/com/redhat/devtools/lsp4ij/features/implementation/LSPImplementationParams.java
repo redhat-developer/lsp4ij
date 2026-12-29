@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.features.implementation;
 import org.eclipse.lsp4j.ImplementationParams;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * LSP implementation parameters which hosts the offset where implementation has been triggered.
@@ -21,6 +23,7 @@ public class LSPImplementationParams extends ImplementationParams {
 
     // Use transient to avoid serializing the fields when GSON will be processed
     private transient final int offset;
+    private transient boolean goToAction;
 
     public LSPImplementationParams(TextDocumentIdentifier textDocument, Position position, int offset) {
         super.setTextDocument(textDocument);
@@ -30,5 +33,27 @@ public class LSPImplementationParams extends ImplementationParams {
 
     public int getOffset() {
         return offset;
+    }
+
+    /**
+     * Returns true if the action of the {@code Go To} menu asks, and asks other language servers than IntelliJ does by
+     * itself.
+     */
+    @ApiStatus.Internal
+    public boolean isGoToAction() {
+        return goToAction;
+    }
+
+    /**
+     * Sets whether the action of the {@code Go To} menu asks, and a plugin enables it apart from what IntelliJ asks by
+     * itself (#1617). When none does, the action takes the answer which IntelliJ got already.
+     *
+     * @param goToAction true if the action asks, and is enabled apart.
+     * @return these parameters.
+     */
+    @ApiStatus.Internal
+    public @NotNull LSPImplementationParams ofGoToAction(boolean goToAction) {
+        this.goToAction = goToAction;
+        return this;
     }
 }

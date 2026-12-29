@@ -20,7 +20,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * LSP implementation feature.
  */
-public class LSPImplementationFeature extends AbstractLSPDocumentFeature {
+public class LSPImplementationFeature extends AbstractLSPGoToFeature {
 
     private ImplementationCapabilityRegistry implementationCapabilityRegistry;
 

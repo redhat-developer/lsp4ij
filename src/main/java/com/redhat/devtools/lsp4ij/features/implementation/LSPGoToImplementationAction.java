@@ -48,7 +48,9 @@ public class LSPGoToImplementationAction extends AbstractLSPGoToAction {
                                                                  @NotNull Editor editor,
                                                                  int offset) {
         LSPImplementationSupport implementationSupport = LSPFileSupport.getSupport(psiFile).getImplementationSupport();
-        var params = new LSPImplementationParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
+        var params = new LSPImplementationParams(new TextDocumentIdentifier(),
+                LSPIJUtils.toPosition(offset, document), offset)
+                .ofGoToAction(isEnabledApart(psiFile, LSPClientFeatures::getImplementationFeature));
         CompletableFuture<List<LocationData>> implementationsFuture = implementationSupport.getAnsweredImplementations(params);
         try {
             awaitWithCheckCanceled(implementationsFuture);
@@ -61,7 +63,8 @@ public class LSPGoToImplementationAction extends AbstractLSPGoToAction {
 
     @Override
     protected boolean canSupportFeature(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file) {
-        return clientFeatures.getImplementationFeature().isSupported(file);
+        var feature = clientFeatures.getImplementationFeature();
+        return feature.isGoToActionEnabled(file) && feature.isSupported(file);
     }
 
     @Override

@@ -48,7 +48,9 @@ public class LSPGoToTypeDefinitionAction extends AbstractLSPGoToAction {
                                                                  @NotNull Editor editor,
                                                                  int offset) {
         LSPTypeDefinitionSupport typeDefinitionSupport = LSPFileSupport.getSupport(psiFile).getTypeDefinitionSupport();
-        var params = new LSPTypeDefinitionParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
+        var params = new LSPTypeDefinitionParams(new TextDocumentIdentifier(),
+                LSPIJUtils.toPosition(offset, document), offset)
+                .ofGoToAction(isEnabledApart(psiFile, LSPClientFeatures::getTypeDefinitionFeature));
         CompletableFuture<List<LocationData>> typeDefinitionsFuture = typeDefinitionSupport.getAnsweredTypeDefinitions(params);
         try {
             awaitWithCheckCanceled(typeDefinitionsFuture);
@@ -61,7 +63,8 @@ public class LSPGoToTypeDefinitionAction extends AbstractLSPGoToAction {
 
     @Override
     protected boolean canSupportFeature(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file) {
-        return clientFeatures.getTypeDefinitionFeature().isSupported(file);
+        var feature = clientFeatures.getTypeDefinitionFeature();
+        return feature.isGoToActionEnabled(file) && feature.isSupported(file);
     }
 
     @Override

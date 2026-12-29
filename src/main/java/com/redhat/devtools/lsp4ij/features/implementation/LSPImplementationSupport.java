@@ -38,6 +38,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
 public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<LSPImplementationParams, List<LocationData>> {
 
     private Integer previousOffset;
+    private boolean previousGoToAction;
 
     public LSPImplementationSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -51,12 +52,15 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
      * @param params the parameters of textDocument/implementation.
      * @return the implementations that the language servers found.
      */
-    public CompletableFuture<List<LocationData>> getImplementations(LSPImplementationParams params) {
+    public synchronized CompletableFuture<List<LocationData>> getImplementations(LSPImplementationParams params) {
         int offset = params.getOffset();
-        if (previousOffset != null && !previousOffset.equals(offset)) {
+        // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
+        if (previousOffset != null
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
             super.cancel();
         }
         previousOffset = offset;
+        previousGoToAction = params.isGoToAction();
         return super.getFeatureData(params);
     }
 
@@ -89,7 +93,9 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
                                                                                      @NotNull CancellationSupport cancellationSupport) {
         // The file is connected for the time of the request only, as no editor may show it (#2341)
         return requestForItsTime(file,
-                f -> f.getImplementationFeature().isEnabled(file),
+                f -> params.isGoToAction()
+                        ? f.getImplementationFeature().isGoToActionEnabled(file)
+                        : f.getImplementationFeature().isEnabled(file),
                 f -> f.getImplementationFeature().isSupported(file),
                 cancellationSupport,
                 languageServers -> {

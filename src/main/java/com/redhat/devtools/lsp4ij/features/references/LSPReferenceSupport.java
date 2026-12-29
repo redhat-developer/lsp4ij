@@ -39,6 +39,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
 public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPReferenceParams, List<LocationData>> {
 
     private Integer previousOffset;
+    private boolean previousGoToAction;
 
     public LSPReferenceSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -52,12 +53,15 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
      * @param params the parameters of textDocument/references.
      * @return the references that the language servers found.
      */
-    public CompletableFuture<List<LocationData>> getReferences(LSPReferenceParams params) {
+    public synchronized CompletableFuture<List<LocationData>> getReferences(LSPReferenceParams params) {
         int offset = params.getOffset();
-        if (previousOffset != null && !previousOffset.equals(offset)) {
+        // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
+        if (previousOffset != null
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
             super.cancel();
         }
         previousOffset = offset;
+        previousGoToAction = params.isGoToAction();
         return super.getFeatureData(params);
     }
 
@@ -88,7 +92,9 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
                                                                                 @NotNull LSPReferenceParams params,
                                                                                 @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> f.getReferencesFeature().isEnabled(file),
+                f -> params.isGoToAction()
+                        ? f.getReferencesFeature().isGoToActionEnabled(file)
+                        : f.getReferencesFeature().isEnabled(file),
                 f -> f.getReferencesFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file

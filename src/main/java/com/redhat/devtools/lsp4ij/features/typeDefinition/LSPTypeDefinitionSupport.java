@@ -36,6 +36,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
 public class LSPTypeDefinitionSupport extends AbstractLSPDocumentFeatureSupport<LSPTypeDefinitionParams, List<LocationData>> {
 
     private Integer previousOffset;
+    private boolean previousGoToAction;
 
     public LSPTypeDefinitionSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -49,12 +50,15 @@ public class LSPTypeDefinitionSupport extends AbstractLSPDocumentFeatureSupport<
      * @param params the parameters of textDocument/typeDefinition.
      * @return the type definitions that the language servers found.
      */
-    public CompletableFuture<List<LocationData>> getTypeDefinitions(LSPTypeDefinitionParams params) {
+    public synchronized CompletableFuture<List<LocationData>> getTypeDefinitions(LSPTypeDefinitionParams params) {
         int offset = params.getOffset();
-        if (previousOffset != null && !previousOffset.equals(offset)) {
+        // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
+        if (previousOffset != null
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
             super.cancel();
         }
         previousOffset = offset;
+        previousGoToAction = params.isGoToAction();
         return super.getFeatureData(params);
     }
 
@@ -86,7 +90,9 @@ public class LSPTypeDefinitionSupport extends AbstractLSPDocumentFeatureSupport<
                                                                                      @NotNull LSPTypeDefinitionParams params,
                                                                                      @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> f.getTypeDefinitionFeature().isEnabled(file),
+                f -> params.isGoToAction()
+                        ? f.getTypeDefinitionFeature().isGoToActionEnabled(file)
+                        : f.getTypeDefinitionFeature().isEnabled(file),
                 f -> f.getTypeDefinitionFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file

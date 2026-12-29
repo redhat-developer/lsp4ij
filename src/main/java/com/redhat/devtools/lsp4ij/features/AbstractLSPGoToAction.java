@@ -19,12 +19,14 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
+import com.redhat.devtools.lsp4ij.client.features.AbstractLSPGoToFeature;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.usages.LSPUsageType;
@@ -37,6 +39,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNormally;
 
@@ -154,6 +157,26 @@ public abstract class AbstractLSPGoToAction extends AnAction {
                 .hasAny(file, ls -> canSupportFeature(ls.getClientFeatures(), file));
     }
 
+
+    /**
+     * Returns true if a language server of the given file enables the action, but not what IntelliJ asks by itself, or
+     * the other way round (#1617).
+     *
+     * @param file    the Psi file.
+     * @param feature gives the feature of the action.
+     * @return true if the action asks other language servers than IntelliJ does by itself.
+     */
+    @ApiStatus.Internal
+    protected static boolean isEnabledApart(@NotNull PsiFile file,
+                                            @NotNull Function<LSPClientFeatures, AbstractLSPGoToFeature> feature) {
+        // Also a language server which is starting, as the request waits for it
+        return ApplicationManager.getApplication().runReadAction((Computable<Boolean>) () ->
+                LanguageServiceAccessor.getInstance(file.getProject())
+                        .getLanguageServersMappedTo(file)
+                        .stream()
+                        .map(server -> feature.apply(server.getClientFeatures()))
+                        .anyMatch(f -> f.isGoToActionEnabled(file) != f.isEnabled(file)));
+    }
 
     /**
      * Returns the progress title used by the task monitor which execute the LSP GoTo feature.
