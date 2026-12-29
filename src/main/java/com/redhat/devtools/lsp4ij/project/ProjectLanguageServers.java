@@ -937,19 +937,28 @@ public final class ProjectLanguageServers implements Disposable {
             return closed().failure();
         }
         String server = "the language server '" + definition.getId() + "'";
+        // Without a revision, the deletion completes for a folder which is gone, as one which a pull renamed (#2961)
+        boolean missing = false;
         try {
             if (!isRegistered(definition)) {
                 // Its folder is another one's, or none's
                 throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
                         "The language server '" + definition.getId() + "' isn't registered");
             }
-            ProjectServerFolders.delete(project, definition.getFolder(), revision,
+            missing = !ProjectServerFolders.delete(project, definition.getFolder(), revision,
                     FolderRevision.Format.LANGUAGE_SERVER, () -> isRegistered(definition),
                     LanguageServerBundle.message("language.server.project.remove.command",
                             definition.getDisplayName()), store);
         } catch (IOException | RuntimeException e) {
             FolderWriteFailure.rethrowIfCancellation(e);
             var failure = ProjectServerFolders.failureOfRemoval(project, e, LOGGER, server, definition.getFolder(),
+                    definition.getId(), FolderRevision.Format.LANGUAGE_SERVER);
+            if (failure != null) {
+                return failure;
+            }
+        }
+        if (missing) {
+            var failure = ProjectServerFolders.failureOfMissing(project, LOGGER, server, definition.getFolder(),
                     definition.getId(), FolderRevision.Format.LANGUAGE_SERVER);
             if (failure != null) {
                 return failure;
@@ -1466,20 +1475,36 @@ public final class ProjectLanguageServers implements Disposable {
                 snapshot = snapshot.with(definition, associationsOf(definition));
             }
         }
+        RuntimeException cancellation = null;
         try {
             if (mappingsChanged) {
                 projectServersChanged();
             }
         } catch (RuntimeException e) {
-            // A bug, as of a plugin, once the language server took what the write wrote: the write is done, whose
-            // revision the caller takes, and the next registrations of the project, as a load of its folders, update
-            // the languages again
-            FolderWriteFailure.rethrowIfCancellation(e);
-            LOGGER.error("The languages of the language servers of the project '{}' couldn't be updated once the "
-                    + "folder of '{}' was written: the next load of its folders updates them", project.getName(),
-                    definition.getId(), e);
+            // The next load of the folders of the project updates the languages again (languagesOutdated)
+            if (ProjectServersLoader.isCancellation(e)) {
+                cancellation = e;
+            } else {
+                // A bug, as of a plugin, once the language server took what the write wrote: the write is done, whose
+                // revision the caller takes
+                LOGGER.error("The languages of the language servers of the project '{}' couldn't be updated once the "
+                        + "folder of '{}' was written: the next load of its folders updates them", project.getName(),
+                        definition.getId(), e);
+            }
         } finally {
             configurations.update(model);
+        }
+        if (cancellation != null) {
+            // The language server has the model, but the caller, which would tell the listeners of the change, doesn't
+            // get it: they are told here, so that its running language servers don't keep the values from before
+            if (event != null && isRegistered(definition)) {
+                try {
+                    fireChanged(event);
+                } catch (RuntimeException e) {
+                    cancellation = ProjectServersLoader.withFailure(cancellation, e);
+                }
+            }
+            throw cancellation;
         }
         return new UpdateResult(WriteResult.WRITTEN, event, null, written);
     }

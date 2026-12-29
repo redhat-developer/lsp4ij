@@ -1116,7 +1116,7 @@ public class LanguageServerView implements Disposable {
             // With what the VCS said, or which directory can't be created
             case READ_ONLY -> LanguageServerBundle.message("language.server.project.write.failed.apply", folder,
                     projectServer.getDisplayName(), failure.detail());
-            // A rename, which only a removal tells apart (Move to IDE), changed the folder for a write
+            // A rename, which only a removal tells apart, changed the folder for a write
             case CHANGED, RENAMED -> LanguageServerBundle.message("language.server.project.write.changed.apply",
                     folder);
             case DELETED -> LanguageServerBundle.message("language.server.project.write.deleted.apply", folder);

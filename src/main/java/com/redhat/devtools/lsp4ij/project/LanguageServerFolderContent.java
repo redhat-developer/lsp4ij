@@ -18,6 +18,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ThrowableRunnable;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -27,6 +28,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
@@ -35,6 +38,7 @@ import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -215,12 +219,14 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      * folder isn't left half written. A caller which changes other files with it, as the documents of the files which an
      * editor has open, checks first, and changes nothing if the check fails. Nor is a file or a directory created
      * beside one whose name differs only by case, as {@code Settings.json}, which LSP4IJ doesn't read, on every OS:
-     * where the file system ignores the case, the write would go over that file.
+     * where the file system ignores the case, the write would go over that file. Nor is a file written which isn't in
+     * UTF-8, whose characters the write would lose.
      *
      * @param folder the folder of the language server.
      * @return the changes, which apply in a write action.
-     * @throws IOException if a file can't be read, if a file or a directory which would change is read-only, or if a
-     *                     new one has the name of another in another case.
+     * @throws IOException if a file can't be read, if a file or a directory which would change is read-only, if a
+     *                     new one has the name of another in another case, or if a file which would change isn't in
+     *                     UTF-8.
      */
     public @NotNull Write check(@NotNull VirtualFile folder) throws IOException {
         Map<String, byte[]> changed = new LinkedHashMap<>();
@@ -229,12 +235,21 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         List<String> readOnly = new ArrayList<>();
         // Once for a directory of several files
         Set<String> otherCase = new LinkedHashSet<>();
+        List<String> notUtf8 = new ArrayList<>();
         for (var file : files.entrySet()) {
             byte[] content = file.getValue().getBytes(StandardCharsets.UTF_8);
             VirtualFile existing = find(folder, file.getKey());
             byte[] preimage = existing != null ? existing.contentsToByteArray() : null;
             // A file which differs only by a BOM, which an editor of Windows may add, stays as it is
             if (preimage != null && Arrays.equals(content, withoutBom(preimage))) {
+                continue;
+            }
+            if (preimage != null && !isUtf8(preimage)) {
+                // Its text is the one which UTF-8 gives, without the characters which it can't decode: a file whose
+                // text doesn't change keeps its bytes, and another one isn't written, which would lose them (#2961)
+                if (!file.getValue().equals(text(preimage))) {
+                    notUtf8.add(file.getKey());
+                }
                 continue;
             }
             if (preimage != null) {
@@ -261,6 +276,9 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
         }
         if (!otherCase.isEmpty()) {
             throw FolderWriteException.of(FolderWriteFailure.Kind.OTHER, String.join(" ", otherCase));
+        }
+        if (!notUtf8.isEmpty()) {
+            throw notUtf8(folder, notUtf8);
         }
         Map<String, VirtualFile> deleted = new LinkedHashMap<>();
         for (String path : deletions) {
@@ -639,6 +657,43 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
             LOGGER.warn("The write of a folder was cancelled while what it changed was put back: {} may not be put "
                     + "back", String.join(", ", interrupted), failure);
             throw cancellation;
+        }
+    }
+
+    /**
+     * Checks that the files of the given paths of the given folder, those which exist, are in UTF-8, whose text LSP4IJ
+     * has as it is, before the folder is deleted, and the text is all that is left of them.
+     *
+     * @throws IOException if one isn't, with the message for the user, or if it can't be read.
+     */
+    static void checkUtf8(@NotNull VirtualFile folder, @NotNull Collection<String> paths) throws IOException {
+        List<String> notUtf8 = new ArrayList<>();
+        for (String path : paths) {
+            VirtualFile file = find(folder, path);
+            if (file != null && !isUtf8(file.contentsToByteArray())) {
+                notUtf8.add(path);
+            }
+        }
+        if (!notUtf8.isEmpty()) {
+            throw notUtf8(folder, notUtf8);
+        }
+    }
+
+    private static @NotNull FolderWriteException notUtf8(@NotNull VirtualFile folder, @NotNull List<String> paths) {
+        return FolderWriteException.of(FolderWriteFailure.Kind.OTHER,
+                LanguageServerBundle.message("language.server.project.failure.notUtf8", String.join(", ", paths),
+                        folder.getPresentableUrl()));
+    }
+
+    /**
+     * Returns whether the given content of a file is text in UTF-8, rather than in another encoding, as Windows-1252.
+     */
+    private static boolean isUtf8(byte @NotNull [] content) {
+        try {
+            StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content));
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
         }
     }
 

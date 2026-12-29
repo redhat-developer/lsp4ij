@@ -565,6 +565,55 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         }
     }
 
+    public void testAWriteWhoseUpdateOfTheLanguagesIsCancelledTellsTheListenersAndTheNextLoadUpdatesThem()
+            throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerWrittenServer(newMockServer());
+        var events = recordChanges();
+        String pattern = "*.written";
+        var updates = new AtomicInteger();
+        // The first update of the languages is cancelled, which matches the patterns of the mappings with those of the
+        // file types
+        FileNameMatcher cancelling = new FileNameMatcher() {
+            @Override
+            public boolean acceptsCharSequence(@NotNull CharSequence fileName) {
+                if (pattern.contentEquals(fileName) && updates.incrementAndGet() == 1) {
+                    throw new ProcessCanceledException();
+                }
+                return false;
+            }
+
+            @Override
+            public @NotNull String getPresentableString() {
+                return "cancels the update of the languages";
+            }
+        };
+        var fileTypes = FileTypeManager.getInstance();
+        WriteAction.run(() -> fileTypes.associate(PlainTextFileType.INSTANCE, cancelling));
+        Disposer.register(getTestRootDisposable(),
+                () -> WriteAction.run(() -> fileTypes.removeAssociation(PlainTextFileType.INSTANCE, cancelling)));
+
+        try {
+            servers.write(projectServer, projectServer.getModel().toBuilder()
+                    .mappings(mappings(pattern))
+                    .configuration("{\"written\": 1}")
+                    .build());
+            fail("the cancellation must go on up");
+        } catch (ProcessCanceledException e) {
+            // As expected
+        }
+
+        assertEquals(mappings(pattern), projectServer.getModel().mappings());
+        assertEquals("the listeners hear of the change, as the language server took it", 1, events.size());
+        assertTrue(events.get(0).mappingsChanged);
+        int cancelled = updates.get();
+        // Of the same revision, as the write wrote it
+        ProjectServersLoader.getInstance(getProject())
+                .reload(new ProjectServersLoader.Changes(Set.of("lsp/project-server")));
+        PlatformTestUtil.waitWithEventsDispatching("the next load must update the languages",
+                () -> updates.get() > cancelled, IN_MEMORY_TIMEOUT_SECONDS);
+    }
+
     public void testAWriteWhoseUpdateOfTheLanguagesFailsIsWrittenWithTheConfigurationsOfItsModel() throws Exception {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var projectServer = registerWrittenServer(newMockServer());

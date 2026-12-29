@@ -503,10 +503,13 @@ final class ProjectServerFolders {
      *                 the command: one which a listener, or a dialog which asked to check out a file, unregistered and
      *                 replaced with another one of the same folder meanwhile no longer owns it, and the folder of the
      *                 other one isn't deleted, which fails as {@link FolderWriteFailure.Kind#CHANGED}.
-     * @throws IOException as {@link #delete(Project, Path, String, Object)} does, and if the folder no longer has the
-     *                     revision.
+     * @return true if the folder was deleted, and false if it was gone from its path already, which only a deletion
+     * without a revision completes with: a pull may have renamed it.
+     * @throws IOException as {@link #delete(Project, Path, String, Object)} does, if the folder no longer has the
+     *                     revision, and if a file of the revision isn't in UTF-8, whose characters the caller, which
+     *                     keeps the values of its model, doesn't have.
      */
-    static void delete(@NotNull Project project,
+    static boolean delete(@NotNull Project project,
                        @NotNull Path folderPath,
                        @Nullable FolderRevision revision,
                        @NotNull FolderRevision.Format format,
@@ -520,7 +523,7 @@ final class ProjectServerFolders {
                 // files
                 throw changedDuringTheWrite(folderPath, format, revision, Map.of());
             }
-            return;
+            return false;
         }
         List<VirtualFile> files = filesOf(folder);
         // First, as the change which the user made, which the revision doesn't have either
@@ -528,6 +531,7 @@ final class ProjectServerFolders {
         if (revision != null) {
             // Before a file is checked out
             checkUnchanged(folderPath, folder, format, revision, Map.of(), () -> readInIde(folder, format));
+            LanguageServerFolderContent.checkUtf8(folder, revision.files().keySet());
         }
         var status = ReadonlyStatusHandler.getInstance(project).ensureFilesWritable(files);
         if (status.hasReadonlyFiles()) {
@@ -537,9 +541,9 @@ final class ProjectServerFolders {
         if (project.isDisposed()) {
             throw FolderWriteException.projectClosed(project);
         }
-        WriteCommandAction.writeCommandAction(project)
+        Boolean deleted = WriteCommandAction.writeCommandAction(project)
                 .withName(commandName)
-                .run(() -> {
+                .compute(() -> {
                     if (!owned.getAsBoolean()) {
                         // Unregistered meanwhile, as by a listener of the command, or while a dialog asked to check
                         // out a file, and maybe replaced with another server of the folder, which keeps it
@@ -561,13 +565,18 @@ final class ProjectServerFolders {
                             throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
                                     "The folder " + folderPath + " was replaced before its deletion");
                         }
-                        // Gone, as the user wanted it
-                        return;
+                        // Gone, as the user wanted it, or renamed
+                        return false;
                     } else if (!folder.equals(LocalFileSystem.getInstance().findFileByNioFile(folderPath))) {
                         // Moved, as renamed by a listener, which the folder of the VFS follows: the folder which moved
                         // isn't the one to delete, and the path has another one, or none
                         throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
                                 "The folder " + folderPath + " was moved before its deletion");
+                    } else if (!Files.exists(folderPath, LinkOption.NOFOLLOW_LINKS)) {
+                        // Gone, or renamed, on disk, which the VFS hasn't seen yet: it reads the folder again, and the
+                        // change loads, which a deletion of LSP4IJ wouldn't
+                        folder.refresh(true, true);
+                        return false;
                     }
                     // Nor has the folder a file which wasn't checked, as one which another event added meanwhile
                     var current = filesOf(folder);
@@ -594,7 +603,10 @@ final class ProjectServerFolders {
                     } finally {
                         writing = outer;
                     }
+                    return true;
                 });
+        // The command doesn't run once the project is closed
+        return Boolean.TRUE.equals(deleted);
     }
 
     /**
@@ -709,6 +721,21 @@ final class ProjectServerFolders {
         if (failure.kind() != FolderWriteFailure.Kind.DELETED || !failure.notPutBack().isEmpty()) {
             return failureOf(error, logger, server, folder);
         }
+        return failureOfMissing(project, logger, server, folder, serverId, format);
+    }
+
+    /**
+     * Returns why the removal of the given folder of the server of the given id, which is gone from its path, can't
+     * complete, or null if it can, as {@link #failureOfRemoval} says: the folder was deleted, or it was renamed, and
+     * the server would come back from the folder which has its id now. A folder without an id in its
+     * {@code template.json}, whose name gives it, has another id once it is renamed, and is taken for a deleted one.
+     */
+    static @Nullable FolderWriteFailure failureOfMissing(@NotNull Project project,
+                                                         @NotNull Logger logger,
+                                                         @NotNull String server,
+                                                         @NotNull Path folder,
+                                                         @NotNull String serverId,
+                                                         @NotNull FolderRevision.Format format) {
         Path renamed;
         try {
             renamed = folderOfTheId(folder, serverId, format);
@@ -749,7 +776,9 @@ final class ProjectServerFolders {
                 if (child.equals(folder) || !Files.isRegularFile(template)) {
                     continue;
                 }
-                JsonElement json = JsonFileTexts.parse(Files.readString(template));
+                // As a load of the folder reads it, also when it isn't in UTF-8
+                JsonElement json = JsonFileTexts.parse(
+                        LanguageServerFolderContent.text(Files.readAllBytes(template)));
                 String id = json != null && json.isJsonObject()
                         ? LanguageServerFolderReader.string(json.getAsJsonObject().get(ServerTemplate.ID_JSON_PROPERTY))
                         : null;
@@ -789,7 +818,7 @@ final class ProjectServerFolders {
             message = switch (failure.kind()) {
                 case READ_ONLY -> LanguageServerBundle.message("language.server.project.installer.write.readOnly",
                         name, folderText, detail);
-                // A rename, which only a removal tells apart (Move to IDE), changed the folder for a write
+                // A rename, which only a removal tells apart, changed the folder for a write
                 case CHANGED, RENAMED -> LanguageServerBundle.message(
                         "language.server.project.installer.write.changed", name, folderText);
                 case DELETED -> LanguageServerBundle.message("language.server.project.installer.write.deleted",
