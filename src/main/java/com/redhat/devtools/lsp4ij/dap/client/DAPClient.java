@@ -1896,7 +1896,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * One which hasn't answered 'initialize' has no session to clean up.
      */
     private long getEndAnswerTimeoutMillis() {
-        return hasAnsweredInitialize() && debugProcess.getProcessHandler() instanceof DAPAdapterProcessHandler adapterProcess
+        return hasAnsweredInitialize()
+                && debugProcess.getProcessHandler() instanceof DAPAdapterProcessHandler adapterProcess
                 ? adapterProcess.getEndAnswerTimeoutMillis()
                 : END_ANSWER_TIMEOUT_MILLIS;
     }
