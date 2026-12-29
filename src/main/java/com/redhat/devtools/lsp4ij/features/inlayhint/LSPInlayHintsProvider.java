@@ -24,6 +24,8 @@ import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.client.features.LSPInlayHintFeature;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDeclarativeInlayHintsProvider;
 import com.redhat.devtools.lsp4ij.features.documentation.MarkdownConverter;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
@@ -36,6 +38,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -127,13 +130,17 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
             List<Pair<Integer, InlayHintData>> inlayHints = new ArrayList<>();
             List<InlayHintData> data = future.getNow(Collections.emptyList());
             fillInlayHints(editor.getDocument(), data, inlayHints);
-
-            fitToLines(psiFile, editor.getDocument(), inlayHints).stream()
-                    .collect(Collectors.groupingBy(ShownHint::offset, LinkedHashMap::new, Collectors.toList()))
-                    .forEach((offset, list) -> {
-                        var position = new InlineInlayPosition(offset, false, 0);
-                        buildInlayHints(psiFile, list, position, inlayHintsSink);
-                    });
+            Map<Integer, List<ShownHint>> shownHints = fitToLines(psiFile, editor.getDocument(), inlayHints).stream()
+                    .collect(Collectors.groupingBy(ShownHint::offset, LinkedHashMap::new, Collectors.toList()));
+            long modificationStamp = editor.getDocument().getModificationStamp();
+            InsertableInlayHints.keep(editor, new InsertableInlayHints(modificationStamp, shownHints.values().stream()
+                    .filter(LSPInlayHintsProvider::isInsertedByDoubleClick)
+                    .collect(Collectors.toMap(hints -> hints.get(0).offset(),
+                            hints -> hints.get(0).hintData().inlayHint()))));
+            shownHints.forEach((offset, hints) -> {
+                var position = new InlineInlayPosition(offset, false, 0);
+                buildInlayHints(psiFile, hints, position, modificationStamp, inlayHintsSink);
+            });
         }
     }
 
@@ -231,11 +238,22 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
         return new Range(start, end);
     }
 
+    /**
+     * Returns true if a double-click inserts the one of the given hints at an offset: the only one there, which the
+     * language server gave with text edits (#2951).
+     */
+    private static boolean isInsertedByDoubleClick(@NotNull List<ShownHint> hints) {
+        return hints.size() == 1 && InsertableInlayHints.isInsertable(hints.get(0).hintData().inlayHint());
+    }
+
     private void buildInlayHints(@NotNull PsiFile psiFile,
                                  @NotNull List<ShownHint> elements,
                                  @NotNull InlayPosition position,
-                                 @NotNull InlayTreeSink sink) {
+                                 long modificationStamp,
+                                 @NotNull InlayTreeSink hintsSink) {
+        boolean doubleClick = isInsertedByDoubleClick(elements);
         elements.forEach(hint -> {
+            var sink = new HintSink(psiFile, hint.hintData().inlayHint(), modificationStamp, doubleClick, hintsSink);
             if (hint.label().isLeft()) {
                 buildBasicInlayHint(psiFile, hint.label().getLeft(), hint.hintData(), hint.wholeText(), position, sink);
             } else {
@@ -249,14 +267,45 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
                                      @NotNull InlayHintData hintData,
                                      @Nullable String wholeText,
                                      @NotNull InlayPosition position,
-                                     @NotNull InlayTreeSink sink) {
+                                     @NotNull HintSink sink) {
         // The tooltip of the hint, or else the whole label of a cut hint
         String hintTooltip = toHtmlTooltip(hintData.inlayHint().getTooltip(), psiFile);
         String tooltip = hintTooltip != null ? hintTooltip : toHtml(wholeText);
-        sink.addPresentation(position, null, tooltip, getHintFormat(hintData.inlayHint()), builder -> {
+        sink.add(position, tooltip, builder -> {
             buildWithPadding(hintData.inlayHint(), builder, labelBuilder -> labelBuilder.text(label, null));
             return null;
         });
+    }
+
+    /**
+     * Adds the inlay of an inlay hint. When the language server gave the hint with text edits, its context menu has
+     * {@link InsertInlayHintAction}, and its tooltip says so when a double-click inserts it too (#2951).
+     *
+     * @param psiFile           the file of the hint.
+     * @param inlayHint         the hint.
+     * @param modificationStamp the modification stamp of the document which the hint is for.
+     * @param doubleClick       true if a double-click inserts the hint.
+     * @param sink              the sink of the inlays of the file.
+     */
+    private record HintSink(@NotNull PsiFile psiFile,
+                            @NotNull InlayHint inlayHint,
+                            long modificationStamp,
+                            boolean doubleClick,
+                            @NotNull InlayTreeSink sink) {
+
+        void add(@NotNull InlayPosition position,
+                 @Nullable String tooltip,
+                 @NotNull Function1<PresentationTreeBuilder, Unit> builder) {
+            List<InlayPayload> payloads = null;
+            if (InsertableInlayHints.isInsertable(inlayHint)) {
+                var project = psiFile.getProject();
+                payloads = List.of(new InlayPayload(InsertInlayHintAction.PAYLOAD_NAME,
+                        LSPDeclarativeInlayActionHandler.createPayload(project, editor ->
+                                InsertableInlayHints.insert(project, editor, inlayHint, modificationStamp))));
+            }
+            String shownTooltip = doubleClick ? InsertableInlayHints.withTooltip(tooltip) : tooltip;
+            sink.addPresentation(position, payloads, shownTooltip, getHintFormat(inlayHint), builder);
+        }
     }
 
     private record InlayHintPartBuildInfo(@Nullable String tooltip,
@@ -267,7 +316,7 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
                                          @NotNull InlayHintData hintData,
                                          @Nullable String wholeText,
                                          @NotNull InlayPosition position,
-                                         @NotNull InlayTreeSink sink) {
+                                         @NotNull HintSink sink) {
         if (parts.isEmpty()) {
             return;
         }
@@ -291,7 +340,7 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
         // of a cut hint
         String hintTooltip = toHtmlTooltip(hintData.inlayHint().getTooltip(), psiFile);
         String shownTooltip = hintTooltip != null ? hintTooltip : hasTooltip ? tooltip.toString() : toHtml(wholeText);
-        sink.addPresentation(position, null, shownTooltip, getHintFormat(hintData.inlayHint()), builder -> {
+        sink.add(position, shownTooltip, builder -> {
             buildWithPadding(hintData.inlayHint(), builder, labelBuilder -> {
                 for (var build: builds) {
                     build.accept(labelBuilder);

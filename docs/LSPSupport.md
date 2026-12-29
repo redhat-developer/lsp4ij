@@ -394,6 +394,8 @@ Hovering over an inlay hint shows its tooltip, or, when the hint has none, the t
 
 An inlay hint whose language server asks for padding with `paddingLeft` or `paddingRight` has a space before or after its label.
 
+A double-click on an inlay hint which the language server gives with `textEdits` inserts it, as the type of a variable, in one step for Undo (since LSP4IJ 0.31.3). The tooltip of such a hint says `Double-click to insert`. Its context menu has `Insert Inlay Hint`, also when another hint is at the same offset, where a double-click inserts none, as which one is meant is unknown. gopls, rust-analyzer and basedpyright give such hints.
+
 ### Inline Value
 
 [textDocument/inlineValue](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_inlineValue) is implemented with
