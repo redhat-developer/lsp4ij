@@ -16,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.table.AbstractTableModel;
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
@@ -61,6 +62,15 @@ public final class MemoryTableModel extends AbstractTableModel {
          * Writes the given byte at the given offset from the memory reference.
          */
         void write(int offset, byte value);
+    }
+
+    /**
+     * A range of memory.
+     *
+     * @param offset the offset of its first byte from the memory reference.
+     * @param length the number of its bytes.
+     */
+    record ByteRange(int offset, int length) {
     }
 
     MemoryTableModel(@NotNull MemoryPageCache cache) {
@@ -130,6 +140,42 @@ public final class MemoryTableModel extends AbstractTableModel {
     int getOffset(int row, int column) {
         int index = column < FIRST_ASCII_COLUMN ? column - FIRST_HEX_COLUMN : column - FIRST_ASCII_COLUMN;
         return getRowOffset(row) + index;
+    }
+
+    /**
+     * Returns the bytes of the selected cells, hexadecimal or ASCII ones, or null if they are none, or aren't one
+     * range: they are one in a row, and in several rows only when the rows are whole.
+     *
+     * @param rows    the selected rows, in ascending order.
+     * @param columns the selected columns.
+     */
+    @Nullable ByteRange getByteRange(int @NotNull [] rows, int @NotNull [] columns) {
+        int[] bytes = Arrays.stream(columns)
+                .filter(column -> column != ADDRESS_COLUMN)
+                .map(column -> (column - FIRST_HEX_COLUMN) % BYTES_PER_ROW)
+                .distinct()
+                .sorted()
+                .toArray();
+        if (rows.length == 0 || bytes.length == 0 || !isContiguous(rows) || !isContiguous(bytes)
+                || rows.length > 1 && bytes.length < BYTES_PER_ROW) {
+            return null;
+        }
+        return new ByteRange(getRowOffset(rows[0]) + bytes[0], rows.length * bytes.length);
+    }
+
+    private static boolean isContiguous(int @NotNull [] ascending) {
+        return ascending[ascending.length - 1] - ascending[0] == ascending.length - 1;
+    }
+
+    /**
+     * Returns the address of the byte at the given offset from the memory reference, or null when it has none.
+     */
+    @Nullable BigInteger getAddress(int offset) {
+        var reference = referenceAddress;
+        var address = reference != null ? reference.add(BigInteger.valueOf(offset)) : null;
+        // A debug adapter may number the bytes of a value from 0, as vscode-js-debug does for a buffer: the bytes
+        // before it have no address
+        return address != null && address.signum() >= 0 ? address : null;
     }
 
     /**
@@ -287,14 +333,10 @@ public final class MemoryTableModel extends AbstractTableModel {
     }
 
     private @NotNull String getAddressText(int row) {
-        var address = referenceAddress;
         int offset = getRowOffset(row);
-        var rowAddress = address != null ? address.add(BigInteger.valueOf(offset)) : null;
-        // A debug adapter may number the bytes of a value from 0, as vscode-js-debug does for a buffer: the bytes
-        // before it have no address, and show their offset
-        return rowAddress != null && rowAddress.signum() >= 0 ?
-                MemoryAddress.format(rowAddress) :
-                MemoryAddress.formatOffset(offset);
+        var address = getAddress(offset);
+        // The bytes without an address show their offset
+        return address != null ? MemoryAddress.format(address) : MemoryAddress.formatOffset(offset);
     }
 
     private static @NotNull String hex(int value) {

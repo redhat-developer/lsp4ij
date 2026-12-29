@@ -39,6 +39,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -275,12 +276,30 @@ public class DAPDataBreakpointHandler extends BreakpointHandlerBase<XBreakpoint<
     }
 
     /**
+     * Returns the 'dataBreakpointInfo' arguments which name the given number of bytes from the given address, for a DAP
+     * server which supports it ('supportsDataBreakpointBytes', #2952).
+     *
+     * @param address the address of the first byte.
+     * @param bytes   the number of bytes.
+     * @return the 'dataBreakpointInfo' arguments.
+     */
+    @ApiStatus.Internal
+    public static @NotNull DataBreakpointInfoArguments createDataBreakpointInfoArguments(@NotNull BigInteger address,
+                                                                                        int bytes) {
+        var arguments = new DataBreakpointInfoArguments();
+        arguments.setName("0x" + address.toString(16));
+        arguments.setAsAddress(true);
+        arguments.setBytes(bytes);
+        return arguments;
+    }
+
+    /**
      * Asks the given DAP server which data a data breakpoint on a variable would watch ('dataBreakpointInfo'), and adds
      * a data breakpoint on it to the project, bound to that DAP server, unless one is already there. When the DAP server
      * can't watch the variable, nothing is added, and the reason which it gives is reported.
      *
      * @param debugProtocolServer the DAP server of the variable.
-     * @param arguments           the 'dataBreakpointInfo' arguments, which name the variable.
+     * @param arguments           the 'dataBreakpointInfo' arguments, which name the variable, or a range of memory.
      * @return the future of the data breakpoint, and of null if none was added.
      */
     public @NotNull CompletableFuture<@Nullable XBreakpoint<DAPDataBreakpointProperties>> addDataBreakpoint(@NotNull IDebugProtocolServer debugProtocolServer,

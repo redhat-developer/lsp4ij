@@ -85,7 +85,14 @@ public abstract class DAPMemorySessionTestCase extends HeavyPlatformTestCase {
      * program stopped.
      */
     protected void debug(boolean supportsReadMemory, boolean supportsWriteMemory) throws Exception {
-        server = new MemoryServer(supportsReadMemory, supportsWriteMemory);
+        debug(new MemoryServer(supportsReadMemory, supportsWriteMemory));
+    }
+
+    /**
+     * Starts debugging, attached to the given {@link MemoryServer}, and waits until the program stopped.
+     */
+    protected void debug(@NotNull MemoryServer memoryServer) throws Exception {
+        server = memoryServer;
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("memory", type.getConfigurationFactories()[0]);

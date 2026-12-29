@@ -3834,6 +3834,17 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     }
 
     /**
+     * Returns true if the debug adapter supports data breakpoints on a range of memory, and false otherwise (#2952).
+     *
+     * @return true if the debug adapter supports data breakpoints on a range of memory and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isSupportsDataBreakpointBytes() {
+        return isSupportsDataBreakpoints()
+                && Boolean.TRUE.equals(getCapabilities().getSupportsDataBreakpointBytes());
+    }
+
+    /**
      * Returns the handler of the data breakpoints of the debug session.
      *
      * @return the handler of the data breakpoints of the debug session.
