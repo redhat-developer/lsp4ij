@@ -218,7 +218,7 @@ public record InstallQuestion(@NotNull String serverName,
      * @return the title of the notification which asks this question.
      */
     public @NotNull String getTitle() {
-        return versionOffer != null
+        return versionOffer != null && !versionOffer.isBeforeInstall()
                 ? LanguageServerBundle.message("server.installer.version.not.set.title", serverName,
                 versionOffer.getProjectName())
                 : LanguageServerBundle.message("server.installer.global.question.title", serverName);
@@ -231,10 +231,14 @@ public record InstallQuestion(@NotNull String serverName,
      * @return the content of the notification which asks this question.
      */
     public @NotNull String getContent() {
-        return versionOffer != null
-                ? versionOffer.getContent() + "<br>"
-                + LanguageServerBundle.message("server.installer.version.not.set.install", getInstallContent())
-                : getInstallContent();
+        if (versionOffer == null) {
+            return getInstallContent();
+        }
+        return versionOffer.isBeforeInstall()
+                // The reason for the first action, at the start: a balloon shows only two lines until it is expanded
+                ? versionOffer.getContent() + "<br>" + getInstallContent()
+                : versionOffer.getContent() + "<br>"
+                + LanguageServerBundle.message("server.installer.version.not.set.install", getInstallContent());
     }
 
     private @NotNull String getInstallContent() {

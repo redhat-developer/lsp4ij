@@ -29,6 +29,10 @@ After that open a terminal and type `ruby -v` to check Ruby is installed correct
    `gem` on the PATH of your IDE. To [attach](#configure-the-ruby-file-to-rundebug-with-attach) to a program which you
    start with `rdbg` yourself, install the gem first: that debug session starts after your program.
 
+   When your Ruby comes from [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), and the project sets no
+   version of it, the debug session doesn't start, and a notification offers an action such as
+   **Set Ruby 4.0.9 for This Project**, which then starts it.
+
 3. Create a test file named `hello.rb` with a simple Ruby script that includes a `main()` function printing `"hello world"`
 
 ```ruby

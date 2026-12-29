@@ -163,8 +163,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         // The server may be there, in a version of its runtime which mise or asdf don't set for the project (#2865)
         var context = createInstallerContext(InstallerContext.InstallerAction.CHECK, new EmptyProgressIndicator());
         return question.withVersionOffer(RuntimeVersionOffer.find(descriptor,
-                InstallQuestion.getProgram(server, project), project, context.getEnvironment(),
-                () -> isAskingToInstall() ? this::checkAgainIfAsking : null));
+                InstallQuestion.getProgram(server, project), project, context.getEnvironment(), this));
     }
 
     /**
@@ -272,4 +271,10 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
      * @return the installer descriptor, or {@code null} if none is available
      */
     protected abstract @Nullable ServerInstallerDescriptor getServerInstallerDescriptor();
+
+    @ApiStatus.Internal
+    @Override
+    public @Nullable ServerInstallerDescriptor getDeclaredInstaller() {
+        return getServerInstallerDescriptor();
+    }
 }

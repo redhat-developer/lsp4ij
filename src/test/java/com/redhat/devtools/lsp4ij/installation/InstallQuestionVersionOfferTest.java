@@ -11,8 +11,10 @@
 package com.redhat.devtools.lsp4ij.installation;
 
 import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -24,23 +26,31 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -59,7 +69,9 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private Path projectDir;
     private Path tools;
-    private UserDefinedLanguageServerDefinition definition;
+    private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
+    // What happens at the end of a check, before the installer goes on, when set
+    private volatile @Nullable Runnable afterCheck;
 
     @Override
     protected void setUp() throws Exception {
@@ -73,6 +85,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         script(tools.resolve("bin/mise"), """
                 case "$1" in
                   ls) [ -f mise-is-unsure.txt ] && exit 1
+                      [ "$2" = --installed ] && echo '[{"version": "3.3.0"}, {"version": "4.0.9"}]' && exit 0
+                      [ -f version-is-set.txt ] && echo '[{"version": "4.0.9"}]' && exit 0
                       [ -f project-version.txt ] && echo '[{"version": "3.3.0"}]' || echo '[]' ;;
                   use) [ -f mise-fails.txt ] && exit 1; echo "$@" > version-is-set.txt ;;
                 esac""", """
@@ -83,6 +97,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 exit /b 0
                 :ls
                 if exist mise-is-unsure.txt exit /b 1
+                if "%2"=="--installed" (echo [{"version": "3.3.0"}, {"version": "4.0.9"}]& exit /b 0)
+                if exist version-is-set.txt (echo [{"version": "4.0.9"}]& exit /b 0)
                 if exist project-version.txt (echo [{"version": "3.3.0"}]) else (echo [])""");
         script(tools.resolve("bin/asdf"), """
                 case "$1" in
@@ -103,7 +119,10 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 });
         InstallQuestion.setAsker((question, project) -> {
             questions.add(question);
-            assertNull("The question goes on for the other projects when the one of the offer closes", project);
+            if (question.settings() == null
+                    || question.settings().kind() == ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER) {
+                assertNull("The question goes on for the other projects when the one of the offer closes", project);
+            }
             var answer = new CompletableFuture<Boolean>();
             answers.add(answer);
             return answer;
@@ -113,7 +132,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
-            if (definition != null) {
+            for (var definition : definitions) {
                 LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
             }
             NioFiles.deleteRecursively(tools);
@@ -194,12 +213,13 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     }
 
     public void testTheOfferKeepsNoProject() throws Exception {
-        installerOfShim(NOT_SET).checkInstallation();
+        var installer = installerOfShim(NOT_SET);
+        installer.checkInstallation();
         waitForQuestions(1);
-        var descriptor = definition.getServerInstallerDescriptor();
-        var program = InstallQuestion.getProgram(definition, getProject());
+        var descriptor = definitions.get(0).getServerInstallerDescriptor();
+        var program = InstallQuestion.getProgram(definitions.get(0), getProject());
 
-        var offer = RuntimeVersionOffer.find(descriptor, program, getProject(), environment(), () -> null);
+        var offer = RuntimeVersionOffer.find(descriptor, program, getProject(), environment(), installer);
 
         assertNotNull(offer);
         // The installer, which the projects share, keeps its last question, also once the project is closed. Only the
@@ -337,6 +357,9 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("It says to start the server again", () -> notifications.stream()
                 .anyMatch(notification -> notification.getTitle().equals("Ruby 4.0.9 is set for the project")
                         && notification.getContent().contains("Start the server again")), TIMEOUT);
+        PlatformTestUtil.waitWithEventsDispatching("It is checked as the other servers, and a language server starts",
+                () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+        assertSize(1, questions);
     }
 
     public void testWhatAsksForTheQuestionAfterItsAnswerGetsItsOffer() throws Exception {
@@ -382,6 +405,323 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         assertOnlyTheInstallation(installerOf(program(tools.resolve("bin/fake-ls"), NOT_SET)));
     }
 
+    // The installation goes into the runtime of the project
+
+    public void testAnInstallationForAnotherRuntimeOffersTheVersionFirst() throws Exception {
+        var installer = installerWhichGemInstalls(shimOfGem());
+        var installation = installer.checkInstallation();
+        waitForQuestions(1);
+        var question = questions.get(0);
+        assertEquals("Install Test server?", question.getTitle());
+        var offer = question.versionOffer();
+        assertNotNull("gem of mise would run the one of the system", offer);
+        assertTrue(offer.isBeforeInstall());
+        assertEquals("The newest one", "Set Ruby 4.0.9 for This Project", offer.getActionText());
+        String content = question.getContent();
+        assertTrue(content, content.contains("so it may install for another Ruby"));
+        assertTrue(content, content.contains("mise use ruby@4.0.9"));
+
+        offer.setVersion();
+
+        waitForQuestions(2);
+        assertEquals("use ruby@4.0.9", versionWhichIsSet());
+        assertEquals("Install Test server?", questions.get(1).getTitle());
+        assertNull("gem is the one of the project now", questions.get(1).versionOffer());
+        assertFalse(installation.isDone());
+        answers.get(1).complete(false);
+    }
+
+    public void testAProgramWhichInstallsInADirectoryWithASpace() throws Exception {
+        installerWhichGemInstalls(script(tools.resolve("my tools/.local/share/mise/shims/gem"), "exit 0", "@exit /b 0"))
+                .checkInstallation();
+        waitForQuestions(1);
+
+        assertNotNull(questions.get(0).versionOffer());
+        answers.get(0).complete(false);
+    }
+
+    public void testNotNowBeforeAnInstallationSaysHowToInstall() throws Exception {
+        var installation = installerWhichGemInstalls(shimOfGem()).checkInstallation();
+        waitForQuestions(1);
+        assertNotNull(questions.get(0).versionOffer());
+
+        answers.get(0).complete(false);
+
+        PlatformTestUtil.waitWithEventsDispatching("The installation ends", installation::isDone, TIMEOUT);
+        try {
+            installation.join();
+            fail("The server isn't installed");
+        } catch (CompletionException e) {
+            assertInstanceOf(e.getCause(), ServerNotInstalledException.class);
+            assertFalse("It isn't in any version: " + e.getCause().getMessage(),
+                    e.getCause().getMessage().contains("doesn't run in the project"));
+        }
+    }
+
+    public void testAnInstallationIntoTheVersionOfTheProjectHasNoOffer() throws Exception {
+        Files.writeString(projectDir.resolve("project-version.txt"), "3.3.0");
+
+        assertOnlyTheInstallation(installerWhichGemInstalls(shimOfGem()));
+    }
+
+    // The other servers of the runtime
+
+    public void testAnotherServerWhichIsInThatVersionLosesItsQuestion() throws Exception {
+        var installation = installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(1);
+        var other = installerOf(program(tools.resolve(".local/share/mise/shims/other-ls"), NOT_SET));
+        var otherInstallation = other.checkInstallation();
+        waitForQuestions(2);
+
+        questions.get(0).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("Both checks run again, and pass",
+                () -> installation.isDone() && otherInstallation.isDone(), TIMEOUT);
+        assertEquals(ServerInstallationStatus.INSTALLED, installation.join());
+        assertEquals(ServerInstallationStatus.INSTALLED, otherInstallation.join());
+        assertSize(2, questions);
+    }
+
+    public void testAnotherServerWhichIsInThatVersionIsInstalledAfterNotNow() throws Exception {
+        installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(1);
+        var other = installerOf(program(tools.resolve(".local/share/mise/shims/other-ls"), NOT_SET));
+        declined(other);
+
+        questions.get(0).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("The other server is installed",
+                () -> other.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
+        assertFalse(other.isInstallationDeclined());
+        assertSize(2, questions);
+    }
+
+    public void testAnotherServerWhichIsStillMissingStaysSilentAfterNotNow() throws Exception {
+        var other = installerWhichGemInstalls(shimOfGem());
+        declined(other);
+
+        inBackground(() -> {
+            other.checkAgainAfterVersionSet(getProject());
+            return null;
+        });
+
+        assertTrue(other.isInstallationDeclined());
+        assertSize(1, questions);
+    }
+
+    public void testAnotherServerIsNotAskedAgainForTheProjectWhichAskedLast() throws Exception {
+        var other = installerOfShim(NOT_SET);
+        declined(other);
+        // A file of another project, which sets no version, asked for the server since
+        other.setCommandsProject(ProjectManager.getInstance().getDefaultProject());
+        Files.writeString(projectDir.resolve("version-is-set.txt"), "");
+
+        inBackground(() -> {
+            other.checkAgainAfterVersionSet(getProject());
+            return null;
+        });
+
+        PlatformTestUtil.waitWithEventsDispatching("The check ends", () -> !other.isInstallationInProgress()
+                || questions.size() > 1, TIMEOUT);
+        assertSize(1, questions);
+        assertEquals(ServerInstallationStatus.INSTALLED, other.getStatus());
+    }
+
+    public void testAStartInAnotherProjectWhileTheCheckRunsStaysInItsProject() throws Exception {
+        var other = installerOfShim(NOT_SET);
+        declined(other);
+        Files.writeString(projectDir.resolve("version-is-set.txt"), "");
+        var otherProject = ProjectManager.getInstance().getDefaultProject();
+        // As a restart of the language server in the other project
+        afterCheck = () -> {
+            afterCheck = null;
+            other.askAgainIfDeclined();
+            other.setCommandsProject(otherProject);
+        };
+
+        inBackground(() -> {
+            other.checkAgainAfterVersionSet(getProject());
+            return null;
+        });
+        assertNull("The check ran", afterCheck);
+        other.checkInstallation();
+
+        assertSame(otherProject, other.getCommandsProject());
+        waitForQuestions(2);
+        answers.get(1).complete(false);
+    }
+
+    public void testADebugAdapterWhichIsInThatVersionLosesItsQuestion() throws Exception {
+        installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(1);
+        var program = program(tools.resolve(".local/share/mise/shims/other-dap"), NOT_SET);
+        var debugAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(), "Test adapter",
+                "\"" + program + "\"", List.of(), List.of());
+        debugAdapter.setInstallerConfiguration(definitions.get(0).getInstallerConfigurationContent());
+        DebugAdapterManager.getInstance().addDebugAdapterServer(debugAdapter);
+        try {
+            var installer = (DebugAdapterServerInstallerBase) debugAdapter.getServerInstaller();
+            assertNotNull(installer);
+            installer.setProject(getProject());
+            var installation = installer.checkInstallation();
+            waitForQuestions(2);
+
+            questions.get(0).versionOffer().setVersion();
+
+            PlatformTestUtil.waitWithEventsDispatching("The check runs again, and passes", installation::isDone,
+                    TIMEOUT);
+            assertEquals(ServerInstallationStatus.INSTALLED, installation.join());
+            assertSize(2, questions);
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(debugAdapter);
+        }
+    }
+
+    public void testTheQuestionOfAnotherProjectStays() throws Exception {
+        var other = installerOfShim(NOT_SET);
+        other.checkInstallation();
+        waitForQuestions(1);
+        Files.writeString(projectDir.resolve("version-is-set.txt"), "");
+
+        inBackground(() -> {
+            other.checkAgainAfterVersionSet(ProjectManager.getInstance().getDefaultProject());
+            return null;
+        });
+
+        assertFalse(answers.get(0).isDone());
+        answers.get(0).complete(false);
+    }
+
+    public void testTheQuestionOfAServerOfAnotherRuntimeStays() throws Exception {
+        var installation = installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(1);
+        var other = installerOf(program(tools.resolve(".local/share/mise/shims/other-ls"), NOT_SET),
+                "gem install fake-ls", "node");
+        other.checkInstallation();
+        waitForQuestions(2);
+
+        questions.get(0).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("The first check passes", installation::isDone, TIMEOUT);
+        PlatformTestUtil.waitWithEventsDispatching("The version is told", () -> notifications.stream().anyMatch(
+                notification -> notification.getTitle().equals("Ruby 4.0.9 is set for the project")), TIMEOUT);
+        assertFalse(answers.get(1).isDone());
+        answers.get(1).complete(false);
+    }
+
+    // The program of the server before a start
+
+    public void testTheStartOffersTheVersionWhichTheProgramNeeds() throws Exception {
+        ruby();
+        var program = program(tools.resolve(".local/share/mise/shims/fake-ls"), NOT_SET);
+        var started = new AtomicInteger();
+
+        var failure = checkStart(program, projectDir, started::incrementAndGet);
+
+        assertNotNull("ruby runs, as the one of the system, but not the program", failure);
+        assertEquals("Test server doesn&#39;t run in the project &#39;" + getProject().getName() + "&#39;",
+                failure.title());
+        assertTrue(failure.content(), failure.content().contains("mise use ruby@4.0.9"));
+        assertEquals(List.of("Set Ruby 4.0.9 for This Project"),
+                failure.actions().stream().map(AnAction::getTemplateText).toList());
+
+        fire(failure);
+
+        PlatformTestUtil.waitWithEventsDispatching("The server starts again", () -> started.get() == 1, TIMEOUT);
+        assertEquals("use ruby@4.0.9", versionWhichIsSet());
+        assertNull("It starts now", checkStart(program, projectDir, null));
+    }
+
+    public void testTheActionOfTheStartReplacesNoVersionWhichIsSetMeanwhile() throws Exception {
+        ruby();
+        var started = new AtomicInteger();
+        var failure = checkStart(program(tools.resolve(".local/share/mise/shims/fake-ls"), NOT_SET), projectDir,
+                started::incrementAndGet);
+        assertNotNull(failure);
+        Files.writeString(projectDir.resolve("project-version.txt"), "3.3.0");
+
+        fire(failure);
+
+        PlatformTestUtil.waitWithEventsDispatching("The server starts again", () -> started.get() == 1, TIMEOUT);
+        assertFalse(Files.exists(projectDir.resolve("version-is-set.txt")));
+    }
+
+    private static void fire(@NotNull InstallerContext.StartFailure failure) {
+        var notification = new Notification("LSP4IJ", "", NotificationType.ERROR);
+        notification.addAction(failure.actions().get(0));
+        Notification.fire(notification, failure.actions().get(0), null);
+    }
+
+    public void testTheStartDoesNotRunTheProgramWhenTheProjectSetsAVersion() throws Exception {
+        ruby();
+        Files.writeString(projectDir.resolve("project-version.txt"), "3.3.0");
+
+        // It may be one which waits for its client
+        assertNull(checkStart(programWhichSaysThatItRuns(), projectDir, null));
+        assertFalse(Files.exists(tools.resolve("ran.txt")));
+    }
+
+    public void testTheStartInADirectoryWithAVersionOfItsOwn() throws Exception {
+        ruby();
+        Path directory = Files.createDirectories(projectDir.resolve("server"));
+        Files.writeString(directory.resolve("project-version.txt"), "3.3.0");
+
+        assertNull(checkStart(programWhichSaysThatItRuns(), directory, null));
+        assertFalse(Files.exists(tools.resolve("ran.txt")));
+    }
+
+    private void ruby() throws IOException {
+        script(tools.resolve("bin/ruby"), "echo 'ruby 2.6.10'", "@echo ruby 2.6.10");
+    }
+
+    private @NotNull Path programWhichSaysThatItRuns() throws IOException {
+        String ran = tools.resolve("ran.txt").toString();
+        return script(tools.resolve(".local/share/mise/shims/fake-ls"),
+                "echo ran > '" + ran + "'\necho '" + NOT_SET + "' >&2\nexit 1",
+                "@echo off\necho ran> \"" + ran + "\"\necho " + NOT_SET + ">&2\nexit /b 1");
+    }
+
+    private @Nullable InstallerContext.StartFailure checkStart(@NotNull Path program,
+                                                              @NotNull Path directory,
+                                                              @Nullable Runnable startAgain) throws Exception {
+        var installer = installerOf(program);
+        return inBackground(() -> installer.checkStart(getProject(), "\"" + program + "\" --stdio",
+                directory.toString(), environment(), startAgain));
+    }
+
+    private static <T> T inBackground(@NotNull Callable<T> callable) throws Exception {
+        var future = ApplicationManager.getApplication().executeOnPooledThread(callable);
+        PlatformTestUtil.waitWithEventsDispatching("It ends", future::isDone, TIMEOUT);
+        return future.get();
+    }
+
+    /**
+     * Has the given installer ask its question, which gets the answer Not now.
+     */
+    private void declined(@NotNull ServerInstallerBase installer) {
+        int number = questions.size() + 1;
+        var installation = installer.checkInstallation();
+        waitForQuestions(number);
+        answers.get(number - 1).complete(false);
+        PlatformTestUtil.waitWithEventsDispatching("Not now ends the installation", installation::isDone, TIMEOUT);
+        assertTrue(installer.isInstallationDeclined());
+    }
+
+    /**
+     * A gem which runs without a version, as mise runs the one of the system then.
+     */
+    private @NotNull Path shimOfGem() throws IOException {
+        return script(tools.resolve(".local/share/mise/shims/gem"), "exit 0", "@exit /b 0");
+    }
+
+    /**
+     * Returns the installer of a server which is in no version yet.
+     */
+    private @NotNull LanguageServerInstallerBase installerWhichGemInstalls(@NotNull Path gem) {
+        return installerOf(tools.resolve("bin/no-such-ls"),
+                "\\\"" + gem.toString().replace('\\', '/') + "\\\" install fake-ls", "ruby");
+    }
+
     private void assertOnlyTheInstallation(@NotNull ServerInstallerBase installer) {
         installer.checkInstallation();
         waitForQuestions(1);
@@ -401,7 +741,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("The installer asks", () -> questions.size() == number, TIMEOUT);
     }
 
-    private @NotNull ServerInstallerBase installerOfShim(@NotNull String error) throws IOException {
+    private @NotNull LanguageServerInstallerBase installerOfShim(@NotNull String error) throws IOException {
         return installerOf(program(tools.resolve(".local/share/mise/shims/fake-ls"), error));
     }
 
@@ -415,9 +755,15 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 "@echo off\nif exist version-is-set.txt exit /b 0\n" + windows + "exit /b 1");
     }
 
-    private @NotNull ServerInstallerBase installerOf(@NotNull Path program) {
-        definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "Test server", null,
-                null, "\"" + program + "\" --stdio", null, Map.of(), true, null, false, null, null, null,
+    private @NotNull LanguageServerInstallerBase installerOf(@NotNull Path program) {
+        return installerOf(program, "gem install fake-ls", "ruby");
+    }
+
+    private @NotNull LanguageServerInstallerBase installerOf(@NotNull Path program,
+                                                             @NotNull String run,
+                                                             @NotNull String tool) {
+        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "Test server",
+                null, null, "\"" + program + "\" --stdio", null, Map.of(), true, null, false, null, null, null,
                 null, """
                 {
                   "name": "Test server",
@@ -426,7 +772,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                     "exec": { "name": "check", "command": "\\"${server.command.program}\\" --version", "timeout": 30000 }
                   },
                   "run": {
-                    "exec": { "name": "run", "command": "gem install fake-ls" }
+                    "exec": { "name": "run", "command": "RUN" }
                   },
                   "start": {
                     "checkRuntime": {
@@ -434,10 +780,19 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                       "runtime": "Ruby",
                       "program": "ruby",
                       "command": "\\"${runtime.program}\\" --version",
-                      "versionManagers": { "mise": "ruby", "asdf": "ruby" }
+                      "versionManagers": { "mise": "TOOL", "asdf": "TOOL" }
                     }
                   }
-                }""", null);
+                }""".replace("RUN", run).replace("TOOL", tool), null) {
+            private LanguageServerInstallerBase installer;
+
+            @Override
+            public ServerInstaller getServerInstaller() {
+                // The one of the test, with its environment, as what looks for the other servers finds it
+                return installer != null ? installer : super.getServerInstaller();
+            }
+        };
+        definitions.add(definition);
         LanguageServersRegistry.getInstance().addServerDefinition(getProject(), definition, List.of());
         var installer = new UserDefinedLanguageServerInstaller(definition) {
             @Override
@@ -447,9 +802,20 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 context.setEnvironment(environment());
                 return context;
             }
+
+            @Override
+            protected boolean checkServerInstalled(@NotNull ProgressIndicator indicator) throws Exception {
+                boolean installed = super.checkServerInstalled(indicator);
+                var after = afterCheck;
+                if (after != null) {
+                    after.run();
+                }
+                return installed;
+            }
         };
         // As the start of the language server does, which InstallerProjectDirectoryTest checks
         installer.setCommandsProject(getProject());
+        definition.installer = installer;
         return installer;
     }
 

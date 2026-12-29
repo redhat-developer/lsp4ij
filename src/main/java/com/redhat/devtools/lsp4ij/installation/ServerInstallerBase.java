@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -22,6 +24,7 @@ import com.intellij.openapi.util.Disposer;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -515,6 +518,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             var question = pendingInstallQuestion;
             var notInstalled = error == null && !installNow
                     ? new ServerNotInstalledException(question != null && question.versionOffer() != null
+                    && !question.versionOffer().isBeforeInstall()
                     ? question.versionOffer().getHowToSetMessage(question.serverName())
                     : getNotInstalledMessage())
                     : null;
@@ -871,6 +875,60 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                 base.checkInstallation();
             }
         }
+    }
+
+    /**
+     * Checks the installation again once a version of the runtime of the server was set for the given project, in which
+     * the server may be, or not (#2968), if it is the project of the check: while the question waits for its answer,
+     * see {@link #checkAgainIfAsking()}, and while the check runs. After Not now, the check runs without a question,
+     * and the installation ends as installed, so that a language server starts, only if it passes now. Not on the EDT,
+     * as it runs the check.
+     */
+    @ApiStatus.Internal
+    public void checkAgainAfterVersionSet(@NotNull Project project) {
+        if (getProjectOfCheck() != project) {
+            return;
+        }
+        settingsChanges.incrementAndGet();
+        var notNow = declined;
+        if (checkAgainIfAsking() || notNow == null || !isQuestionWanted()) {
+            return;
+        }
+        try {
+            // Unless a start in another project, which shares this installer, reset it while the check ran: it checks
+            // in its project then
+            if (checkServerInstalled(new EmptyProgressIndicator()) && declined == notNow) {
+                // Not in another project, which asked for the installation last, and may set no version: it would ask
+                setProjectOfNextCheck(project);
+                checkAgainAfterChange(this, true);
+            }
+        } catch (ProcessCanceledException e) {
+            throw e;
+        } catch (Exception e) {
+            // Still not installed, as the user knows, who answered Not now
+            LOGGER.info("The check of the installation failed once a version of its runtime was set", e);
+        }
+    }
+
+    /**
+     * Returns the project for which this installer checks whether the server is installed, or null for none.
+     */
+    protected @Nullable Project getProjectOfCheck() {
+        return getProject();
+    }
+
+    /**
+     * Has the next installation check in the given project, for an installer which the projects share.
+     */
+    protected void setProjectOfNextCheck(@NotNull Project project) {
+    }
+
+    /**
+     * Returns the {@code installer.json} of this installer, or null if it has none.
+     */
+    @ApiStatus.Internal
+    public @Nullable ServerInstallerDescriptor getDeclaredInstaller() {
+        return null;
     }
 
     /**

@@ -355,6 +355,15 @@ doesn't say whether it sets one, a notification says so, and nothing is set. The
 in the `start` of the installer name the runtime for mise and asdf; without one, the question stays as it is (since
 LSP4IJ 0.31.3).
 
+The server can also be in no version yet, while the program which installs it, the one of the first `exec` of the `run`,
+as `gem`, is a shim, and the project sets no version. mise then runs the `gem` of the system, if there is one, and the
+server would be installed for another Ruby than the one which you set later. The question, *Install Ruby LSP?*, says so,
+and offers to set the newest version which is installed first (since LSP4IJ 0.31.3).
+
+Once an action sets a version, LSP4IJ also checks the other servers of the project again whose `checkRuntime` names the
+same tool: a server which is in that version loses its question, and a language server starts, also after *Not now*. A
+server which is still missing after *Not now* doesn't ask again (since LSP4IJ 0.31.3).
+
 A debug run doesn't wait for the answer: it ends as LSP4IJ asks, and its console says *Ruby Debug isn't installed, so
 the debug session doesn't start.*, with the link *Install and debug again*, which installs the debug adapter as
 *Install* does. Once *Install*, in the notification or the console, installed the debug adapter, LSP4IJ starts the
@@ -598,6 +607,12 @@ version of asdf can be a name, as asdf-java's `temurin-21.0.1+12.0.LTS`. Before 
 it runs the debug configuration again, or restarts the language server; in a `check` or a `run`, its notification asks
 you to start it again. The action is offered only when the command ran in the project, where a version set for the
 project applies.
+
+The runtime can run although the server doesn't: when no version is set, the shim `ruby` of mise runs the Ruby of the
+system, if there is one, but `rdbg` is only in the Ruby of mise. Before a start, a task without an `onFail` whose command
+succeeded therefore also looks at the program of the server's command. If it is a shim of a version manager that
+`versionManagers` names, and no version is set where the server starts, it runs the program with `--version`. When that
+fails, the server doesn't start, and the message offers to set the version which the shim names (since LSP4IJ 0.31.3).
 
 ## Task initialize
 

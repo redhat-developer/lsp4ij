@@ -21,14 +21,20 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
+import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -39,7 +45,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Checks that a runtime which the server needs runs, as {@code node --version} for a server that {@code node} runs
@@ -68,6 +78,18 @@ public class CheckRuntimeTask extends InstallerTask {
      * the program of the server's command when it is the runtime's, and otherwise the name of the runtime's program.
      */
     static final String RUNTIME_PROGRAM_PROPERTY = "runtime.program";
+
+    /**
+     * How long the program of a server may run before a start, in milliseconds, to say that no version is set, as a
+     * shim does at once.
+     */
+    private static final int PROGRAM_TIMEOUT_MILLIS = 10_000;
+
+    /**
+     * The programs which didn't end with {@code --version}, as they wait for their client, and which don't run again
+     * for it in this session of the IDE, so that they don't delay each start.
+     */
+    private static final Set<Path> PROGRAMS_WHICH_WAIT = ConcurrentHashMap.newKeySet();
 
     private final @Nullable String runtime;
     private final @Nullable String url;
@@ -154,18 +176,63 @@ public class CheckRuntimeTask extends InstallerTask {
         }
         var outcome = exec.runWithoutLock(context);
         if (outcome.succeeded()) {
-            return true;
+            return context.getAction() != InstallerContext.InstallerAction.START || checkServerProgram(context);
         }
-        // A start which was cancelled meanwhile doesn't look for a version to set: the one of a debug session, whose
-        // task has an indicator, which the start of a language server doesn't have
-        var indicator = ProgressManager.getGlobalProgressIndicator();
-        if (indicator != null) {
-            indicator.checkCanceled();
-        }
+        // A start which was cancelled meanwhile doesn't look for a version to set
+        checkCanceled();
         if (getOnFail() == null) {
             report(context, ExecTask.getWorkingDir(workingDir, context), outcome);
         }
         return false;
+    }
+
+    /**
+     * Ends a start which was cancelled: the one of a debug session, whose task has an indicator, which the start of a
+     * language server doesn't have.
+     */
+    private static void checkCanceled() {
+        var indicator = ProgressManager.getGlobalProgressIndicator();
+        if (indicator != null) {
+            indicator.checkCanceled();
+        }
+    }
+
+    /**
+     * Returns true unless the program of the server is a shim of a version manager which fails, as the project sets no
+     * version of its tool, though the runtime runs: the {@code ruby} which the PATH finds then can be the one of the
+     * system, while {@code rdbg} is only in the Ruby of mise (#2968). The start says so, and offers to set the version.
+     * Not for a task with an {@code onFail}, which is for a runtime which doesn't run.
+     */
+    private boolean checkServerProgram(@NotNull InstallerContext context) {
+        Project project = context.getProject();
+        if (project == null || getOnFail() != null
+                || !(context.getProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY) instanceof String program)
+                || program.isBlank() || program.equals(context.getProperty(RUNTIME_PROGRAM_PROPERTY))) {
+            return true;
+        }
+        var fix = findVersionFixOfUnsetVersion(program, ExecTask.getWorkingDir(workingDir, context), project,
+                context.getEnvironment(), PROGRAM_TIMEOUT_MILLIS);
+        checkCanceled();
+        if (fix == null) {
+            return true;
+        }
+        String runtimeName = runtime != null ? runtime : program;
+        fail(context, LanguageServerBundle.message("server.installer.version.not.set.title",
+                        getServerInstallerDeclaration().getName(), project.getName()),
+                getUnsetVersionContent(program, runtimeName, fix),
+                List.of(createSetVersionAction(fix, runtimeName, context.getStartAgain(), project, program)), false);
+        return false;
+    }
+
+    /**
+     * Returns why the given program, a shim, doesn't run, and what the action does which sets the version, in HTML.
+     */
+    static @NotNull String getUnsetVersionContent(@NotNull String program,
+                                                  @NotNull String runtimeName,
+                                                  @NotNull VersionFix fix) {
+        return LanguageServerBundle.messageHtmlBody("server.installer.version.not.set.content", program,
+                fix.manager().getId(), runtimeName, HtmlChunk.text(getSetVersionText(runtimeName, fix)).italic(),
+                fix.commandText());
     }
 
     /**
@@ -185,7 +252,8 @@ public class CheckRuntimeTask extends InstallerTask {
                 outcome, fix);
         List<AnAction> actions = new ArrayList<>();
         if (fix != null && project != null) {
-            actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project));
+            actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project,
+                    null));
         }
         fail(context, runtimeName + " doesn't run", content, actions, false);
     }
@@ -320,23 +388,55 @@ public class CheckRuntimeTask extends InstallerTask {
      * the {@code rdbg} of the Ruby of mise, runs there, or null (#2865): the program must be a shim as for
      * {@link #findVersionFix}, which fails since the project sets no version, and the version is one which has the
      * program, as the shim says.
+     *
+     * @param directory     the directory where the server starts, or null for the one of the project.
+     * @param timeoutMillis how long the program may run.
      */
     @Nullable VersionFix findVersionFixOfUnsetVersion(@NotNull String program,
+                                                      @Nullable Path directory,
                                                       @NotNull Project project,
-                                                      @NotNull Map<String, String> environment) {
-        var shim = findShim(program, null, project, environment);
-        if (shim == null) {
+                                                      @NotNull Map<String, String> environment,
+                                                      int timeoutMillis) {
+        var shim = findShim(program, directory, project, environment);
+        if (shim == null || PROGRAMS_WHICH_WAIT.contains(shim.program())) {
             return null;
         }
-        var output = RuntimeVersionManager.run(List.of(shim.program().toString(), "--version"), shim.projectDir(),
-                environment);
+        // Where the server starts, which can have a version of its own below the project. The program runs only if none
+        // is set: it can be one which doesn't know --version, and waits for its client
+        Path startDirectory = directory != null ? directory : shim.projectDir();
+        if (shim.manager().setsNoVersion(shim.executable(), shim.tool(), startDirectory, environment)
+                != ThreeState.YES) {
+            return null;
+        }
+        var output = RuntimeVersionManager.run(List.of(shim.program().toString(), "--version"), startDirectory,
+                environment, timeoutMillis);
+        if (output != null && output.isTimeout()) {
+            PROGRAMS_WHICH_WAIT.add(shim.program());
+        }
         if (output == null || output.isTimeout() || output.getExitCode() == 0) {
             return null;
         }
         String version = shim.manager().versionToSet(output.getStderr() + "\n" + output.getStdout(), shim.tool());
-        return version != null
-                && shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(), environment)
-                == ThreeState.YES ? createVersionFix(shim, version, environment) : null;
+        return createVersionFix(shim, version, environment);
+    }
+
+    /**
+     * Returns the newest version of the tool which the version manager has, to set for the project before the given
+     * program, as {@code gem}, installs the server, or null (#2968): the program must be a shim as for
+     * {@link #findVersionFix}, and the project sets no version. The shim then doesn't fail, as mise runs the program
+     * of the system instead, which installs the server for another runtime than the one of the project.
+     */
+    @Nullable VersionFix findVersionFixBeforeInstall(@NotNull String program,
+                                                     @NotNull Project project,
+                                                     @NotNull Map<String, String> environment) {
+        var shim = findShim(program, null, project, environment);
+        if (shim == null || shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(),
+                environment) != ThreeState.YES) {
+            return null;
+        }
+        var installed = shim.manager().installedVersions(shim.executable(), shim.tool(), shim.projectDir(),
+                environment);
+        return createVersionFix(shim, RuntimeVersionManager.newest(installed), environment);
     }
 
     /**
@@ -438,18 +538,113 @@ public class CheckRuntimeTask extends InstallerTask {
     /**
      * Returns the action which sets the version of the given fix for the project, in the background, and then starts
      * the server again with the given runnable, if there is one.
+     *
+     * @param unsetProgram the program which doesn't run since no version is set, so that one which was set meanwhile
+     *                     stays, or null to set the version in place of one which doesn't run.
      */
-    private static @NotNull AnAction createSetVersionAction(@NotNull VersionFix fix,
-                                                            @NotNull String runtimeName,
-                                                            @Nullable Runnable startAgain,
-                                                            @NotNull Project project) {
+    private @NotNull AnAction createSetVersionAction(@NotNull VersionFix fix,
+                                                     @NotNull String runtimeName,
+                                                     @Nullable Runnable startAgain,
+                                                     @NotNull Project project,
+                                                     @Nullable String unsetProgram) {
         return NotificationAction.createSimpleExpiring(getSetVersionText(runtimeName, fix),
                 () -> new Task.Backgroundable(project, getSetVersionText(runtimeName, fix), false) {
                     @Override
                     public void run(@NotNull ProgressIndicator indicator) {
-                        setVersion(fix, runtimeName, () -> startAgain, project);
+                        if (unsetProgram != null) {
+                            setUnsetVersion(fix, runtimeName, unsetProgram, () -> startAgain, project, null);
+                        } else if (setVersion(fix, runtimeName, () -> startAgain, project)) {
+                            checkServersOfTheTool(fix, project, null);
+                        }
                     }
                 }.queue());
+    }
+
+    /**
+     * Sets the version of the given fix for the project, unless one was set meanwhile, which stays, says how it went,
+     * goes on with the runnable which the given supplier gives then, and checks the other servers of the runtime again.
+     * Not on the EDT.
+     *
+     * @param program the shim which doesn't run since no version is set.
+     * @param asker   the installer whose question offers the version, which is checked with the others if there is no
+     *                runnable, as after Not now, or null for none.
+     */
+    void setUnsetVersion(@NotNull VersionFix fix,
+                         @NotNull String runtimeName,
+                         @NotNull String program,
+                         @NotNull Supplier<@Nullable Runnable> whenSet,
+                         @NotNull Project project,
+                         @Nullable ServerInstallerBase asker) {
+        switch (setsNoVersion(program, project, fix.environment())) {
+            case YES -> {
+                var next = new AtomicReference<@Nullable Runnable>();
+                if (setVersion(fix, runtimeName, () -> {
+                    next.set(whenSet.get());
+                    return next.get();
+                }, project)) {
+                    checkServersOfTheTool(fix, project, next.get() != null ? asker : null);
+                }
+            }
+            case NO -> goOn(whenSet);
+            case UNSURE -> notifyUnsure(fix, runtimeName, project);
+        }
+    }
+
+    /**
+     * Says that the version isn't set, since it could replace one which the project sets.
+     */
+    private static void notifyUnsure(@NotNull VersionFix fix, @NotNull String runtimeName, @NotNull Project project) {
+        Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.unsure.title",
+                        runtimeName, fix.version())),
+                LanguageServerBundle.messageHtmlBody("server.installer.version.unsure.content", fix.commandText(),
+                        fix.manager().getId(), runtimeName),
+                NotificationType.ERROR), project);
+    }
+
+    static void goOn(@NotNull Supplier<@Nullable Runnable> whenSet) {
+        var next = whenSet.get();
+        if (next != null) {
+            ApplicationManager.getApplication().invokeLater(next);
+        }
+    }
+
+    /**
+     * Checks the servers of the project again whose runtime is the tool of which the given version was set, as another
+     * runtime applies to them from then on, with other packages (#2968). It runs their checks, so not on the EDT.
+     *
+     * @param except an installer which goes on by itself, or null for none.
+     */
+    private void checkServersOfTheTool(@NotNull VersionFix fix,
+                                       @NotNull Project project,
+                                       @Nullable ServerInstallerBase except) {
+        String manager = fix.manager().getId();
+        String tool = versionManagers.get(manager);
+        if (tool == null || project.isDisposed()) {
+            return;
+        }
+        Stream.concat(
+                        LanguageServersRegistry.getInstance().getServerDefinitions(project).stream()
+                                .map(LanguageServerDefinition::getServerInstaller),
+                        DebugAdapterManager.getInstance().getDebugAdapterServers(project).stream()
+                                .map(DebugAdapterServerDefinition::getServerInstaller))
+                .filter(ServerInstallerBase.class::isInstance)
+                .map(ServerInstallerBase.class::cast)
+                .filter(installer -> installer != except && usesTool(installer.getDeclaredInstaller(), manager, tool))
+                .forEach(installer -> installer.checkAgainAfterVersionSet(project));
+    }
+
+    private static boolean usesTool(@Nullable ServerInstallerDescriptor descriptor,
+                                    @NotNull String manager,
+                                    @NotNull String tool) {
+        InstallerTask start = descriptor != null ? descriptor.getStart() : null;
+        for (InstallerTask task = start; task != null; task = task.getOnSuccess()) {
+            if (task instanceof CheckRuntimeTask checkRuntime
+                    && tool.equals(checkRuntime.versionManagers.get(manager))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
