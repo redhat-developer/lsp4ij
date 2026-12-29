@@ -20,6 +20,7 @@ import com.intellij.execution.process.CapturingProcessHandler;
 import com.intellij.execution.process.ProcessOutput;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.SystemProperties;
+import com.intellij.util.ThreeState;
 import com.intellij.util.text.VersionComparatorUtil;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import org.jetbrains.annotations.NotNull;
@@ -233,18 +234,19 @@ enum RuntimeVersionManager {
     }
 
     /**
-     * Returns true if the given directory sets no version of the given tool, as this version manager says, and false if
-     * it sets one, or if the version manager can't say it. The error of a shim doesn't tell it: a shim of asdf, and of
-     * mise before October 2026, says that no version is set also when the one which is set doesn't have its program, so
-     * that another version would replace the one of the project (#2865).
+     * Returns whether the given directory sets no version of the given tool, as this version manager says: yes, no if
+     * it sets one, or unsure if the version manager doesn't say it, as when it fails or doesn't end in time. The error
+     * of a shim doesn't tell it: a shim of asdf, and of mise before October 2026, says that no version is set also when
+     * the one which is set doesn't have its program, so that another version would replace the one of the project
+     * (#2865).
      *
      * @param executable  the program of this version manager.
      * @param tool        the name of the tool for this version manager.
      * @param directory   the directory where the command runs.
      * @param environment the environment of the command.
-     * @return true if the directory sets no version of the tool.
+     * @return whether the directory sets no version of the tool.
      */
-    boolean setsNoVersion(@NotNull Path executable,
+    @NotNull ThreeState setsNoVersion(@NotNull Path executable,
                           @NotNull String tool,
                           @NotNull Path directory,
                           @NotNull Map<String, String> environment) {
@@ -252,13 +254,27 @@ enum RuntimeVersionManager {
                         ? List.of(executable.toString(), "ls", "--current", "--json", tool)
                         : List.of(executable.toString(), "current", tool),
                 directory, environment);
-        if (output == null || output.isTimeout()) {
-            return false;
+        // asdf exits with an error also when it says that no version is set
+        return output == null || output.isTimeout() || this == MISE && output.getExitCode() != 0
+                ? ThreeState.UNSURE : saysNoVersion(this == MISE ? output.getStdout()
+                // Where asdf before 0.16 says that no version is set, or that the one which is set isn't installed
+                : output.getStdout() + "\n" + output.getStderr(), tool);
+    }
+
+    /**
+     * Returns what the given output of the command of {@link #setsNoVersion} says: mise lists the versions which are
+     * set in a JSON array, and asdf writes a line with the tool, whose version and source are {@code ______} when none
+     * is set.
+     */
+    @NotNull ThreeState saysNoVersion(@NotNull String output, @NotNull String tool) {
+        if (this == MISE) {
+            String versions = output.replaceAll("\\s", "");
+            return "[]".equals(versions) ? ThreeState.YES
+                    : versions.startsWith("[") ? ThreeState.NO : ThreeState.UNSURE;
         }
-        return this == MISE
-                ? output.getExitCode() == 0 && "[]".equals(output.getStdout().replaceAll("\\s", ""))
-                // Its version and its source, in the columns of a tool without a version
-                : output.getStdout().contains("______");
+        return output.contains("______") ? ThreeState.YES
+                : Pattern.compile("(?m)^" + Pattern.quote(tool) + "\\s+\\S").matcher(output).find() ? ThreeState.NO
+                : ThreeState.UNSURE;
     }
 
     /**

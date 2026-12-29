@@ -22,6 +22,7 @@ import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
@@ -335,7 +336,20 @@ public class CheckRuntimeTask extends InstallerTask {
         String version = shim.manager().versionToSet(output.getStderr() + "\n" + output.getStdout(), shim.tool());
         return version != null
                 && shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(), environment)
-                ? createVersionFix(shim, version, environment) : null;
+                == ThreeState.YES ? createVersionFix(shim, version, environment) : null;
+    }
+
+    /**
+     * Returns whether the project sets no version of the tool, as the version manager says whose shim the given program
+     * is, before a version is set, which must not replace the one that the user set meanwhile (#2865): unsure if the
+     * version manager doesn't say it, or if the program is no shim anymore.
+     */
+    @NotNull ThreeState setsNoVersion(@NotNull String program,
+                          @NotNull Project project,
+                          @NotNull Map<String, String> environment) {
+        var shim = findShim(program, null, project, environment);
+        return shim == null ? ThreeState.UNSURE
+                : shim.manager().setsNoVersion(shim.executable(), shim.tool(), shim.projectDir(), environment);
     }
 
     /**

@@ -414,7 +414,8 @@ public class DAPInstallQuestionRunTest extends HeavyPlatformTestCase {
         PlatformTestUtil.withSystemProperty("user.home", home.toString(), () -> inBackground(() -> {
             debug();
             endsAtTheQuestion(answerAtOnce != null, DAPBundle.message("dap.installer.question.version.not.set",
-                    NAME + " doesn't run in this project: mise has no Ruby version set for it.")
+                    NAME + " doesn't run in the project '" + getProject().getName()
+                            + "': mise has no Ruby version set for it.")
                     + " Set Ruby 4.0.9 for This Project " + DAPBundle.message("dap.installer.question.install"));
 
             if (afterNotNow) {

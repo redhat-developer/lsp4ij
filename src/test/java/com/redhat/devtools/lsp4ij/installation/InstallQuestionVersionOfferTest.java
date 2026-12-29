@@ -25,6 +25,7 @@ import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerInstaller;
 import org.jetbrains.annotations.NotNull;
@@ -71,7 +72,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         // They write the version which they set in the directory where they run, and list the one which it sets
         script(tools.resolve("bin/mise"), """
                 case "$1" in
-                  ls) [ -f project-version.txt ] && echo '[{"version": "3.3.0"}]' || echo '[]' ;;
+                  ls) [ -f mise-is-unsure.txt ] && exit 1
+                      [ -f project-version.txt ] && echo '[{"version": "3.3.0"}]' || echo '[]' ;;
                   use) [ -f mise-fails.txt ] && exit 1; echo "$@" > version-is-set.txt ;;
                 esac""", """
                 @echo off
@@ -80,6 +82,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 echo %*> version-is-set.txt
                 exit /b 0
                 :ls
+                if exist mise-is-unsure.txt exit /b 1
                 if exist project-version.txt (echo [{"version": "3.3.0"}]) else (echo [])""");
         script(tools.resolve("bin/asdf"), """
                 case "$1" in
@@ -100,6 +103,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 });
         InstallQuestion.setAsker((question, project) -> {
             questions.add(question);
+            assertNull("The question goes on for the other projects when the one of the offer closes", project);
             var answer = new CompletableFuture<Boolean>();
             answers.add(answer);
             return answer;
@@ -126,7 +130,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         var installation = installer.checkInstallation();
         waitForQuestions(1);
         var question = questions.get(0);
-        assertEquals("Test server doesn't run in this project", question.getTitle());
+        assertEquals("Test server doesn't run in the project '" + getProject().getName() + "'", question.getTitle());
         var offer = question.versionOffer();
         assertNotNull(offer);
         assertEquals("Set Ruby 4.0.9 for This Project", offer.getActionText());
@@ -134,7 +138,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         assertTrue(content, content.contains("is a shim of mise, which has no Ruby version set for this project"));
         assertTrue(content, content.contains("mise use ruby@4.0.9"));
         assertTrue("It says what Install does too: " + content, content.contains("gem install fake-ls"));
-        assertSame(offer, installer.getVersionOffer());
+        assertSame(question, installer.whenAsking(installation).getNow(null));
         assertTrue(offer.isFor(getProject()));
         assertFalse("Another project shares the installer of a debug adapter",
                 offer.isFor(ProjectManager.getInstance().getDefaultProject()));
@@ -146,7 +150,6 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         assertEquals("use ruby@4.0.9", versionWhichIsSet());
         assertTrue("The question goes", answers.get(0).isDone());
         assertSize(1, questions);
-        assertNull(installer.getVersionOffer());
     }
 
     public void testTheOfferOfAsdf() throws Exception {
@@ -164,12 +167,106 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         assertEquals("set ruby 4.0.9", versionWhichIsSet());
     }
 
+    public void testTheOfferOfAsdfBefore016() throws Exception {
+        // It says that no version is set on its standard error
+        script(tools.resolve("bin/asdf"), """
+                case "$1" in
+                  --version) echo 'v0.15.0' ;;
+                  current) echo 'ruby            ______          No version is set.' >&2; exit 126 ;;
+                  local) echo "$@" > version-is-set.txt ;;
+                esac""", """
+                @echo off
+                if "%1"=="--version" (echo v0.15.0& exit /b 0)
+                if "%1"=="current" (echo ruby            ______          No version is set.>&2& exit /b 126)
+                echo %*> version-is-set.txt""");
+        var installer = installerOf(program(tools.resolve(".asdf/shims/fake-ls"),
+                "No version is set for command fake-ls",
+                "Consider adding one of the following versions in your config file at .tool-versions", "ruby 4.0.9"));
+        var installation = installer.checkInstallation();
+        waitForQuestions(1);
+        var offer = questions.get(0).versionOffer();
+        assertNotNull(offer);
+
+        offer.setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("The check runs again, and passes", installation::isDone, TIMEOUT);
+        assertEquals("local ruby 4.0.9", versionWhichIsSet());
+    }
+
+    public void testTheOfferKeepsNoProject() throws Exception {
+        installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(1);
+        var descriptor = definition.getServerInstallerDescriptor();
+        var program = InstallQuestion.getProgram(definition, getProject());
+
+        var offer = RuntimeVersionOffer.find(descriptor, program, getProject(), environment(), () -> null);
+
+        assertNotNull(offer);
+        // The installer, which the projects share, keeps its last question, also once the project is closed. Only the
+        // fields of the offer itself, as its task leads to the application, and so to each open project
+        for (var field : RuntimeVersionOffer.class.getDeclaredFields()) {
+            field.setAccessible(true);
+            assertNotSame(field.getName() + " keeps the project", getProject(), field.get(offer));
+        }
+        answers.get(0).complete(false);
+    }
+
+    public void testAQuestionWhichAnotherOneReplacesNoLongerWaits() throws Exception {
+        var installer = installerOfShim(NOT_SET);
+        installer.checkInstallation();
+        waitForQuestions(1);
+        assertTrue(installer.isAsking(questions.get(0)));
+
+        // As a change in the settings, which a debug run hears of only after them
+        assertTrue(installer.checkAgainIfAsking());
+
+        waitForQuestions(2);
+        PlatformTestUtil.waitWithEventsDispatching("The new question waits", () -> installer.isAsking(questions.get(1)),
+                TIMEOUT);
+        assertFalse(installer.isAsking(questions.get(0)));
+        assertFalse(installer.isAsking(null));
+        answers.get(1).complete(false);
+    }
+
     public void testAVersionWhichTheProjectSetsIsNotReplaced() throws Exception {
         // It doesn't have the server, which asdf and older versions of mise report as if no version was set
         Files.writeString(projectDir.resolve("project-version.txt"), "3.3.0");
 
         assertOnlyTheInstallation(installerOfShim(NOT_SET));
         assertFalse(Files.exists(projectDir.resolve("version-is-set.txt")));
+    }
+
+    public void testAVersionWhichTheUserSetsWhileTheQuestionWaitsIsNotReplaced() throws Exception {
+        var installer = installerOfShim(NOT_SET);
+        installer.checkInstallation();
+        waitForQuestions(1);
+        Files.writeString(projectDir.resolve("project-version.txt"), "3.3.0");
+
+        questions.get(0).versionOffer().setVersion();
+
+        // The check runs again, and asks without the offer, as that version doesn't have the server
+        waitForQuestions(2);
+        assertNull(questions.get(1).versionOffer());
+        assertFalse(Files.exists(projectDir.resolve("version-is-set.txt")));
+        answers.get(1).complete(false);
+    }
+
+    public void testNoVersionIsSetWhenMiseNoLongerSaysWhetherTheProjectSetsOne() throws Exception {
+        var installer = installerOfShim(NOT_SET);
+        var installation = installer.checkInstallation();
+        waitForQuestions(1);
+        Files.writeString(projectDir.resolve("mise-is-unsure.txt"), "");
+
+        questions.get(0).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("The user is told", () -> notifications.stream().anyMatch(
+                notification -> notification.getTitle().equals("Ruby 4.0.9 isn&#39;t set for the project")
+                        && notification.getContent().contains("mise didn't say whether the project sets a Ruby")),
+                TIMEOUT);
+        assertFalse(Files.exists(projectDir.resolve("version-is-set.txt")));
+        assertFalse("The question stays", answers.get(0).isDone());
+        assertFalse(installation.isDone());
+        answers.get(0).complete(false);
     }
 
     public void testAVersionWhichCannotBeSetLeavesTheQuestionOpen() throws Exception {
@@ -209,7 +306,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         waitForQuestions(1);
         var answer = InstallQuestion.notify(questions.get(0), getProject());
         try {
-            String title = "Test server doesn't run in this project";
+            String title = "Test server doesn&#39;t run in the project &#39;" + getProject().getName() + "&#39;";
             PlatformTestUtil.waitWithEventsDispatching("The notification asks", () -> notifications.stream()
                     .anyMatch(notification -> notification.getTitle().equals(title)), TIMEOUT);
             var question = notifications.stream().filter(n -> n.getTitle().equals(title)).findFirst().orElseThrow();
@@ -242,6 +339,20 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                         && notification.getContent().contains("Start the server again")), TIMEOUT);
     }
 
+    public void testWhatAsksForTheQuestionAfterItsAnswerGetsItsOffer() throws Exception {
+        var installer = installerOfShim(NOT_SET);
+        var installation = installer.checkInstallation();
+        waitForQuestions(1);
+        answers.get(0).complete(false);
+        PlatformTestUtil.waitWithEventsDispatching("Not now ends the installation", installation::isDone, TIMEOUT);
+
+        // As a debug run, whose thread gets to it only then
+        var question = installer.whenAsking(installation).getNow(null);
+
+        assertSame(questions.get(0), question);
+        assertNotNull(question.versionOffer());
+    }
+
     public void testNotNowSaysHowToSetTheVersion() throws Exception {
         var installer = installerOfShim(NOT_SET);
         var installation = installer.checkInstallation();
@@ -255,7 +366,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
             fail("The server doesn't run");
         } catch (CompletionException e) {
             assertInstanceOf(e.getCause(), ServerNotInstalledException.class);
-            assertEquals("Test server doesn't run in this project: mise has no Ruby version set for it. "
+            assertEquals("Test server doesn't run in the project '" + getProject().getName()
+                    + "': mise has no Ruby version set for it. "
                     + "Set one with 'mise use ruby@4.0.9', and start it again.", e.getCause().getMessage());
         }
         assertFalse(Files.exists(projectDir.resolve("version-is-set.txt")));
@@ -327,13 +439,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                   }
                 }""", null);
         LanguageServersRegistry.getInstance().addServerDefinition(getProject(), definition, List.of());
-        var project = getProject();
-        return new UserDefinedLanguageServerInstaller(definition) {
-            @Override
-            public @NotNull Project getProject() {
-                return project;
-            }
-
+        var installer = new UserDefinedLanguageServerInstaller(definition) {
             @Override
             protected @NotNull InstallerContext createInstallerContext(@NotNull InstallerContext.InstallerAction action,
                                                                        @NotNull ProgressIndicator indicator) {
@@ -342,6 +448,9 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 return context;
             }
         };
+        // As the start of the language server does, which InstallerProjectDirectoryTest checks
+        installer.setCommandsProject(getProject());
+        return installer;
     }
 
     /**

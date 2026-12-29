@@ -21,6 +21,7 @@ import com.intellij.openapi.ui.popup.JBPopupListener;
 import com.intellij.openapi.ui.popup.LightweightWindowEvent;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.HtmlChunk;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -217,8 +218,10 @@ public record InstallQuestion(@NotNull String serverName,
      * @return the title of the notification which asks this question.
      */
     public @NotNull String getTitle() {
-        return LanguageServerBundle.message(versionOffer != null
-                ? "server.installer.version.not.set.title" : "server.installer.global.question.title", serverName);
+        return versionOffer != null
+                ? LanguageServerBundle.message("server.installer.version.not.set.title", serverName,
+                versionOffer.getProjectName())
+                : LanguageServerBundle.message("server.installer.global.question.title", serverName);
     }
 
     /**
@@ -278,7 +281,7 @@ public record InstallQuestion(@NotNull String serverName,
                     return;
                 }
                 var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_REQUEST_GROUP_ID,
-                        question.getTitle(),
+                        StringUtil.escapeXmlEntities(question.getTitle()),
                         question.getContent(),
                         NotificationType.INFORMATION);
                 // Not expiring actions: an expiring one expires the notification before it runs, and its expiry would
