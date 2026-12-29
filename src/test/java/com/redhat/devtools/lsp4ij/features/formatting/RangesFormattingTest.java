@@ -9,7 +9,10 @@ package com.redhat.devtools.lsp4ij.features.formatting;
 
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.psi.PsiFile;
 import com.intellij.psi.codeStyle.CodeStyleManager;
+import com.intellij.testFramework.PlatformTestUtil;
+import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
@@ -20,6 +23,8 @@ import org.eclipse.lsp4j.DocumentRangeFormattingParams;
 import org.eclipse.lsp4j.DocumentRangesFormattingParams;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
+import org.eclipse.lsp4j.Registration;
+import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.TextEdit;
 
 import java.util.ArrayList;
@@ -89,14 +94,54 @@ public class RangesFormattingTest extends LSPCodeInsightFixtureTestCase {
                 service.rangeRequests);
     }
 
+    public void testAServerWhichOnlyFormatsRangesFormatsAWholeFileAsOneRange() throws Exception {
+        var service = new LineFormattingService(0);
+        start(service, false, false);
+
+        assertEquals("""
+                const a = 1;
+                const b = 2;
+                const c = 3;
+                """, reformat(open(), List.of(new TextRange(0, TEXT.length()))));
+        assertEquals(List.of(new Range(new Position(0, 0), new Position(3, 0))), service.rangeRequests);
+    }
+
+    public void testARangeIsFormattedByAServerWhichRegistersItOnceItHasStarted() throws Exception {
+        // Not the whole file, which the server formats too
+        var service = new LineFormattingService(0);
+        MockLanguageServer.reset(MockLanguageServer::defaultServerCapabilities);
+        MockLanguageServer.INSTANCE.setTextDocumentService(service);
+        var file = open();
+        var feature = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServers(file, null, null).get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS).get(0)
+                .getClientFeatures().getFormattingFeature();
+        assertFalse(feature.isRangeFormattingSupported(file));
+        MockLanguageServer.INSTANCE.getRemoteProxies().get(0).registerCapability(new RegistrationParams(List.of(
+                new Registration("range", LSPRequestConstants.TEXT_DOCUMENT_RANGE_FORMATTING))));
+        PlatformTestUtil.waitWithEventsDispatching("the range formatting is registered",
+                () -> feature.isRangeFormattingSupported(file), IN_MEMORY_TIMEOUT_SECONDS);
+
+        assertEquals("""
+                const a = 1;
+                const b=2;
+                const c=3;
+                """, reformat(file, List.of(RANGES.get(0))));
+        assertEquals(List.of(FIRST_LINE), service.rangeRequests);
+    }
+
     public void testTheClientDeclaresRangesSupport() {
         assertEquals(Boolean.TRUE,
                 ClientCapabilitiesFactory.create(null).getTextDocument().getRangeFormatting().getRangesSupport());
     }
 
     private static void start(MockTextDocumentService service, boolean rangesSupport) {
+        start(service, rangesSupport, true);
+    }
+
+    private static void start(MockTextDocumentService service, boolean rangesSupport, boolean wholeFileFormatting) {
         MockLanguageServer.reset(() -> {
             var capabilities = MockLanguageServer.defaultServerCapabilities();
+            capabilities.setDocumentFormattingProvider(wholeFileFormatting);
             var options = new DocumentRangeFormattingOptions();
             options.setRangesSupport(rangesSupport);
             capabilities.setDocumentRangeFormattingProvider(options);
@@ -106,11 +151,19 @@ public class RangesFormattingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     private String reformat() throws Exception {
+        return reformat(open(), RANGES);
+    }
+
+    private PsiFile open() throws Exception {
         var file = myFixture.configureByText("test.ts", TEXT);
         LanguageServiceAccessor.getInstance(myFixture.getProject())
                 .getLanguageServers(file, null, null).get(30, TimeUnit.SECONDS);
+        return file;
+    }
+
+    private String reformat(PsiFile file, List<TextRange> ranges) {
         WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
-                () -> CodeStyleManager.getInstance(myFixture.getProject()).reformatText(file, RANGES));
+                () -> CodeStyleManager.getInstance(myFixture.getProject()).reformatText(file, ranges));
         return myFixture.getEditor().getDocument().getText();
     }
 

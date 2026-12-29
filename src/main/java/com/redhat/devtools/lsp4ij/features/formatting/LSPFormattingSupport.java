@@ -91,7 +91,10 @@ public class LSPFormattingSupport extends AbstractLSPDocumentFeatureSupport<LSPF
             }
             // We are currently in a ReadAction; this call must occur here because it may access PSI or CodeStyleSettings.
             var formattingOptions = formattingServer.getClientFeatures().getFormattingFeature().getFormattingOptions(file, editor);
-            LSPFormattingParams params = new LSPFormattingParams(textRanges, document, formattingServer, formattingOptions);
+            // A language server which only formats ranges formats the whole text as one, as in VS Code (#747)
+            List<TextRange> ranges = textRanges.isEmpty() && !isFormattingSupported(formattingServer, file)
+                    ? List.of(TextRange.allOf(original)) : textRanges;
+            LSPFormattingParams params = new LSPFormattingParams(ranges, document, formattingServer, formattingOptions);
             CompletableFuture<List<? extends TextEdit>> formatFuture = trackFormattingFuture(
                     getFormatting(params, cancellation), cancellation);
             awaitWithCheckCanceled(formatFuture);
@@ -169,7 +172,7 @@ public class LSPFormattingSupport extends AbstractLSPDocumentFeatureSupport<LSPF
                                                                                  @NotNull CancellationSupport cancellationSupport) {
         boolean isRangeFormatting = !params.textRanges().isEmpty();
         var formattingServer = params.formattingServer();
-        if (isRangeFormatting && formattingServer.isDocumentRangeFormattingSupported()) {
+        if (isRangeFormatting && isRangeFormattingSupported(formattingServer, getFile())) {
             List<Range> ranges = params.textRanges().stream()
                     .map(textRange -> LSPIJUtils.toRange(textRange, params.document()))
                     .toList();
@@ -274,7 +277,8 @@ public class LSPFormattingSupport extends AbstractLSPDocumentFeatureSupport<LSPF
      * Depending on whether text ranges are provided, this method looks for a language server
      * that supports either:
      * <ul>
-     *   <li>{@code textDocument/formatting} – when {@code textRanges} is empty,</li>
+     *   <li>{@code textDocument/formatting} – when {@code textRanges} is empty, or, when no language server
+     *   supports it, {@code textDocument/rangeFormatting} of the whole text,</li>
      *   <li>{@code textDocument/rangeFormatting} or {@code textDocument/formatting} – when ranges are provided.</li>
      * </ul>
      * <p>
@@ -294,27 +298,41 @@ public class LSPFormattingSupport extends AbstractLSPDocumentFeatureSupport<LSPF
                                                               @NotNull CancellationSupport cancellation,
                                                               @NotNull DocumentConnectionScope connections) {
         boolean isRangeFormatting = !textRanges.isEmpty();
-        var servers = trackFormattingFuture(findFormattingServers(file, textRanges, connections), cancellation);
+        var servers = trackFormattingFuture(findFormattingServers(file, connections), cancellation);
         awaitWithCheckCanceled(servers);
+        List<LanguageServerItem> candidates = servers.join();
+        if (!isRangeFormatting && candidates.stream().anyMatch(server -> isFormattingSupported(server, file))) {
+            // One which only formats ranges is for a file which no other language server formats
+            candidates = candidates.stream().filter(server -> isFormattingSupported(server, file)).toList();
+        }
         LanguageServerItem selected = null;
-        for (var server : servers.join()) {
+        for (var server : candidates) {
             var formattingFeature = server.getClientFeatures().getFormattingFeature();
             if (selected == null || formattingFeature.isExistingFormatterOverrideable(file)
-                    || (isRangeFormatting && !selected.isDocumentRangeFormattingSupported())) {
+                    || (isRangeFormatting && !isRangeFormattingSupported(selected, file))) {
                 selected = server;
             }
         }
         return selected;
     }
 
+    private static boolean isFormattingSupported(@NotNull LanguageServerItem server, @NotNull PsiFile file) {
+        return server.getClientFeatures().getFormattingFeature().isFormattingSupported(file);
+    }
+
+    private static boolean isRangeFormattingSupported(@NotNull LanguageServerItem server, @NotNull PsiFile file) {
+        // Also when the language server registers it once it has started, which its capabilities don't have
+        return server.isDocumentRangeFormattingSupported()
+                || server.getClientFeatures().getFormattingFeature().isRangeFormattingSupported(file);
+    }
+
     /** Connects formatting candidates before applying formatter preferences. */
     CompletableFuture<List<LanguageServerItem>> findFormattingServers(@NotNull PsiFile file,
-                                                                     @NotNull List<TextRange> textRanges,
                                                                      @NotNull DocumentConnectionScope connections) {
         return LanguageServiceAccessor.getInstance(file.getProject()).getLanguageServersForScope(file,
                 features -> features.getFormattingFeature().isEnabled(file),
                 features -> features.getFormattingFeature().isFormattingSupported(file)
-                        || (!textRanges.isEmpty() && features.getFormattingFeature().isRangeFormattingSupported(file)), connections);
+                        || features.getFormattingFeature().isRangeFormattingSupported(file), connections);
     }
 
     private @NotNull DocumentFormattingParams createDocumentFormattingParams(@NotNull FormattingOptions options,

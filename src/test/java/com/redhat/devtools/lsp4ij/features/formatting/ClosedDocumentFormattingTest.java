@@ -218,7 +218,8 @@ public class ClosedDocumentFormattingTest extends LSPCodeInsightFixtureTestCase 
         var request = new FormattingResult(original, new CompletableFuture<>());
         var support = new LSPFormattingSupport(file) {
             @Override
-            CompletableFuture<List<LanguageServerItem>> findFormattingServers(PsiFile file, List<TextRange> ranges, DocumentConnectionScope connections) {
+            CompletableFuture<List<LanguageServerItem>> findFormattingServers(PsiFile file,
+                                                                                  DocumentConnectionScope connections) {
                 // Cancel after lookup starts but before its future is registered with the request.
                 cancel();
                 return lookup;

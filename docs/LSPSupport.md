@@ -783,6 +783,10 @@ A file without an open editor, as when **Reformat Code** runs on a directory, is
 can format it for the time of the request (`textDocument/didOpen`, then `textDocument/didClose`), and formatted as an
 open one. A reply which comes after the document changed, or after the request was cancelled, is ignored.
 
+Pasted text is formatted with `textDocument/rangeFormatting` when **Reformat on paste** in
+**Settings | Editor | General | Smart Keys** is **Reformat block** (since LSP4IJ 0.31.3 also in a file whose language has
+no formatter in the IDE, as a TextMate file, in which IntelliJ only indents the text otherwise).
+
 ### On-Type Formatting
 
 #### Server-side on-type formatting
