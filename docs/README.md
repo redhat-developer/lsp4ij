@@ -72,6 +72,7 @@ it up. Most templates install their language server the first time it starts.
 | [Lua Language Server (LuaLS)](./user-defined-ls/lua-language-server.md)                        | Lua                                                        |
 | [Luau Language Server](./user-defined-ls/luau-lsp.md)                                          | Luau                                                       |
 | [Perl Language Server](./user-defined-ls/perl-lsp.md)                                          | Perl                                                       |
+| [PHP Language Server (php-lsp)](./user-defined-ls/php-lsp.md)                                  | PHP                                                        |
 | [Ruby LSP](./user-defined-ls/ruby-lsp.md)                                                      | Ruby                                                       |
 | [Rust Language Server](./user-defined-ls/rust-analyzer.md)                                     | Rust                                                       |
 | [Scala Language Server (Metals)](./user-defined-ls/metals.md)                                  | Scala                                                      |

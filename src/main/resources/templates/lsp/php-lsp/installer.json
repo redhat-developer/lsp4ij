@@ -1,0 +1,65 @@
+{
+  "id": "php-lsp",
+  "name": "php-lsp",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "fileExists": {
+      "name": "Check if php-lsp is installed",
+      "file": {
+        "windows": "${serverDist}/php-lsp.exe",
+        "default": "${serverDist}/php-lsp"
+      }
+    }
+  },
+  "run": {
+    "download": {
+      "name": "Download php-lsp",
+      "github": {
+        "owner": "jorgsowa",
+        "repository": "php-lsp",
+        "prerelease": false,
+        "asset": {
+          "windows": "php-lsp-x86_64-pc-windows-msvc.zip",
+          "unix": {
+            "x86_64": "php-lsp-x86_64-unknown-linux-gnu.tar.gz",
+            "arm64": "php-lsp-aarch64-unknown-linux-gnu.tar.gz"
+          },
+          "mac": {
+            "x86_64": "php-lsp-x86_64-apple-darwin.tar.gz",
+            "arm64": "php-lsp-aarch64-apple-darwin.tar.gz"
+          }
+        }
+      },
+      "url": {
+        "windows": "https://github.com/jorgsowa/php-lsp/releases/download/v0.34.0/php-lsp-x86_64-pc-windows-msvc.zip",
+        "unix": {
+          "x86_64": "https://github.com/jorgsowa/php-lsp/releases/download/v0.34.0/php-lsp-x86_64-unknown-linux-gnu.tar.gz",
+          "arm64": "https://github.com/jorgsowa/php-lsp/releases/download/v0.34.0/php-lsp-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "mac": {
+          "x86_64": "https://github.com/jorgsowa/php-lsp/releases/download/v0.34.0/php-lsp-x86_64-apple-darwin.tar.gz",
+          "arm64": "https://github.com/jorgsowa/php-lsp/releases/download/v0.34.0/php-lsp-aarch64-apple-darwin.tar.gz"
+        }
+      },
+      "output": {
+        "dir": "${serverDist}",
+        "file": {
+          "name": {
+            "windows": "php-lsp.exe",
+            "unix": "php-lsp",
+            "mac": "php-lsp"
+          },
+          "executable": true
+        }
+      },
+      "onSuccess": {
+        "configureServer": {
+          "name": "Configure php-lsp command",
+          "command": "\"${output.dir}/${output.file.name}\"",
+          "update": true
+        }
+      }
+    }
+  }
+}

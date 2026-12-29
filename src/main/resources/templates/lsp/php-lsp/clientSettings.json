@@ -1,0 +1,6 @@
+{
+  "lineCommentPrefix": "//",
+  "blockCommentPrefix": "/*",
+  "blockCommentSuffix": "*/",
+  "statementTerminatorCharacters": ";"
+}

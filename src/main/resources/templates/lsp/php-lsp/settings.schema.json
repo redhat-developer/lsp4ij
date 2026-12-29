@@ -1,0 +1,201 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/php-lsp/settings.schema.json",
+  "title": "LSP4IJ PHP Language Server (php-lsp) settings JSON schema",
+  "description": "JSON schema for the settings of php-lsp 0.34.0, which it asks for in its php-lsp section.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "php-lsp.phpVersion": {
+      "type": "string",
+      "description": "PHP version used for version-gated diagnostics and completions.",
+      "enum": [
+        "7.4",
+        "8.0",
+        "8.1",
+        "8.2",
+        "8.3",
+        "8.4",
+        "8.5",
+        "8.6"
+      ]
+    },
+    "php-lsp.excludePaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Glob patterns for paths to skip during workspace indexing, matched against paths relative to the workspace root."
+    },
+    "php-lsp.includePaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Glob patterns for paths that must be indexed even if they match an excludePaths entry or is a gitignored git checkout (the scan skips those, such as cloned test fixtures, unless they are under vendor/)."
+    },
+    "php-lsp.indexVendor": {
+      "type": "boolean",
+      "default": true,
+      "description": "Eagerly walk and index vendor/ during the workspace scan, so vendor classes appear in bare-name completion, workspace symbols, and find-implementations/type-hierarchy without extra configuration."
+    },
+    "php-lsp.stubDirs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Directories of user-supplied PHP stub files to load in addition to the bundled built-ins, e.g. for PHP extensions or frameworks the bundled stubs don't cover."
+    },
+    "php-lsp.maxIndexedFiles": {
+      "type": "integer",
+      "default": 50000,
+      "description": "Hard cap on the number of PHP files indexed during a workspace scan."
+    },
+    "php-lsp.warmAnalysis": {
+      "type": "boolean",
+      "default": true,
+      "description": "Background-analyze the workspace after indexing (and re-warm after edits settle) so find-references and rename answer from warm analysis caches instead of paying a cold per-file analysis at request time."
+    },
+    "php-lsp.analysisCacheFlushIntervalMs": {
+      "type": "integer",
+      "default": 20000,
+      "description": "How often staged analysis-cache postings are persisted to disk in the background, bounding data loss on an unclean exit (crash, kill) to roughly one interval."
+    },
+    "php-lsp.debounceMs": {
+      "type": "integer",
+      "default": 100,
+      "description": "Delay in milliseconds between the last textDocument/didChange and the parse + analysis run."
+    },
+    "php-lsp.debug": {
+      "type": "boolean",
+      "default": false,
+      "description": "Emit extra diagnostic log messages on startup: pre-ready timings, workspace root paths, and PSR-4 namespace count."
+    },
+    "php-lsp.cachePath": {
+      "type": "string",
+      "description": "Override the on-disk analysis-cache directory (used verbatim, no schema-version or workspace-hash subdirectories appended)."
+    },
+    "php-lsp.indexedExtensions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "php"
+      ],
+      "description": "File extensions (without the leading dot) treated as PHP source: the workspace scan, include/require following, file-operation notifications (willRenameFiles/didRenameFiles/create/delete) and the workspace/didChangeWatchedFiles watcher glob."
+    },
+    "php-lsp.diagnostics.enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Master switch for the built-in analyzer; set to false to emit no semantic diagnostics (e.g. when another tool handles static analysis)."
+    },
+    "php-lsp.diagnostics.undefinedVariables": {
+      "type": "boolean",
+      "default": true,
+      "description": "Undefined variable references."
+    },
+    "php-lsp.diagnostics.undefinedFunctions": {
+      "type": "boolean",
+      "default": true,
+      "description": "Calls to undefined functions."
+    },
+    "php-lsp.diagnostics.undefinedClasses": {
+      "type": "boolean",
+      "default": true,
+      "description": "References to undefined classes, interfaces, or traits."
+    },
+    "php-lsp.diagnostics.arityErrors": {
+      "type": "boolean",
+      "default": true,
+      "description": "Wrong number of arguments passed to a function."
+    },
+    "php-lsp.diagnostics.typeErrors": {
+      "type": "boolean",
+      "default": true,
+      "description": "Return-type mismatches."
+    },
+    "php-lsp.diagnostics.deprecatedCalls": {
+      "type": "boolean",
+      "default": true,
+      "description": "Calls to @deprecated members."
+    },
+    "php-lsp.diagnostics.duplicateDeclarations": {
+      "type": "boolean",
+      "default": true,
+      "description": "Duplicate class or function declarations."
+    },
+    "php-lsp.diagnostics.unusedSymbols": {
+      "type": "boolean",
+      "default": false,
+      "description": "Unused-symbol warnings (unused variables, parameters, methods, properties, functions)."
+    },
+    "php-lsp.diagnostics.missingTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Missing type annotations on interface methods and class properties."
+    },
+    "php-lsp.diagnostics.mixedUsage": {
+      "type": "boolean",
+      "default": false,
+      "description": "Mixed-type usage lints: passing mixed to a typed parameter, assigning mixed to a typed property, array/property access on mixed, etc."
+    },
+    "php-lsp.diagnostics.taint": {
+      "type": "boolean",
+      "default": false,
+      "description": "Taint-analysis security findings (TaintedSql, TaintedHtml, TaintedShell, ...): user input reaching a dangerous sink."
+    },
+    "php-lsp.diagnostics.disabled": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Issue names to suppress regardless of category, matching the diagnostic's code, e.g. [\"MissingThrowsDocblock\", \"UnusedParam\"]."
+    },
+    "php-lsp.diagnostics.excludePaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Paths whose files never get diagnostics, even when opened, e.g. [\"vendor/*\"]."
+    },
+    "php-lsp.externalTools.timeoutMs": {
+      "type": "integer",
+      "default": 120000,
+      "description": "A tool still running after this many milliseconds is killed and its result dropped."
+    },
+    "php-lsp.externalTools.phpstan.enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run PHPStan on save and merge its findings into diagnostics."
+    },
+    "php-lsp.externalTools.phpstan.binPath": {
+      "type": "string",
+      "default": "phpstan",
+      "description": "Executable name or path, resolved via $PATH by default."
+    },
+    "php-lsp.externalTools.phpstan.configPath": {
+      "type": "string",
+      "description": "Passed as -c <path>. When omitted, PHPStan uses its own discovery (phpstan.neon / phpstan.neon.dist in the workspace root)."
+    },
+    "php-lsp.externalTools.phpcs.enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run PHPCS on save and merge its findings into diagnostics."
+    },
+    "php-lsp.externalTools.phpcs.binPath": {
+      "type": "string",
+      "default": "phpcs",
+      "description": "Executable name or path, resolved via $PATH by default."
+    },
+    "php-lsp.externalTools.phpcs.standard": {
+      "type": "string",
+      "description": "Passed as --standard=<value> (e.g. \"PSR12\")."
+    }
+  }
+}
