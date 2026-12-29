@@ -79,15 +79,13 @@ public final class PendingLaunchAdapter {
                 case "launch", "attach", "setBreakpoints", "setExceptionBreakpoints" -> {
                     HELD_BACK.add(request);
                     if (mode.equals(REFUSE) && command.equals("setBreakpoints")) {
-                        // Once the test has seen its start
-                        TimeUnit.MILLISECONDS.sleep(1000);
+                        waitUntilTheTestHasSeenTheStart();
                         for (JsonObject held : HELD_BACK) {
                             answer(held, false, null);
                         }
                     }
                     if (mode.equals(EXIT) && command.equals("setBreakpoints")) {
-                        // Once the test has seen its start
-                        TimeUnit.MILLISECONDS.sleep(1000);
+                        waitUntilTheTestHasSeenTheStart();
                         record("exit");
                         Runtime.getRuntime().halt(3);
                     }
@@ -110,6 +108,20 @@ public final class PendingLaunchAdapter {
         }
     }
 
+    /**
+     * Returns the file which the test creates once it has seen the pending start, for the debug adapter with the given
+     * trace.
+     */
+    static Path seenByTheTest(Path trace) {
+        return trace.resolveSibling("seen.txt");
+    }
+
+    private static void waitUntilTheTestHasSeenTheStart() throws InterruptedException {
+        while (!Files.exists(seenByTheTest(trace))) {
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+    }
+
     private static void cleanUp(JsonObject disconnect, long cleanupMillis) {
         try {
             TimeUnit.MILLISECONDS.sleep(cleanupMillis);
@@ -117,8 +129,11 @@ public final class PendingLaunchAdapter {
             for (JsonObject request : HELD_BACK) {
                 answer(request, false, null);
             }
-            answer(disconnect, true, null);
-            record("answered");
+            synchronized (PendingLaunchAdapter.class) {
+                // Together: the client closes the input as it gets the answer, which records "eof"
+                answer(disconnect, true, null);
+                record("answered");
+            }
             INPUT_CLOSED.await();
             Runtime.getRuntime().halt(0);
         } catch (InterruptedException | IOException e) {
@@ -168,7 +183,8 @@ public final class PendingLaunchAdapter {
             if (header.startsWith("Content-Length:")) {
                 length = Integer.parseInt(header.substring("Content-Length:".length()).trim());
             } else if (header.isEmpty() && length >= 0) {
-                return JsonParser.parseString(new String(in.readNBytes(length), StandardCharsets.UTF_8)).getAsJsonObject();
+                return JsonParser.parseString(new String(in.readNBytes(length), StandardCharsets.UTF_8))
+                        .getAsJsonObject();
             }
         }
         return null;

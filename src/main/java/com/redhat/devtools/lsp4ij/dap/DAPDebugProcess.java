@@ -649,7 +649,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             } catch (Exception e) {
                 // The failure of the end of the session, not the ExecutionException of the wait for it
                 failure = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-                print(DAPBundle.message("dap.shutdown.request.failed", failure.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+                print(DAPBundle.message("dap.shutdown.request.failed", failure.getMessage()),
+                        ConsoleViewContentType.ERROR_OUTPUT);
             } finally {
                 try {
                     dispose();

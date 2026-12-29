@@ -71,7 +71,8 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
             if (session != null) {
                 session.stop();
                 PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends",
-                        () -> DebugAdapterProcessEnd.isNotified(session.getDebugProcess().getProcessHandler()), BOUND_SECONDS);
+                        () -> DebugAdapterProcessEnd.isNotified(session.getDebugProcess().getProcessHandler()),
+                        BOUND_SECONDS);
             }
         } finally {
             if (ignoreHeadless != null) {
@@ -230,7 +231,8 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
 
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
-        var settings = RunManager.getInstance(getProject()).createConfiguration("pending", type.getConfigurationFactories()[0]);
+        var settings = RunManager.getInstance(getProject()).createConfiguration("pending",
+                type.getConfigurationFactories()[0]);
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setDebugMode(DebugMode.LAUNCH);
         configuration.setServerMappings(List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(
@@ -265,6 +267,7 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
                 return false;
             }
         }, BOUND_SECONDS);
+        Files.createFile(PendingLaunchAdapter.seenByTheTest(trace));
     }
 
     private static @NotNull String quote(@NotNull String text) {

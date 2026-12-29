@@ -42,7 +42,8 @@ record DAPAdapterProcessTree(@NotNull List<ProcessHandle> ownProcesses, boolean 
      *                     started before its parent, as an attached program did, so that it has to be looked for there.
      * @return the tree.
      */
-    static @NotNull DAPAdapterProcessTree of(@NotNull ProcessHandle adapter, @NotNull Stream<ProcessHandle> allProcesses) {
+    static @NotNull DAPAdapterProcessTree of(@NotNull ProcessHandle adapter,
+                                             @NotNull Stream<ProcessHandle> allProcesses) {
         List<ProcessHandle> own = new ArrayList<>();
         own.add(adapter);
         adapter.descendants().forEach(own::add);
