@@ -1245,6 +1245,22 @@ public class ProjectDebugAdapterFolderWriteTest extends ProjectDebugAdaptersTest
         assertSame(replacedBy.get(0), adapters.getDebugAdapterServer(serverId));
     }
 
+    public void testARemoveOfAFolderWhichAPullRenamedSaysSo() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        assertWritten(projectAdapter, adapters.write(projectAdapter, projectAdapter.getModel()));
+        Path folderPath = projectAdapter.getFolder();
+        // As a pull while the modal Settings dialog holds its load
+        Files.move(folderPath, folderPath.resolveSibling("renamed-adapter"));
+
+        var failure = adapters.remove(projectAdapter);
+
+        assertNotNull("the debug adapter would come back from the renamed folder", failure);
+        assertEquals(FolderWriteFailure.Kind.RENAMED, failure.kind());
+        assertSame("the debug adapter stays", projectAdapter,
+                adapters.getDebugAdapterServer(projectAdapter.getId()));
+    }
+
     public void testARemoveOfADebugAdapterWhichIsntRegisteredDeletesNothingAndAsksNothing() {
         var adapters = ProjectDebugAdapters.getInstance(getProject());
         String serverId = UUID.randomUUID().toString();

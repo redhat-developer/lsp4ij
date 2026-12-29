@@ -988,6 +988,8 @@ public final class ProjectDebugAdapters implements Disposable {
             return closed().failure();
         }
         String server = "the debug adapter '" + definition.getId() + "'";
+        // Without a revision, the deletion completes for a folder which is gone, as one which a pull renamed (#2961)
+        boolean missing = false;
         BooleanSupplier owned = () -> getDebugAdapterServer(definition.getId()) == definition;
         try {
             if (!owned.getAsBoolean()) {
@@ -995,11 +997,19 @@ public final class ProjectDebugAdapters implements Disposable {
                 throw FolderWriteException.of(FolderWriteFailure.Kind.CHANGED,
                         "The debug adapter '" + definition.getId() + "' isn't registered");
             }
-            ProjectServerFolders.delete(project, definition.getFolder(), revision, FolderRevision.Format.DEBUG_ADAPTER,
-                    owned, DAPBundle.message("dap.project.remove.command", definition.getDisplayName()), store);
+            missing = !ProjectServerFolders.delete(project, definition.getFolder(), revision,
+                    FolderRevision.Format.DEBUG_ADAPTER, owned,
+                    DAPBundle.message("dap.project.remove.command", definition.getDisplayName()), store);
         } catch (IOException | RuntimeException e) {
             FolderWriteFailure.rethrowIfCancellation(e);
             var failure = ProjectServerFolders.failureOfRemoval(project, e, LOGGER, server, definition.getFolder(),
+                    definition.getId(), FolderRevision.Format.DEBUG_ADAPTER);
+            if (failure != null) {
+                return failure;
+            }
+        }
+        if (missing) {
+            var failure = ProjectServerFolders.failureOfMissing(project, LOGGER, server, definition.getFolder(),
                     definition.getId(), FolderRevision.Format.DEBUG_ADAPTER);
             if (failure != null) {
                 return failure;
@@ -1376,7 +1386,18 @@ public final class ProjectDebugAdapters implements Disposable {
             // A bug, as of a run configuration which a plugin keeps, once the debug adapter took what the write wrote:
             // the write is done, whose revision the caller takes, and the run configurations which weren't renamed
             // stay for the next reload, which renames them
-            FolderWriteFailure.rethrowIfCancellation(e);
+            if (ProjectServersLoader.isCancellation(e)) {
+                // The debug adapter has the model, but the caller, which would tell the listeners of the change,
+                // doesn't get it: they are told here
+                if (event != null && getDebugAdapterServer(definition.getId()) == definition) {
+                    try {
+                        fireChanged(event);
+                    } catch (RuntimeException failure) {
+                        throw ProjectServersLoader.withFailure(e, failure);
+                    }
+                }
+                throw e;
+            }
             LOGGER.error("The run configurations of the debug adapter '{}' of the project '{}' couldn't all follow "
                     + "the renamed files of its debug configurations: they follow them at its next reload",
                     definition.getId(), project.getName(), e);

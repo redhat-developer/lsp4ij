@@ -78,6 +78,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -708,6 +709,113 @@ public class ProjectLanguageServerFolderWriteTest extends ProjectLanguageServers
         assertEquals(FolderWriteFailure.Kind.CHANGED, failure.kind());
         assertTrue("nothing is deleted", Files.exists(folderPath.resolve(TEMPLATE_FILE_NAME)));
         assertTrue(Files.exists(folderPath.resolve("notes.json")));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+    }
+
+    public void testAFileWhichIsNotInUtf8KeepsItsCharacters() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var model = model(UUID.randomUUID().toString(), PATTERN);
+        Path folderPath = folder(getProject(), "project-server");
+        var written = LanguageServerFolderWriter.forProject(getProject())
+                .write(model, new LanguageServerFolderContent(Map.of()));
+        for (var file : written.files().entrySet()) {
+            Path path = folderPath.resolve(file.getKey());
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, file.getValue());
+        }
+        // As a teammate saved it in Windows-1252
+        byte[] settings = "{\"greeting\": \"d\u00e9j\u00e0 vu\"}".getBytes(StandardCharsets.ISO_8859_1);
+        Path settingsPath = folderPath.resolve(SETTINGS_FILE_NAME);
+        Files.write(settingsPath, settings);
+        VirtualFile folder = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folderPath);
+        assertNotNull(folder);
+        var projectServer = registerProjectServer(newProjectServer(getProject(),
+                new LanguageServerFolderReader().read(folder), folderPath, newMockServer()));
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        // A change of another file
+        assertWritten(projectServer, servers.write(projectServer,
+                projectServer.getModel().toBuilder().command("project-server --changed").build()));
+        assertTrue(readString(folderPath.resolve(TEMPLATE_FILE_NAME)).contains("--changed"));
+        assertTrue("the file keeps its bytes", Arrays.equals(settings, Files.readAllBytes(settingsPath)));
+
+        // A change of the file itself, and of another one with it
+        var before = projectServer.getModel();
+        assertEquals(WriteResult.FAILED, servers.write(projectServer, before.toBuilder()
+                .command("project-server --changed --again")
+                .configuration("{\"greeting\": \"hello\"}")
+                .build()));
+        assertTrue("the file keeps its bytes", Arrays.equals(settings, Files.readAllBytes(settingsPath)));
+        assertFalse("nothing else is written", readString(folderPath.resolve(TEMPLATE_FILE_NAME)).contains("--again"));
+        assertSame(before, projectServer.getModel());
+        assertSize(1, failures);
+        assertTrue(failures.get(0), failures.get(0).contains(SETTINGS_FILE_NAME) && failures.get(0).contains("UTF-8"));
+
+        // Nor is it deleted for the IDE, as by Move to IDE, which would keep the text without its characters
+        var failure = servers.remove(projectServer, projectServer.getRevision());
+        assertNotNull(failure);
+        assertTrue(failure.detail(), failure.detail().contains(SETTINGS_FILE_NAME));
+        assertTrue("nothing is deleted", Arrays.equals(settings, Files.readAllBytes(settingsPath)));
+    }
+
+    public void testARemoveOfAFolderWhichAPullRenamedSaysSo() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        Path renamed = folderPath.resolveSibling("renamed-server");
+        // As a pull while the modal Settings dialog holds its load
+        Files.move(folderPath, renamed);
+
+        var failure = servers.remove(projectServer);
+
+        assertNotNull("the language server would come back from the renamed folder", failure);
+        assertEquals(FolderWriteFailure.Kind.RENAMED, failure.kind());
+        assertTrue(failure.detail(), failure.detail().contains("renamed-server"));
+        assertTrue(Files.exists(renamed.resolve(TEMPLATE_FILE_NAME)));
+        assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
+
+        // Which the pull deleted, rather, beside a folder whose template.json isn't in UTF-8
+        try (var files = Files.walk(renamed)) {
+            for (Path path : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(path);
+            }
+        }
+        Path other = Files.createDirectories(folderPath.resolveSibling("other-server"));
+        Files.write(other.resolve(TEMPLATE_FILE_NAME),
+                "{\"id\": \"other\", \"name\": \"d\u00e9j\u00e0 vu\"}".getBytes(StandardCharsets.ISO_8859_1));
+        assertNull(servers.remove(projectServer));
+        assertNull(servers.getServerDefinition(projectServer.getId()));
+    }
+
+    public void testARemoveOfAFolderWhichAPullRenamesAsItStartsSaysSo() throws Exception {
+        var servers = ProjectLanguageServers.getInstance(getProject());
+        var projectServer = registerProjectServer(UUID.randomUUID().toString());
+        assertWritten(projectServer, servers.write(projectServer, projectServer.getModel()));
+        Path folderPath = projectServer.getFolder();
+        String commandName = LanguageServerBundle.message("language.server.project.remove.command",
+                projectServer.getDisplayName());
+        var renamed = new AtomicBoolean();
+        // As a pull outside of the IDE, which the VFS hasn't seen, while a dialog asked to check out a file
+        ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(CommandListener.TOPIC, new CommandListener() {
+                    @Override
+                    public void commandStarted(@NotNull CommandEvent event) {
+                        if (commandName.equals(event.getCommandName()) && !renamed.getAndSet(true)) {
+                            try {
+                                Files.move(folderPath, folderPath.resolveSibling("renamed-server"));
+                            } catch (IOException e) {
+                                throw new UncheckedIOException(e);
+                            }
+                        }
+                    }
+                });
+
+        var failure = servers.remove(projectServer);
+
+        assertTrue(renamed.get());
+        assertNotNull("the language server would come back from the renamed folder", failure);
+        assertEquals(FolderWriteFailure.Kind.RENAMED, failure.kind());
         assertSame("the language server stays", projectServer, servers.getServerDefinition(projectServer.getId()));
     }
 
