@@ -128,10 +128,14 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
             assertOneElement(awaitLanguageServers(file));
             var service = new LSPFormattingOnlyService();
             assertTrue(service.canFormat(file));
-            int asked = matcher.asked.get();
 
-            DumbModeTestUtils.runInDumbModeSynchronously(project, () -> assertFalse(service.canFormat(file)));
-            assertEquals("The matcher must not be asked while the IDE indexes", asked, matcher.asked.get());
+            DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+                matcher.formats = Thread.currentThread();
+                assertFalse(service.canFormat(file));
+                matcher.formats = null;
+            });
+            assertEquals("The format must not ask the matcher while the IDE indexes", 0,
+                    matcher.askedByTheFormat.get());
         } finally {
             registry.removeServerDefinition(project, definition);
         }
@@ -195,7 +199,10 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
      */
     private static final class MatcherWhichNeedsTheIndexes implements DocumentMatcher {
 
-        private final AtomicInteger asked = new AtomicInteger();
+        // The thread which formats, when it does: what else looks for the language servers of the file, as a feature of
+        // its editor in the background, asks the matcher too, also while the IDE indexes
+        private volatile @Nullable Thread formats;
+        private final AtomicInteger askedByTheFormat = new AtomicInteger();
 
         @Override
         public boolean match(@NotNull VirtualFile file, @NotNull Project project) {
@@ -209,7 +216,9 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
 
         @Override
         public @NotNull CompletableFuture<Boolean> matchAsync(@NotNull VirtualFile file, @NotNull Project project) {
-            asked.incrementAndGet();
+            if (Thread.currentThread() == formats) {
+                askedByTheFormat.incrementAndGet();
+            }
             var answer = new CompletableFuture<Boolean>();
             DumbService.getInstance(project).runWhenSmart(() -> answer.complete(false));
             return answer;
