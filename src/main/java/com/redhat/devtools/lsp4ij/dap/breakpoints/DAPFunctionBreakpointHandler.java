@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.FunctionBreakpoint;
 import org.eclipse.lsp4j.debug.SetFunctionBreakpointsArguments;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -180,10 +181,20 @@ public class DAPFunctionBreakpointHandler extends BreakpointHandlerBase<XBreakpo
      */
     @Override
     protected void setBreakpointVerified(@NotNull XBreakpoint<DAPFunctionBreakpointProperties> ijBreakpoint) {
-        Icon icon = ijBreakpoint.getSuspendPolicy() == SuspendPolicy.NONE
+        updateBreakpointPresentation(ijBreakpoint, getVerifiedIcon(ijBreakpoint), null);
+    }
+
+    @Override
+    protected @NotNull Icon getVerifiedIcon(@NotNull XBreakpoint<DAPFunctionBreakpointProperties> ijBreakpoint) {
+        return ijBreakpoint.getSuspendPolicy() == SuspendPolicy.NONE
                 ? AllIcons.Debugger.Db_verified_no_suspend_method_breakpoint
                 : AllIcons.Debugger.Db_verified_method_breakpoint;
-        updateBreakpointPresentation(ijBreakpoint, icon, null);
+    }
+
+    @ApiStatus.Internal
+    @Override
+    protected @Nullable String getHitCondition(@NotNull XBreakpoint<DAPFunctionBreakpointProperties> ijBreakpoint) {
+        return ijBreakpoint.getProperties().getHitCondition();
     }
 
     /**

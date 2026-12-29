@@ -23,9 +23,12 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerUtil;
+import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
+import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
+import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPDataBreakpointProperties;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPDataBreakpointType;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPFunctionBreakpointProperties;
@@ -153,6 +156,26 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
         root.capabilities(update);
 
         assertRequests(root, List.of("setDataBreakpoints [7:count]"), "setDataBreakpoints");
+    }
+
+    public void testAnEventWhichChangesTheSupportOfConditionsShowsTheBreakpointsAndSendsNone() throws Exception {
+        // #2950
+        addFunctionBreakpoint("main").getProperties().setHitCondition("3");
+        var capabilities = functionBreakpoints();
+        capabilities.setSupportsHitConditionalBreakpoints(true);
+        var root = debug(capabilities);
+        var console = DebugSessionConsoleText.keep(session, getTestRootDisposable());
+        assertRequests(root, List.of("setFunctionBreakpoints [main]"), "setFunctionBreakpoints");
+        String message = DAPBundle.message("dap.breakpoints.hit.condition.unsupported");
+        assertFalse(console.get(), console.get().contains(message));
+
+        var update = new Capabilities();
+        update.setSupportsHitConditionalBreakpoints(false);
+        root.capabilities(update);
+
+        PlatformTestUtil.waitWithEventsDispatching(() -> "the console says it: " + console.get(),
+                () -> console.get().contains(message), BOUND_SECONDS);
+        assertRequests(root, List.of("setFunctionBreakpoints [main]"), "setFunctionBreakpoints");
     }
 
     public void testOnlyTheDebugAdapterWhichSentTheEventGetsTheBreakpointsAgain() throws Exception {
@@ -322,9 +345,9 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
         chosenExceptionFilters = settings;
     }
 
-    private void addFunctionBreakpoint(String name) {
+    private XBreakpoint<DAPFunctionBreakpointProperties> addFunctionBreakpoint(String name) {
         var type = XDebuggerUtil.getInstance().findBreakpointType(DAPFunctionBreakpointType.class);
-        WriteAction.run(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
+        return WriteAction.compute(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
                 .addBreakpoint(type, new DAPFunctionBreakpointProperties(name)));
     }
 
@@ -603,7 +626,11 @@ public class DAPClientCapabilitiesEventTest extends HeavyPlatformTestCase {
         public CompletableFuture<SetFunctionBreakpointsResponse> setFunctionBreakpoints(SetFunctionBreakpointsArguments args) {
             requests.add("setFunctionBreakpoints " + Arrays.stream(args.getBreakpoints()).map(FunctionBreakpoint::getName).toList());
             var response = new SetFunctionBreakpointsResponse();
-            response.setBreakpoints(new Breakpoint[0]);
+            response.setBreakpoints(Arrays.stream(args.getBreakpoints()).map(sent -> {
+                var bound = new Breakpoint();
+                bound.setVerified(true);
+                return bound;
+            }).toArray(Breakpoint[]::new));
             return CompletableFuture.completedFuture(response);
         }
 

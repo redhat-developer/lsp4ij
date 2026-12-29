@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.breakpoints;
 
+import com.intellij.execution.ui.ConsoleViewContentType;
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
@@ -18,18 +20,24 @@ import com.intellij.openapi.util.Key;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebugSessionListener;
+import com.intellij.xdebugger.XExpression;
 import com.intellij.xdebugger.XSourcePosition;
+import com.intellij.xdebugger.breakpoints.SuspendPolicy;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XBreakpointHandler;
 import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.Breakpoint;
 import org.eclipse.lsp4j.debug.Capabilities;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +47,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -78,6 +87,10 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
     private final Map<IDebugProtocolServer, Supplier<Capabilities>> capabilities = Collections.synchronizedMap(new IdentityHashMap<>());
     // The sessions which report each breakpoint as bound: in a session tree only one session can bind it
     private final Map<B, Set<Object>> verifiedBy = new ConcurrentHashMap<>();
+    // The breakpoints whose condition the debug console said to be unsupported
+    private final Set<B> conditionsUnsupported = ConcurrentHashMap.newKeySet();
+    // The message about its condition which each breakpoint shows now, if any
+    private final Map<B, String> conditionMessages = new ConcurrentHashMap<>();
     // The id which each session gave each breakpoint: each session of a tree numbers its breakpoints itself, as
     // vscode-js-debug does, so a breakpoint has an id per session, and two breakpoints can have the same id in two
     // sessions
@@ -336,6 +349,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
             return false;
         }
         verifiedBy.remove(breakpoint);
+        conditionMessages.remove(breakpoint);
         breakpointIds.remove(breakpoint);
         breakpointLines.remove(breakpoint);
         updateDeprecatedBreakpointId(breakpoint, null);
@@ -347,6 +361,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
         debugProtocolServers.clear();
         capabilities.clear();
         verifiedBy.clear();
+        conditionsUnsupported.clear();
+        conditionMessages.clear();
         breakpointIds.keySet().forEach(breakpoint -> breakpoint.putUserData(DAP_BREAKPOINT_ID, null));
         breakpointIds.clear();
         breakpointLines.clear();
@@ -436,7 +452,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
                 sessions.remove(session);
             }
             if (!sessions.isEmpty()) {
-                decide(ijBreakpoint, sessions, () -> setBreakpointVerified(ijBreakpoint));
+                decideBound(ijBreakpoint, sessions, false);
             } else {
                 decide(ijBreakpoint, sessions, () -> setBreakpointInvalid(ijBreakpoint, breakpoint.getMessage()));
             }
@@ -448,7 +464,8 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * Shows the given breakpoint as verified in the session.
      * <p>
      * The session shows a line breakpoint. Handlers of other breakpoints override this method and show the
-     * breakpoint with {@link #updateBreakpointPresentation}.
+     * breakpoint with {@link #updateBreakpointPresentation}, and override {@link #getVerifiedIcon} too, as a breakpoint
+     * whose condition the DAP server may ignore is shown with that icon and a message, without this method.
      * <p>
      * It is called without a lock of this handler, on any thread, as the EDT, or one for which IntelliJ holds its lock
      * of the breakpoints: it must not wait for another thread.
@@ -460,6 +477,136 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
             debugSession.setBreakpointVerified(lineBreakpoint);
             refreshTooltip(ijBreakpoint);
         }
+    }
+
+    /**
+     * Decides that the session shows the given breakpoint, which the given sessions report as bound, as verified, with
+     * a message if one of them may ignore its condition or its hit condition (#2950). To call under the lock of the
+     * set.
+     *
+     * @param ijBreakpoint  the IJ breakpoint.
+     * @param sessions      the sessions which report the breakpoint as bound, of {@link #verifiedBy}.
+     * @param onlyIfChanged true to show the breakpoint only if that message changes, as for one which is bound already.
+     */
+    private void decideBound(@NotNull B ijBreakpoint, @NotNull Set<Object> sessions, boolean onlyIfChanged) {
+        decide(ijBreakpoint, sessions, () -> {
+            // Here, without the lock of the answers: IntelliJ takes its lock of the breakpoint to give the condition,
+            // for which a thread which is interrupted or cancelled doesn't wait (#2917)
+            String message = getUnsupportedConditionMessage(ijBreakpoint, sessions);
+            String before = message != null ? conditionMessages.put(ijBreakpoint, message)
+                    : conditionMessages.remove(ijBreakpoint);
+            if (onlyIfChanged && Objects.equals(before, message)) {
+                return;
+            }
+            if (message == null) {
+                setBreakpointVerified(ijBreakpoint);
+                return;
+            }
+            // The program stops at it, maybe at each hit
+            updateBreakpointPresentation(ijBreakpoint, getVerifiedIcon(ijBreakpoint), message);
+            if (conditionsUnsupported.add(ijBreakpoint)) {
+                // Once, as the message is only in the tooltip of the breakpoint
+                printWarning(DAPBundle.message("dap.breakpoints.condition.console", getText(ijBreakpoint), message));
+            }
+        });
+    }
+
+    /**
+     * Prints the given message in the debug console.
+     */
+    @VisibleForTesting
+    void printWarning(@NotNull String message) {
+        if (debugSession.getDebugProcess() instanceof DAPDebugProcess debugProcess) {
+            debugProcess.print(message, ConsoleViewContentType.LOG_WARNING_OUTPUT);
+        }
+    }
+
+    /**
+     * Shows again the breakpoints which the given DAP server bound, as it announced, or no longer announces, that it
+     * supports their conditions, with a 'capabilities' event (#2950). Nothing is sent. To call without a lock.
+     *
+     * @param debugProtocolServer the DAP server.
+     */
+    @ApiStatus.Internal
+    public void showConditionSupport(@NotNull IDebugProtocolServer debugProtocolServer) {
+        verifiedBy.forEach((ijBreakpoint, sessions) -> {
+            synchronized (sessions) {
+                if (sessions.contains(debugProtocolServer)) {
+                    decideBound(ijBreakpoint, sessions, true);
+                }
+            }
+        });
+        showUpdates();
+    }
+
+    /**
+     * Returns the text which names the given breakpoint: the file and the line of a line breakpoint, without its type,
+     * which can need a read action, and what the type of another breakpoint shows.
+     */
+    @SuppressWarnings("unchecked")
+    private @NotNull String getText(@NotNull B ijBreakpoint) {
+        return ijBreakpoint instanceof XLineBreakpoint<?> lineBreakpoint
+                ? lineBreakpoint.getShortFilePath() + ":" + (lineBreakpoint.getLine() + 1)
+                : ((XBreakpointType<B, ?>) ijBreakpoint.getType()).getShortText(ijBreakpoint);
+    }
+
+    /**
+     * Returns the message which says that one of the given sessions may ignore the condition or the hit condition of
+     * the given breakpoint, as its DAP server doesn't announce that it supports them, or null if none may. A DAP server
+     * whose capabilities are unknown, as after the end of the debug session, counts as one which supports them.
+     *
+     * @param ijBreakpoint the IJ breakpoint.
+     * @param sessions     the sessions which report the breakpoint as bound, of {@link #verifiedBy}.
+     * @return the message, or null.
+     */
+    private @Nullable String getUnsupportedConditionMessage(@NotNull B ijBreakpoint, @NotNull Set<Object> sessions) {
+        XExpression expression = ijBreakpoint.getConditionExpression();
+        boolean hasCondition = expression != null && StringUtils.isNotBlank(expression.getExpression());
+        boolean hasHitCondition = StringUtils.isNotBlank(getHitCondition(ijBreakpoint));
+        if (!hasCondition && !hasHitCondition) {
+            return null;
+        }
+        List<Capabilities> bound = sessions.stream()
+                .filter(IDebugProtocolServer.class::isInstance)
+                .map(session -> capabilities.get((IDebugProtocolServer) session))
+                .filter(Objects::nonNull)
+                .map(Supplier::get)
+                .toList();
+        boolean condition = hasCondition && bound.stream()
+                .anyMatch(server -> !Boolean.TRUE.equals(server.getSupportsConditionalBreakpoints()));
+        boolean hitCondition = hasHitCondition && bound.stream()
+                .anyMatch(server -> !Boolean.TRUE.equals(server.getSupportsHitConditionalBreakpoints()));
+        if (condition && hitCondition) {
+            return DAPBundle.message("dap.breakpoints.conditions.unsupported");
+        }
+        return condition ? DAPBundle.message("dap.breakpoints.condition.unsupported")
+                : hitCondition ? DAPBundle.message("dap.breakpoints.hit.condition.unsupported") : null;
+    }
+
+    /**
+     * Returns the hit condition of the given breakpoint, which is sent to the DAP server, or null if it has none. None
+     * by default.
+     *
+     * @param ijBreakpoint the IJ breakpoint.
+     * @return the hit condition, or null.
+     */
+    @ApiStatus.Internal
+    protected @Nullable String getHitCondition(@NotNull B ijBreakpoint) {
+        return null;
+    }
+
+    /**
+     * Returns the icon of the given breakpoint once the DAP server bound it: the one of a line breakpoint by default.
+     * Handlers of other breakpoints which show their own icon in {@link #setBreakpointVerified} return it here too, for
+     * a breakpoint which is shown with a message, as when the DAP server may ignore its condition.
+     *
+     * @param ijBreakpoint the IJ breakpoint.
+     * @return the icon.
+     */
+    protected @NotNull Icon getVerifiedIcon(@NotNull B ijBreakpoint) {
+        // As XDebugSession.setBreakpointVerified
+        return ijBreakpoint.getSuspendPolicy() == SuspendPolicy.NONE
+                ? AllIcons.Debugger.Db_verified_no_suspend_breakpoint : AllIcons.Debugger.Db_verified_breakpoint;
     }
 
     /**
@@ -514,8 +661,12 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
         for (var entry : verifiedBy.entrySet()) {
             Set<Object> sessions = entry.getValue();
             synchronized (sessions) {
-                if (sessions.remove(debugProtocolServer) && sessions.isEmpty()) {
-                    B ijBreakpoint = entry.getKey();
+                B ijBreakpoint = entry.getKey();
+                boolean removed = sessions.remove(debugProtocolServer);
+                if (removed && !sessions.isEmpty()) {
+                    // The other sessions may support its condition
+                    decideBound(ijBreakpoint, sessions, true);
+                } else if (removed && sessions.isEmpty()) {
                     decide(ijBreakpoint, sessions, () -> setBreakpointInvalid(ijBreakpoint,
                             DAPBundle.message("dap.breakpoints.session.ended")));
                 }

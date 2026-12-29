@@ -891,7 +891,12 @@ Conditional breakpoints are also supported. Here is an example of a conditional 
 
 A breakpoint also has a `Hit condition`, in the `Breakpoints` dialog (`Run | View Breakpoints...`), which the DAP server
 reads, such as `3` or `>= 3`, to stop only at some hits of the breakpoint. It is sent to the DAP server with the
-breakpoint; a DAP server which doesn't support hit conditions (`supportsHitConditionalBreakpoints`) ignores it.
+breakpoint.
+
+A DAP server which doesn't announce that it supports conditions (`supportsConditionalBreakpoints`) or hit conditions
+(`supportsHitConditionalBreakpoints`), as netcoredbg for hit conditions, may ignore them and stop at each hit. The
+tooltip of a breakpoint which has one then says so while the session runs, and so does the `Console`, once per
+breakpoint (since LSP4IJ 0.31.3). This goes for function and data breakpoints too.
 
 ### Logpoint
 

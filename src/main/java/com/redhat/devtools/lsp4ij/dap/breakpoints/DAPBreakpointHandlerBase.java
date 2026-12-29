@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.*;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -143,7 +144,9 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
      * @param breakpoint the IntelliJ breakpoint.
      * @return the hit condition of a DAP breakpoint, and null if it has none.
      */
-    private static @Nullable String getHitCondition(@NotNull XBreakpoint<?> breakpoint) {
+    @ApiStatus.Internal
+    @Override
+    protected @Nullable String getHitCondition(@NotNull B breakpoint) {
         if (breakpoint.getProperties() instanceof DAPBreakpointProperties properties
                 && StringUtils.isNotBlank(properties.getHitCondition())) {
             return properties.getHitCondition();
