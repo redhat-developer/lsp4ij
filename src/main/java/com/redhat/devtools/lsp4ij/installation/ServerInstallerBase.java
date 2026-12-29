@@ -895,11 +895,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             return;
         }
         try {
-            // Unless a start in another project, which shares this installer, reset it while the check ran: it checks
-            // in its project then
-            if (checkServerInstalled(new EmptyProgressIndicator()) && declined == notNow) {
-                // Not in another project, which asked for the installation last, and may set no version: it would ask
-                setProjectOfNextCheck(project);
+            if (checkServerInstalled(new EmptyProgressIndicator()) && selectProjectOfNextCheck(project, notNow)) {
                 checkAgainAfterChange(this, true);
             }
         } catch (ProcessCanceledException e) {
@@ -911,6 +907,23 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
+     * Has the next installation check in the given project, rather than in another one which asked for the installation
+     * last, and may set no version, so that it would ask. Not if a start in another project, which shares this
+     * installer, reset it since the given Not now: the next installation is the one of that project then. The reset
+     * takes the monitor too, and that start selects its project after it, so that its selection comes last.
+     *
+     * @return true if the next installation checks in the given project.
+     */
+    private synchronized boolean selectProjectOfNextCheck(@NotNull Project project,
+                                                          @NotNull ServerNotInstalledException notNow) {
+        if (declined != notNow) {
+            return false;
+        }
+        setProjectOfNextCheck(project);
+        return true;
+    }
+
+    /**
      * Returns the project for which this installer checks whether the server is installed, or null for none.
      */
     protected @Nullable Project getProjectOfCheck() {
@@ -918,7 +931,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
     }
 
     /**
-     * Has the next installation check in the given project, for an installer which the projects share.
+     * Has the next installation check in the given project, for an installer which the projects share. Called with the
+     * monitor of this installer.
      */
     protected void setProjectOfNextCheck(@NotNull Project project) {
     }
