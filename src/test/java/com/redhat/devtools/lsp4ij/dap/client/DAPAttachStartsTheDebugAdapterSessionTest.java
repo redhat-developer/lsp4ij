@@ -20,6 +20,7 @@ import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterProcessEnd;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
@@ -53,6 +54,11 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
         try {
             if (session != null && !session.isStopped()) {
                 session.stop();
+            }
+            if (session != null) {
+                var process = session.getDebugProcess().getProcessHandler();
+                PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
             }
         } finally {
             super.tearDown();

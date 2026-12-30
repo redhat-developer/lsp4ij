@@ -21,6 +21,7 @@ import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterProcessEnd;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
@@ -73,6 +74,11 @@ public class DAPUnresolvedParametersSessionTest extends HeavyPlatformTestCase {
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     () -> isConnectionClosed(), BOUND_SECONDS);
+            if (debugSession != null) {
+                var process = debugSession.getDebugProcess().getProcessHandler();
+                PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
+            }
         } finally {
             super.tearDown();
         }

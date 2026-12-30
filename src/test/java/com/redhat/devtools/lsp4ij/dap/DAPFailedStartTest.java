@@ -10,12 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap;
 
+import com.intellij.execution.ExecutionException;
 import com.intellij.execution.ExecutionListener;
 import com.intellij.execution.ExecutionManager;
 import com.intellij.execution.RunManager;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.configurations.RunConfigurationOptions;
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.process.ProcessHandler;
 import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.execution.ui.RunContentManager;
@@ -70,6 +72,8 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
 
     private final List<Throwable> notStartedCauses = new CopyOnWriteArrayList<>();
     private final AtomicReference<XDebugSession> session = new AtomicReference<>();
+    // The process of each debug adapter which a run started, also of a run which failed
+    private final List<ProcessHandler> processes = new CopyOnWriteArrayList<>();
     private @Nullable String ignoreHeadless;
     private @Nullable FailingDebugAdapter debugAdapter;
     private @Nullable Path dir;
@@ -99,15 +103,13 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
         try {
             var debugSession = session.get();
             if (debugSession != null) {
-                var handler = debugSession.getDebugProcess().getProcessHandler();
                 if (!debugSession.isStopped()) {
                     debugSession.stop();
                 }
                 PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                         DAPFailedStartTest::isConnectionClosed, BOUND_SECONDS);
-                PlatformTestUtil.waitWithEventsDispatching("the debug adapter process terminates",
-                        handler::isProcessTerminated, BOUND_SECONDS);
             }
+            waitForTheEndOfTheProcesses();
             var breakpointManager = XDebuggerManager.getInstance(getProject()).getBreakpointManager();
             WriteAction.run(() -> {
                 for (var breakpoint : breakpointManager.getAllBreakpoints()) {
@@ -187,6 +189,7 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the start fails", () -> !notStartedCauses.isEmpty(), BOUND_SECONDS);
         PlatformTestUtil.waitWithEventsDispatching("the process of the debug adapter which the failed start started ends",
                 () -> childProcesses().stream().noneMatch(pid -> !before.contains(pid)), BOUND_SECONDS);
+        waitForTheEndOfTheProcesses();
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         assertEquals("no debug session stays", 0, XDebuggerManager.getInstance(getProject()).getDebugSessions().length);
         assertEquals("no tab stays, as the one of the installer which says that the session initializes", List.of(),
@@ -202,6 +205,16 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
         // Before the end of the test, which stops it, as a stop while it still starts may leave its process (#2509)
         PlatformTestUtil.waitWithEventsDispatching("the next debug session connects to its debug adapter",
                 () -> !isConnectionClosed(), BOUND_SECONDS);
+    }
+
+    /**
+     * Waits until the end of each process is told to all its listeners, before which the project can't be disposed, see
+     * {@link DebugAdapterProcessEnd}. The end of one whose run failed before IntelliJ listened to it is told to none.
+     */
+    private void waitForTheEndOfTheProcesses() {
+        PlatformTestUtil.waitWithEventsDispatching("the end of each debug adapter's process is notified",
+                () -> processes.stream().allMatch(process -> !process.isStartNotified()
+                        || DebugAdapterProcessEnd.isNotified(process)), BOUND_SECONDS);
     }
 
     /**
@@ -277,7 +290,7 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
     /**
      * A debug adapter, {@link SilentDebugAdapter}, whose debug sessions fail with {@link #failure}, if set.
      */
-    private static final class FailingDebugAdapter extends UserDefinedDebugAdapterServerDefinition {
+    private final class FailingDebugAdapter extends UserDefinedDebugAdapterServerDefinition {
 
         private volatile @Nullable Failure failure;
 
@@ -301,6 +314,13 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
                 public DebugAdapterDescriptor createDebugAdapterDescriptor(@NotNull RunConfigurationOptions options,
                                                                            @NotNull ExecutionEnvironment environment) {
                     return new UserDefinedDebugAdapterDescriptor(options, environment, adapter) {
+                        @Override
+                        public ProcessHandler startServer(@NotNull DebugMode debugMode) throws ExecutionException {
+                            var process = super.startServer(debugMode);
+                            processes.add(process);
+                            return process;
+                        }
+
                         @Override
                         public @NotNull DAPBreakpointHandlerBase<?> createBreakpointHandler(@NotNull XDebugSession session,
                                                                                            Project project) {
