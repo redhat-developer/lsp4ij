@@ -34,6 +34,7 @@ public class UserDefinedClientFeatures extends LSPClientFeatures {
         setCompletionFeature(new UserDefinedCompletionFeature());
         setFormattingFeature(new UserDefinedFormattingFeature());
         setHoverFeature(new UserDefinedHoverFeature());
+        setSignatureHelpFeature(new UserDefinedSignatureHelpFeature());
         setReferencesFeature(new UserDefinedReferencesFeature());
         setWorkspaceSymbolFeature(new UserDefinedWorkspaceSymbolFeature());
         setBreadcrumbsFeature(new UserDefinedBreadcrumbsFeature());

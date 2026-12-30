@@ -581,8 +581,14 @@ public class LanguageServiceAccessor implements Disposable {
         var matched = mappings.getMatched();
         var instanceFilter = filter.and(instancesOf(file));
         for (var startedServer : startedServers) {
-            if (isMatchingStartedServer(file, startedServer, matched, instanceFilter)) {
-                return true;
+            try {
+                if (isMatchingStartedServer(file, startedServer, matched, instanceFilter)) {
+                    return true;
+                }
+            } catch (IndexNotReadyException e) {
+                // Its plugin asks an index: it doesn't keep the other language servers of the file from matching
+                LOGGER.debug("The language server '{}' needs the indexes to tell whether it serves {}",
+                        startedServer.getServerDefinition().getId(), file.getName());
             }
         }
         return false;

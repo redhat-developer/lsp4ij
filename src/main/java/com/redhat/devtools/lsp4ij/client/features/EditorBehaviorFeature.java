@@ -11,6 +11,7 @@
 
 package com.redhat.devtools.lsp4ij.client.features;
 
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.ModificationTracker;
@@ -243,8 +244,15 @@ public class EditorBehaviorFeature {
         // before the language servers are, see FlagValue. The count of the project's language servers is read first,
         // before the language servers of the file are looked for
         TrackerCount languageServersCount = TrackerCount.of(languageServiceAccessor::getModificationCount);
-        List<TrackerCount> trackerCounts = Stream.concat(Stream.of(languageServersCount),
+        // A flag computed while the IDE indexes is computed again once it has: a plugin which needs the indexes to tell
+        // whether its language server is for the file counts as one which isn't until then, see hasAny
+        DumbService dumbService = DumbService.getInstance(project);
+        Stream<TrackerCount> indexingCount = dumbService.isDumb()
+                ? Stream.of(TrackerCount.of(dumbService.getModificationTracker()))
+                : Stream.empty();
+        List<TrackerCount> trackerCounts = Stream.of(Stream.of(languageServersCount), indexingCount,
                         languageServiceAccessor.getModificationTrackers(file).stream().map(TrackerCount::of))
+                .flatMap(counts -> counts)
                 .toList();
         boolean value = languageServiceAccessor.hasAny(
                 file,

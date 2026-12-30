@@ -7,7 +7,11 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.client.features;
 
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.DumbModeTestUtils;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -68,17 +72,59 @@ public class EditorBehaviorFeatureTest extends LSPCodeInsightFixtureTestCase {
                 });
             }
         };
-        LanguageServersRegistry.getInstance().addServerDefinition(myFixture.getProject(), serverDefinition,
-                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.ts"), "typescript")));
-        PsiFile file = myFixture.configureByText("test.ts", "function foo() {}");
-        LanguageServiceAccessor.getInstance(file.getProject())
-                .getLanguageServers(file, null, null)
-                .get(30, TimeUnit.SECONDS);
+        PsiFile file = openAFileOfTheLanguageServer();
 
         // Computes the flag from the language server, unless a computation of the editor already did
         EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file);
 
         assertTrue("The flag must be computed again once it has changed while it was computed",
                 EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
+    }
+
+    /**
+     * A plugin which needs the indexes to tell its flag: a flag computed while the IDE indexes isn't kept after it, and
+     * one which was computed before stays.
+     */
+    public void testAFlagComputedWhileTheIdeIndexesIsComputedAgainOnceItHas() throws Exception {
+        serverDefinition = new MockLanguageServerDefinition("editor-behavior-server", false) {
+            @Override
+            public @NotNull LSPClientFeatures createClientFeatures() {
+                var clientFeatures = new LSPClientFeatures();
+                return clientFeatures.setEditorBehaviorFeature(new EditorBehaviorFeature(clientFeatures) {
+                    @Override
+                    public boolean isEnableSemanticTokensFileViewProvider(@NotNull PsiFile file) {
+                        if (DumbService.isDumb(file.getProject())) {
+                            throw IndexNotReadyException.create();
+                        }
+                        return true;
+                    }
+                });
+            }
+        };
+        PsiFile file = openAFileOfTheLanguageServer();
+        assertTrue(EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
+
+        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), () -> {
+            assertTrue("the flag which was computed before the indexing",
+                    EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
+
+            // As a change of the configuration of a language server
+            LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers()
+                    .forEach(LanguageServerWrapper::incrementModificationCount);
+            assertFalse(EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
+        });
+
+        assertTrue("the flag must be computed again after the indexing",
+                EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
+    }
+
+    private @NotNull PsiFile openAFileOfTheLanguageServer() throws Exception {
+        LanguageServersRegistry.getInstance().addServerDefinition(myFixture.getProject(), serverDefinition,
+                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.ts"), "typescript")));
+        PsiFile file = myFixture.configureByText("test.ts", "function foo() {}");
+        LanguageServiceAccessor.getInstance(file.getProject())
+                .getLanguageServers(file, null, null)
+                .get(30, TimeUnit.SECONDS);
+        return file;
     }
 }

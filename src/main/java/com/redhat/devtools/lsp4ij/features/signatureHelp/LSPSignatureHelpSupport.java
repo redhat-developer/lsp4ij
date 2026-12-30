@@ -10,9 +10,12 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.signatureHelp;
 
+import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.LanguageServersWhileIndexing;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.eclipse.lsp4j.SignatureHelp;
@@ -47,8 +50,15 @@ public class LSPSignatureHelpSupport extends AbstractLSPDocumentFeatureSupport<S
                                                                               @NotNull SignatureHelpParams params,
                                                                               @NotNull CancellationSupport cancellationSupport) {
 
+        boolean whileIndexing = DumbService.isDumb(file.getProject());
+        if (whileIndexing && !canAskNow(file)) {
+            // Also when the plugin of a language server needs the indexes to match the file, which would wait for them
+            return CompletableFuture.completedFuture(null);
+        }
         return getLanguageServers(file,
-                f -> f.getSignatureHelpFeature().isEnabled(file),
+                f -> whileIndexing
+                        ? LanguageServersWhileIndexing.isAsked(f, file, cf -> isEnabledWhileIndexing(cf, file))
+                        : f.getSignatureHelpFeature().isEnabled(file),
                 f -> f.getSignatureHelpFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
@@ -61,6 +71,23 @@ public class LSPSignatureHelpSupport extends AbstractLSPDocumentFeatureSupport<S
                     LanguageServerItem languageServer = languageServers.get(0);
                     return getSignatureHelpFor(params, file, languageServer, cancellationSupport);
                 });
+    }
+
+    /**
+     * Returns true if a language server of the given file can be asked for its signature help now: while the IDE
+     * indexes, only one which runs already and needs no index is.
+     *
+     * @param file the file.
+     * @return true if a language server of the given file can be asked for its signature help now.
+     */
+    static boolean canAskNow(@NotNull PsiFile file) {
+        return !DumbService.isDumb(file.getProject())
+                || LanguageServersWhileIndexing.hasAny(file, f -> isEnabledWhileIndexing(f, file));
+    }
+
+    private static boolean isEnabledWhileIndexing(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file) {
+        var signatureHelpFeature = clientFeatures.getSignatureHelpFeature();
+        return signatureHelpFeature.isEnabledWhileIndexing(file) && signatureHelpFeature.isEnabled(file);
     }
 
     private static CompletableFuture<SignatureHelp> getSignatureHelpFor(@NotNull SignatureHelpParams params,

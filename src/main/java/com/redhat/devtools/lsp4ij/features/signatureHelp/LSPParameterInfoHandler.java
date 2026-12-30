@@ -18,6 +18,7 @@ import com.intellij.codeInsight.hint.ParameterInfoControllerBase;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.lang.parameterInfo.*;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.util.TextRange;
@@ -49,7 +50,8 @@ import static com.redhat.devtools.lsp4ij.internal.adapters.NoActiveParameterType
  *
  * @see <a href="https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_signatureHelp">LSP signature help</a>
  */
-public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatureHelperPsiElement, SignatureInformation> {
+public class LSPParameterInfoHandler
+        implements ParameterInfoHandler<LSPSignatureHelperPsiElement, SignatureInformation>, DumbAware {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPParameterInfoHandler.class);
 
@@ -57,7 +59,7 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
 
     @Override
     public @Nullable LSPSignatureHelperPsiElement findElementForParameterInfo(@NotNull CreateParameterInfoContext context) {
-        return toLSPSignatureHelperPsiElement(context);
+        return LSPSignatureHelpSupport.canAskNow(context.getFile()) ? toLSPSignatureHelperPsiElement(context) : null;
     }
 
     @Override
@@ -87,6 +89,10 @@ public class LSPParameterInfoHandler implements ParameterInfoHandler<LSPSignatur
 
     @Override
     public @Nullable LSPSignatureHelperPsiElement findElementForUpdatingParameterInfo(@NotNull UpdateParameterInfoContext context) {
+        if (!LSPSignatureHelpSupport.canAskNow(context.getFile())) {
+            // The IDE indexes since the popup was shown
+            return null;
+        }
         PsiElement psiElement = context.getParameterOwner();
         if (psiElement == null || psiElement.getContainingFile() != context.getFile() || !(psiElement instanceof LSPSignatureHelperPsiElement psiSignatureHelperElement)) {
             // Should never occur...

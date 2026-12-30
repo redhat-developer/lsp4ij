@@ -30,6 +30,28 @@ public class LSPSignatureHelpFeature extends AbstractLSPDocumentFeature {
     }
 
     /**
+     * Returns true if the language server is also asked for its signature help while the IDE indexes, and false
+     * otherwise.
+     * <p>
+     * As for {@link LSPHoverFeature#isEnabledWhileIndexing(PsiFile)}, only a language server which runs already is
+     * asked then. Return true for a language server which answers by itself. One which asks the IDE for its answer, as
+     * for the classes of the project, needs the indexes, and must wait for them. {@link #isEnabled(PsiFile)}, which
+     * must be true too, must need no index either.
+     * <p>
+     * No language server of the file is asked while the plugin of one of them needs the indexes to tell whether its
+     * language server is for the file, with a {@link com.redhat.devtools.lsp4ij.DocumentMatcher}.
+     *
+     * @param file the file.
+     * @return true if the language server is also asked for its signature help while the IDE indexes, and false
+     * otherwise.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        return false;
+    }
+
+    /**
      * Returns true if the file associated with a language server can support signatureHelp and false otherwise.
      *
      * @param file the file.
