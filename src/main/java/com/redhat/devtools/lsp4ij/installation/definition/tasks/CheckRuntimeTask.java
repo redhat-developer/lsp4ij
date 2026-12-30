@@ -578,10 +578,11 @@ public class CheckRuntimeTask extends InstallerTask {
                          @NotNull Supplier<@Nullable Runnable> whenSet,
                          @NotNull Project project,
                          @Nullable ServerInstallerBase asker) {
+        // Before the check, as it runs the version manager for each server: a version set meanwhile stays
+        var before = findLanguageServers(fix, project);
         switch (setsNoVersion(program, project, fix.environment())) {
             case YES -> {
                 var next = new AtomicReference<@Nullable Runnable>();
-                var before = findLanguageServers(fix, project);
                 if (setVersion(fix, runtimeName, () -> {
                     next.set(whenSet.get());
                     return next.get();
