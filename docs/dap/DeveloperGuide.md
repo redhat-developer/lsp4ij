@@ -532,7 +532,8 @@ configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
   `DAPRunConfigurationOptions`, `getEnvData` of `DAPRunConfiguration`, and `getCommandLine` of
   `DAPRunConfigurationOptions`. Only a user-defined DAP server gives them all: with the DAP server of a plugin, only the
   mappings and the name come from it, and the command, the URL and the environment variables are empty, and the wait is
-  `TIMEOUT` with no timeout. They are deprecated since 0.31.0: the values belong to the DAP server, which
+  `TIMEOUT` with no timeout. They give what a run uses. LSP4IJ 0.31.0 to 0.31.2 deprecated them, and 0.31.3 no longer
+  does, as nothing replaces them (#2989). The DAP server alone, without what the configuration overrides, is what
   `getDebugAdapterServer()` of `DAPRunConfigurationOptions` returns: the one of `getServerId()`, and in another IDE,
   where a user-defined DAP server has another id, or in this IDE once it was removed, the one which stands in for it,
   as for a shared configuration (see [Shared run configurations](./UserGuide.md#shared-run-configurations)).
@@ -596,7 +597,7 @@ configurations, as a preset of its own, or a subclass of `DAPRunConfiguration`:
 * `DAPSettingsEditor`, which `DebugAdapterDescriptorFactory.getConfigurationEditor` returns, keeps its class and its
   constructor, and is deprecated since 0.31.1 (see
   [The editor of a run configuration](#the-editor-of-a-run-configuration)). It edits the configuration on one page, and writes only what the configuration stores, never what the
-  deprecated getters take from the DAP server, so it keeps the values which a preset sets. The constructor of
+  getters take from the DAP server, so it keeps the values which a preset sets. The constructor of
   `DebugAdapterServerPanel` which takes `showFactoryCombo` is deprecated since 0.31.0, and ignores it, and so is its
   `updateSelectedTab(String)`, which does nothing: the editor of a run configuration no longer uses this panel, which
   has no drop-down of the DAP servers any more. Its `Configuration` tab is one form for both debug modes, which shows
