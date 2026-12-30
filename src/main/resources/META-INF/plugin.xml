@@ -35,6 +35,7 @@
       <li>Added a template for PHP, <code>PHP Language Server (php-lsp)</code>, whose installer downloads php-lsp. It needs no PHP installation (#2966)</li>
       <li>The Chinese UI is complete again: texts which showed in English have a first version made by machine translation, and some older Chinese texts are corrected. Everyone who is fluent in Chinese is invited to look them over (#2933)</li>
       <li>Debugging (DAP): a Python program which starts other Python processes, as with <code>subprocess</code> or <code>multiprocessing</code>, no longer hangs with debugpy, and a breakpoint in such a process stops it. A session which a debug adapter starts sends <code>attach</code> when the debug adapter asks for it, rather than always the request of the first session, and connects to the address which the debug adapter names (#2947)</li>
+      <li>Once an action such as <code>Set Ruby 4.0.9 for This Project</code> sets a version of a runtime with mise or asdf, a language server which runs already is restarted, if it is in that version, so that it uses the same runtime as the debug adapter. Otherwise it keeps running as before, and a notification says so. The older <code>Cannot start server</code> of a language server which isn't installed goes (#2973)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 

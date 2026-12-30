@@ -883,16 +883,18 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      * see {@link #checkAgainIfAsking()}, and while the check runs. After Not now, the check runs without a question,
      * and the installation ends as installed, so that a language server starts, only if it passes now. Not on the EDT,
      * as it runs the check.
+     *
+     * @return true if the installation is checked again, and false if it is the one of another project.
      */
     @ApiStatus.Internal
-    public void checkAgainAfterVersionSet(@NotNull Project project) {
+    public boolean checkAgainAfterVersionSet(@NotNull Project project) {
         if (getProjectOfCheck() != project) {
-            return;
+            return false;
         }
         settingsChanges.incrementAndGet();
         var notNow = declined;
         if (checkAgainIfAsking() || notNow == null || !isQuestionWanted()) {
-            return;
+            return true;
         }
         try {
             if (checkServerInstalled(new EmptyProgressIndicator()) && selectProjectOfNextCheck(project, notNow)) {
@@ -904,6 +906,7 @@ public abstract class ServerInstallerBase implements ServerInstaller {
             // Still not installed, as the user knows, who answered Not now
             LOGGER.info("The check of the installation failed once a version of its runtime was set", e);
         }
+        return true;
     }
 
     /**
