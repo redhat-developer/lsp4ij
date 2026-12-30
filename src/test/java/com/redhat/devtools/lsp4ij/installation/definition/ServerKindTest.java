@@ -30,7 +30,8 @@ public class ServerKindTest extends BasePlatformTestCase {
     public void testANameWhichSaysTheKindStaysAsItIs() {
         assertEquals("PHP Language Server (php-lsp)",
                 ServerKind.LANGUAGE_SERVER.describe("PHP Language Server (php-lsp)", null));
-        assertEquals("Astro language server (api)", ServerKind.LANGUAGE_SERVER.describe("Astro language server", "api"));
+        assertEquals("Astro language server (api)",
+                ServerKind.LANGUAGE_SERVER.describe("Astro language server", "api"));
         assertEquals("My Debug Adapter", ServerKind.DEBUG_ADAPTER.describe("My Debug Adapter", null));
         // The other kind isn't the one of the server
         assertEquals("Debug Adapter Tools (language server)",
@@ -47,7 +48,8 @@ public class ServerKindTest extends BasePlatformTestCase {
     public void testAnInstallerNamesItsServerWithTheKindWhichItWasLoadedFor() {
         String json = "{\"name\": \"Ruby Debug\"}";
         var registry = ServerInstallerManager.getInstance();
-        assertEquals("Ruby Debug (debug adapter)", registry.loadInstaller(json, ServerKind.DEBUG_ADAPTER).getNameWithKind());
+        assertEquals("Ruby Debug (debug adapter)",
+                registry.loadInstaller(json, ServerKind.DEBUG_ADAPTER).getNameWithKind());
         assertEquals("Ruby Debug", registry.loadInstaller(json).getNameWithKind());
     }
 }

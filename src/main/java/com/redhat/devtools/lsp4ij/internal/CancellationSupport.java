@@ -282,7 +282,9 @@ public class CancellationSupport implements CancelChecker {
                 }
                 case in_log -> {
                     // As a warning: IntelliJ shows an error in the log as an IDE error
-                    LOGGER.warn("Cannot start '" + getLanguageServerName(languageServer) + "'", error);
+                    String label = languageServer.getInstanceLabel();
+                    LOGGER.warn("Cannot start language server '" + languageServer.getServerDefinition().getDisplayName()
+                            + (label != null ? " (" + label + ")" : "") + "'", error);
                     return null;
                 }
                 default -> {
