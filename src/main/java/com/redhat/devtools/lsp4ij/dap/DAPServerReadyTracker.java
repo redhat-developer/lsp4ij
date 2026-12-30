@@ -325,6 +325,7 @@ public class DAPServerReadyTracker extends CompletableFuture<Void> implements Pr
     }
 
     @Override
+    @SuppressWarnings("rawtypes") // The parameter of the ProcessListener of IntelliJ is raw
     public void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
         if (config.getDebugServerReadyPattern() != null
                 && (ProcessOutputType.isStdout(outputType) || ProcessOutputType.isStderr(outputType))) {

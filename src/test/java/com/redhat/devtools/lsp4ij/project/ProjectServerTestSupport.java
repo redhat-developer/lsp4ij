@@ -291,7 +291,7 @@ public final class ProjectServerTestSupport {
         try {
             apply.run();
         } catch (ConfigurationException e) {
-            return e.getMessage();
+            return e.getLocalizedMessage();
         }
         throw new AssertionError("the Apply must fail");
     }

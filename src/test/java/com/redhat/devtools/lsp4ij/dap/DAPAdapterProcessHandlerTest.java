@@ -292,6 +292,7 @@ public class DAPAdapterProcessHandlerTest extends HeavyPlatformTestCase {
         var h = new DAPAdapterProcessHandler(command, close, exit);
         h.addProcessListener(new ProcessListener() {
             @Override
+            @SuppressWarnings("rawtypes") // The parameter of the ProcessListener of IntelliJ is raw
             public void onTextAvailable(@NotNull ProcessEvent e, @NotNull Key type) {
                 output.append(e.getText());
                 if (output.toString().contains("ready")) {

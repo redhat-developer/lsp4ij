@@ -577,7 +577,7 @@ public final class DebugSessionPanel {
         ComboBox<LaunchConfiguration> combo = new ComboBox<>();
         combo.setRenderer(new SimpleListCellRenderer<>() {
             @Override
-            public void customize(@NotNull JList list,
+            public void customize(@NotNull JList<? extends LaunchConfiguration> list,
                                   @Nullable LaunchConfiguration launch,
                                   int index,
                                   boolean selected,

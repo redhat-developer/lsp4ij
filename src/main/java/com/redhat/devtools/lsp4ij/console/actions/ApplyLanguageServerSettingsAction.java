@@ -127,7 +127,7 @@ public class ApplyLanguageServerSettingsAction extends AnAction {
      * @param project necessary for updating the settings
      * @return the created JBPanel
      */
-    private @NotNull JBPanel<JBPanel> createBalloonPanel(Project project) {
+    private @NotNull JBPanel<?> createBalloonPanel(Project project) {
         var jbPanel = new JBPanel<>();
         jbPanel.setLayout(new BoxLayout(jbPanel, BoxLayout.Y_AXIS));
         // For some reason the HyperlinkLabel is indented by a single space

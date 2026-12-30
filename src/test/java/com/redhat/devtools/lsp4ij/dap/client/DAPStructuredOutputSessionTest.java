@@ -16,13 +16,11 @@ import com.intellij.execution.impl.EditorHyperlinkSupport;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
-import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
-import com.intellij.xdebugger.frame.XCompositeNode;
-import com.intellij.xdebugger.frame.XDebuggerTreeNodeHyperlink;
 import com.intellij.xdebugger.frame.XValueChildrenList;
 import com.intellij.xdebugger.frame.XValueContainer;
+import com.redhat.devtools.lsp4ij.dap.ComputedChildren;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
@@ -212,40 +210,7 @@ public class DAPStructuredOutputSessionTest extends HeavyPlatformTestCase {
      * Returns the children of the given value, as the tree of a popup gets them, once the debug adapter has given them.
      */
     private static @NotNull XValueChildrenList children(@NotNull XValueContainer container) throws Exception {
-        var all = new XValueChildrenList();
-        var done = new CompletableFuture<XValueChildrenList>();
-        container.computeChildren(new XCompositeNode() {
-            @Override
-            public void addChildren(@NotNull XValueChildrenList children, boolean last) {
-                IntStream.range(0, children.size()).forEach(i -> all.add(children.getName(i), children.getValue(i)));
-                if (last) {
-                    done.complete(all);
-                }
-            }
-
-            @Override
-            public void tooManyChildren(int remaining) {
-            }
-
-            @Override
-            public void setAlreadySorted(boolean alreadySorted) {
-            }
-
-            @Override
-            public void setErrorMessage(@NotNull String errorMessage) {
-                done.completeExceptionally(new AssertionError(errorMessage));
-            }
-
-            @Override
-            public void setErrorMessage(@NotNull String errorMessage, @Nullable XDebuggerTreeNodeHyperlink link) {
-                setErrorMessage(errorMessage);
-            }
-
-            @Override
-            public void setMessage(@NotNull String message, @Nullable Icon icon, @NotNull SimpleTextAttributes attributes,
-                                   @Nullable XDebuggerTreeNodeHyperlink link) {
-            }
-        });
+        var done = ComputedChildren.of(container);
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter gives the children", done::isDone, BOUND_SECONDS);
         return done.get(1, TimeUnit.SECONDS);
     }

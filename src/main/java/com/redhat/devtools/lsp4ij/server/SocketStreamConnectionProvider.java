@@ -575,6 +575,7 @@ public class SocketStreamConnectionProvider implements StreamConnectionProvider,
             };
             handler.addProcessListener(new ProcessListener() {
                 @Override
+                @SuppressWarnings("rawtypes") // The parameter of the ProcessListener of IntelliJ is raw
                 public void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
                     // The connection carries the protocol, so the output of the language server is its log: its
                     // standard output information, as it is free over a socket, and its standard error errors

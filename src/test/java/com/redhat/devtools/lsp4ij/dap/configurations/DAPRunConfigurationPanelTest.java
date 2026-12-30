@@ -1489,7 +1489,7 @@ public class DAPRunConfigurationPanelTest extends BasePlatformTestCase {
         configuration.setServerId(OTHER_IDE_ID);
         configuration.getOptions().setLastKnownServerName("Go Delve");
         configuration.getOptions().setServerTemplateId("go-delve");
-        configuration.setLaunchConfigurationId("launch_one");
+        configuration.setDebugConfigurationId("launch_one");
         return configuration;
     }
 

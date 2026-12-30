@@ -361,7 +361,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
         var refused = refusalOf(() -> idePage.checkName("Renamed"));
         assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
-                "Renamed"), refused.getMessage());
+                "Renamed"), refused.getLocalizedMessage());
         assertTrue("the name which a template loaded in the New Language Server dialog can't keep",
                 configurable.takenServerNames().contains("Renamed"));
         // Its own page, and the name which the language server of the project has until the page is applied
@@ -386,7 +386,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
         var refused = refusalOf(() -> configurable.apply());
         assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
-                "Renamed"), refused.getMessage());
+                "Renamed"), refused.getLocalizedMessage());
         assertEquals("Project server", read(projectServer).name());
         assertEquals("Project server", projectServer.getDisplayName());
     }
@@ -1288,7 +1288,8 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
     public void testTheBannerFollowsTheLoadWhichFoundTheProjectUntrustedRatherThanItsTrustNow() throws Exception {
         Files.createDirectories(folder(getProject(), "waiting server"));
         try (var ignored = ProjectServerTestSupport.distrustAndLoad(getProject())) {
-            // Trusted from the banner of the IDE, which LSP4IJ doesn't hear of: its language servers still wait
+            // Trusted by its path, as by the trusted locations, which name no project to the listeners: its
+            // language servers still wait
             TrustedProjects.setProjectTrusted(Path.of(getProject().getBasePath()), true);
             assertTrue(TrustedProjects.isProjectTrusted(getProject()));
             var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");

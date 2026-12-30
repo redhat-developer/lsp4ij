@@ -23,6 +23,7 @@ import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.ide.trustedProjects.TrustedProjects;
+import com.intellij.ide.trustedProjects.TrustedProjectsListener;
 import com.intellij.lang.Language;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationDisplayType;
@@ -1965,7 +1966,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         waitForNotifications(3);
         var again = notifications.get(2);
         assertTrue(failed.isExpired());
-        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertFalse("its action loads them", again.isExpired());
         assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
         assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
                         LanguageServerBundle.message("language.server.project.not.trusted.settings")),
@@ -1996,7 +1997,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertTrue(notification.isExpired());
         waitForNotifications(2);
         var again = notifications.get(1);
-        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertFalse("its action loads them", again.isExpired());
         assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
 
         // Trust Project... again
@@ -2078,7 +2079,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
                         LanguageServerBundle.message("language.server.project.not.trusted.settings")),
                 notification.getActions().stream().map(AnAction::getTemplateText).toList());
-        assertEquals("it stays until the user closes it, as its action is the only one which loads them",
+        assertEquals("it stays until the user closes it, as its action loads them",
                 NotificationDisplayType.STICKY_BALLOON, NotificationGroupManager.getInstance()
                         .getNotificationGroup(notification.getGroupId()).getDisplayType());
         LanguageServiceAccessor.getInstance(project);
@@ -2125,7 +2126,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertFalse("the notification must stay, for another try", notification.isExpired());
     }
 
-    public void testTrustProjectInAProjectTrustedAnotherWayLoadsItsServersWithoutTheDialog() throws IOException {
+    public void testAProjectTrustedAnotherWayLoadsItsServersWithoutTheDialog() throws IOException {
         Path dir = newProjectDir();
         String serverId = UUID.randomUUID().toString();
         writeLanguageServer(dir, "server", serverId, "Shared server", "server");
@@ -2133,17 +2134,164 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         Project project = openAndListen(dir);
         assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
         var notification = waitForNotification("the servers which aren't loaded must be told");
-        // As in the banner of its editors, whose trust LSP4IJ doesn't listen to
-        TrustedProjects.setProjectTrusted(project, true);
         List<String> performed = listenToActions();
 
-        clickWithoutTheTrustDialog(notification);
+        // As in the banner of its editors
+        TrustedProjects.setProjectTrusted(project, true);
 
         assertEquals(LoadState.LOADED, waitLoaded(project));
         assertNotNull(serverOf(project, serverId));
         assertTrue(notification.isExpired());
-        assertEquals("the action of the IDE, which would tell the listeners of the trust again, doesn't run",
-                List.of(), performed);
+        assertEquals("no dialog asks for the trust again", List.of(), performed);
+        assertFalse(ProjectServersLoader.getInstance(project).isWaitingForTrust());
+        // The trust told again, as the action of the IDE does, loads nothing again
+        int generation = ProjectServersLoader.getInstance(project).getLoadGeneration();
+        tellTheTrust(project);
+        assertEquals(generation, ProjectServersLoader.getInstance(project).getLoadGeneration());
+    }
+
+    public void testTheTrustOfADirectoryOutsideOfTheProjectLoadsNothing() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        int generation = ProjectServersLoader.getInstance(project).getLoadGeneration();
+
+        // As the IDE tells once the user trusts the directory of a build which is linked to the project
+        tellTheTrust(project);
+
+        assertEquals(generation, ProjectServersLoader.getInstance(project).getLoadGeneration());
+        assertFalse(notification.isExpired());
+        assertTrue(ProjectServersLoader.getInstance(project).isWaitingForTrust());
+    }
+
+    public void testAProjectTrustedAsItsLoadFoundItUntrustedLoadsItsServers() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.UNTRUSTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+            }
+        });
+
+        load(project);
+
+        PlatformTestUtil.waitWithEventsDispatching("the servers must load, as the project is trusted",
+                () -> serverOf(project, serverId) != null, IN_MEMORY_TIMEOUT_SECONDS);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertFalse(loader.isWaitingForTrust());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(notifications);
+    }
+
+    public void testAProjectTrustedAsItsServersAreCountedIsNotToldAsUntrusted() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openListening(dir);
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (ProjectServersLoader.COUNTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+            }
+        });
+
+        // Until the load which found it untrusted would have told it
+        load(project);
+
+        PlatformTestUtil.waitWithEventsDispatching("the servers must load, as the project is trusted",
+                () -> serverOf(project, serverId) != null, IN_MEMORY_TIMEOUT_SECONDS);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(notifications);
+    }
+
+    public void testALoadWhichFailsOnceTheProjectIsTrustedStaysToldAsTheOneBeforeItEnds() throws Exception {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        var failureTold = new CompletableFuture<Void>();
+        project.getMessageBus().connect().subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                failureTold.complete(null);
+            }
+        });
+        recordErrors();
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step) && TrustedProjects.isProjectTrusted(project)) {
+                throw new IllegalStateException("The load failed");
+            }
+            if (ProjectServersLoader.COUNTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+                // The load which found the project untrusted goes on once the next one failed
+                failureTold.orTimeout(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+            }
+        });
+
+        load(project);
+
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        var notification = waitForNotification("the load which failed must be told");
+        assertLoadFailed("The load failed", notification);
+
+        loader.setTestHook(null);
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        assertTrue(notification.isExpired());
+    }
+
+    public void testAProjectOfTheTrustedLocationsLoadsItsServersTheNextTimeItOpens() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        waitForNotification("the servers which aren't loaded must be told");
+
+        // By its path, which names no project to the listeners, as the trusted locations do
+        TrustedProjects.setProjectTrusted(dir, true);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+
+        close(project);
+        Project reopened = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(reopened));
+        assertNotNull(serverOf(reopened, serverId));
+    }
+
+    private static void tellTheTrust(@NotNull Project project) {
+        ApplicationManager.getApplication().getMessageBus().syncPublisher(TrustedProjectsListener.TOPIC)
+                .onProjectTrusted(project);
+    }
+
+    public void testAProjectWithoutTheFolderTrustedAnotherWayLoadsTheFolderWhichAPullBrings() throws IOException {
+        Path dir = newProjectDir();
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NONE, waitLoaded(project));
+        assertFalse(ProjectServersLoader.getInstance(project).flushChanges());
+
+        TrustedProjects.setProjectTrusted(project, true);
+        waitLoaded(project);
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Pulled server", "server");
+        refreshItsFolder(project);
+
+        assertEquals("the project must be watched once it is trusted", LoadState.LOADED, loadTheChanges(project));
+        assertNotNull(serverOf(project, serverId));
     }
 
     public void testALoadWhichFailsOnceTheUserTrustedTheProjectTellsWhyWithAnotherTry() throws IOException {
@@ -2465,7 +2613,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
                 server.getCommandLine());
     }
 
-    public void testALoadOfChangesWhichFailsIsToldBeforeTheChangesWhichCameMeanwhileLoad() throws Exception {
+    public void testALoadOfChangesWhichFailsIsNoLongerToldOnceTheChangesWhichCameMeanwhileLoad() throws Exception {
         Path dir = newProjectDir();
         String serverId = UUID.randomUUID().toString();
         writeLanguageServer(dir, "server", serverId, "Shared server", "server");
@@ -2477,7 +2625,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         var reloads = new AtomicInteger();
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var toldBeforeTheNextLoad = new AtomicReference<Boolean>();
         loader.setTestHook(step -> {
             if (!ProjectServersLoader.RELOAD_STEP.equals(step)) {
                 return;
@@ -2491,8 +2638,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
                 }
                 throw new IllegalStateException("The load failed");
             }
-            // The load of the changes which came during the one which failed
-            toldBeforeTheNextLoad.compareAndSet(null, !notifications.isEmpty());
+            // Then the load of the changes which came during the one which failed
         });
         // Before the project closes, which waits for the load
         Disposer.register(projectsLifetime, release::countDown);
@@ -2512,13 +2658,11 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the change which came during the load must load",
                 () -> first.isDone() && "server --second".equals(server.getCommandLine())
                         && loader.whenLoaded().isDone(), IN_MEMORY_TIMEOUT_SECONDS);
-        assertEquals("the failure must be told before the next load, which expires it once it succeeds",
-                Boolean.TRUE, toldBeforeTheNextLoad.get());
         assertEquals(LoadState.LOADED, loader.whenLoaded().join());
-        assertEquals(1, notifications.size());
-        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "The load failed"),
-                notifications.get(0).getContent());
-        assertTrue("the failure must expire once the load after it succeeded", notifications.get(0).isExpired());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        // It is told only if the load after it hasn't succeeded yet
+        assertTrue("the failure must expire once the load after it succeeded",
+                notifications.stream().allMatch(Notification::isExpired));
     }
 
     public void testALoadOfChangesWhichAnErrorEndsKeepsTheProblemsOfTheFoldersWhichItDidNotReach() throws IOException {
@@ -2896,30 +3040,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         assertEquals("by design, nothing is told then: the project loads them the next time it opens", List.of(),
                 notifications);
-    }
-
-    // By design: LSP4IJ doesn't listen to the trust, whose listener is experimental in IntelliJ 2025.3
-    public void testAProjectTrustedAnotherWayLoadsItsServersTheNextTimeItOpens() throws IOException {
-        Path dir = newProjectDir();
-        String serverId = UUID.randomUUID().toString();
-        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
-        TrustedProjects.setProjectTrusted(dir, false);
-        Project project = openAndListen(dir);
-        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
-
-        // As in the trusted locations of the settings, whose change LSP4IJ doesn't listen to
-        TrustedProjects.setProjectTrusted(project, true);
-        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals("the trust takes effect the next time the project opens", LoadState.NOT_TRUSTED,
-                waitLoaded(project));
-        assertNull(serverOf(project, serverId));
-
-        close(project);
-        Project reopened = openAndListen(dir);
-
-        assertEquals(LoadState.LOADED, waitLoaded(reopened));
-        assertNotNull(serverOf(reopened, serverId));
     }
 
     public void testTheDebugAdapterOfTheProjectIsTheOneOfItsRunConfiguration() throws Exception {

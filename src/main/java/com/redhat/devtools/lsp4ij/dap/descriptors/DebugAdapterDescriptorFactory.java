@@ -225,7 +225,7 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * @param breakpointType the breakpoint type to check
      * @return {@code true} if the breakpoint type is supported, {@code false} otherwise
      */
-    public boolean supportsBreakpointType(@NotNull XBreakpointType breakpointType) {
+    public boolean supportsBreakpointType(@NotNull XBreakpointType<?, ?> breakpointType) {
         return breakpointType.getClass() == DAPBreakpointType.class;
     }
 }

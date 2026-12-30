@@ -55,7 +55,7 @@ public class BundledInstallerSchemaTest extends BasePlatformTestCase {
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        myFixture.enableInspections(JsonSchemaComplianceInspection.class);
+        myFixture.enableInspections(new JsonSchemaComplianceInspection());
     }
 
     public void testEveryBundledInstallerFollowsTheSchema() throws Exception {
