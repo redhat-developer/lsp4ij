@@ -66,7 +66,7 @@ public final class LanguageServersWhileIndexing {
             return false;
         }
         try {
-            return clientFeatures.isEnabled(file.getVirtualFile()) && isEnabled.test(clientFeatures);
+            return isEnabled.test(clientFeatures) && clientFeatures.isEnabled(file.getVirtualFile());
         } catch (IndexNotReadyException e) {
             LOGGER.debug("The language server '{}' needs the indexes to tell whether an LSP feature is enabled",
                     clientFeatures.getServerDefinition().getId());

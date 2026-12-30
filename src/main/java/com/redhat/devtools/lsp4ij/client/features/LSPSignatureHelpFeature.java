@@ -37,6 +37,9 @@ public class LSPSignatureHelpFeature extends AbstractLSPDocumentFeature {
      * asked then. Return true for a language server which answers by itself. One which asks the IDE for its answer, as
      * for the classes of the project, needs the indexes, and must wait for them. {@link #isEnabled(PsiFile)}, which
      * must be true too, must need no index either.
+     * <p>
+     * No language server of the file is asked while the plugin of one of them needs the indexes to tell whether its
+     * language server is for the file, with a {@link com.redhat.devtools.lsp4ij.DocumentMatcher}.
      *
      * @param file the file.
      * @return true if the language server is also asked for its signature help while the IDE indexes, and false

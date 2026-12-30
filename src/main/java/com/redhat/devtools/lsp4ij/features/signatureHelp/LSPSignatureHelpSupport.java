@@ -51,6 +51,10 @@ public class LSPSignatureHelpSupport extends AbstractLSPDocumentFeatureSupport<S
                                                                               @NotNull CancellationSupport cancellationSupport) {
 
         boolean whileIndexing = DumbService.isDumb(file.getProject());
+        if (whileIndexing && !canAskNow(file)) {
+            // Also when the plugin of a language server needs the indexes to match the file, which would wait for them
+            return CompletableFuture.completedFuture(null);
+        }
         return getLanguageServers(file,
                 f -> whileIndexing
                         ? LanguageServersWhileIndexing.isAsked(f, file, cf -> isEnabledWhileIndexing(cf, file))
