@@ -106,6 +106,7 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * run configuration, which {@link DebugAdapterDescriptor#getServerTrace()} gives (#2750).
      */
     @Deprecated(since = "0.31.2", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public void setServerTrace(@NotNull ServerTrace serverTrace) {
         this.serverTrace = serverTrace;
     }
@@ -119,6 +120,7 @@ public abstract class DebugAdapterDescriptorFactory implements DebuggableFile {
      * {@link DebugAdapterDescriptor#getServerTrace()} gives (#2750).
      */
     @Deprecated(since = "0.31.2", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     @NotNull
     public ServerTrace getServerTrace() {
         return serverTrace != null ? serverTrace : ServerTrace.off;

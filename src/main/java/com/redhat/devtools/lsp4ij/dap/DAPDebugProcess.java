@@ -1397,6 +1397,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * same id: use {@link #findBreakpointById(IDebugProtocolServer, Integer)} with the DAP server which names it.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public @Nullable XBreakpoint<?> findBreakpointById(@Nullable Integer id) {
         XBreakpoint<?> breakpoint = breakpointHandler.findBreakpointById(id);
         if (breakpoint == null) {

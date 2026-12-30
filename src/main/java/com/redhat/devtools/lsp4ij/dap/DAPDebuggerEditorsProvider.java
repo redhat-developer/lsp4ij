@@ -23,6 +23,7 @@ import com.intellij.xdebugger.XExpression;
 import com.intellij.xdebugger.evaluation.EvaluationMode;
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProviderBase;
 import com.redhat.devtools.lsp4ij.dap.evaluation.DAPExpressionCodeFragment;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -99,6 +100,7 @@ public class DAPDebuggerEditorsProvider extends XDebuggerEditorsProviderBase {
      * makes the fragment physical when IntelliJ asks for it.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     protected @NotNull PsiFile createExpressionCodeFragment(@NotNull Project project,
                                                             @NotNull String text,
                                                             @NotNull FileType fileType,

@@ -823,6 +823,7 @@ public class LSPIJUtils {
      * @deprecated use {@link #toTextRange(Range, Document, PsiFile, boolean)}, which takes the PSI file too.
      */
     @Deprecated(since = "0.6.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public static @Nullable TextRange toTextRange(@NotNull Range range,
                                                   @NotNull Document document,
                                                   boolean adjust) {
@@ -902,6 +903,7 @@ public class LSPIJUtils {
      * @deprecated use {@link #getWordRangeAt(Document, PsiFile, int)}, which takes the PSI file too.
      */
     @Deprecated(since = "0.6.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     @Nullable
     public static TextRange getWordRangeAt(@NotNull Document document,
                                            int offset) {

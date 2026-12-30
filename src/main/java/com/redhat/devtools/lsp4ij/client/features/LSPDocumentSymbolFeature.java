@@ -207,6 +207,7 @@ public class LSPDocumentSymbolFeature extends AbstractLSPDocumentFeature {
      * {@link DocumentSymbolData#getTextRange()}. The method is to be removed in a later release.
      */
     @Deprecated(since = "0.30.2", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public boolean matchesPsiElement(@NotNull DocumentSymbolData documentSymbolData,
                                      @NotNull PsiElement psiElement) {
         TextRange textRange = documentSymbolData.getSelectionTextRange() != null

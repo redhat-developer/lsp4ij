@@ -14,6 +14,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.util.TextRange;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import org.eclipse.lsp4j.FormattingOptions;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -40,6 +41,7 @@ public record LSPFormattingParams(@NotNull List<TextRange> textRanges,
      * file at once.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public LSPFormattingParams(@Nullable TextRange textRange,
                                @NotNull Document document,
                                @NotNull LanguageServerItem formattingServer,
@@ -53,6 +55,7 @@ public record LSPFormattingParams(@NotNull List<TextRange> textRanges,
      * @deprecated use {@link #textRanges()}, as IntelliJ can format several ranges of a file at once.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public @Nullable TextRange textRange() {
         return textRanges.isEmpty() ? null : textRanges.get(0);
     }

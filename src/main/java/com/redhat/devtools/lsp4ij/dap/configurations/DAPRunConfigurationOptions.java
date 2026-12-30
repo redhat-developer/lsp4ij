@@ -1393,6 +1393,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      * ({@link #getServerId()}), and the run configuration's own one will be removed (#2565).
      */
     @Deprecated(since = "0.31.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public String getInstallerConfiguration() {
         return resolveInstallerConfiguration();
     }
@@ -1406,6 +1407,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      * ({@link #getServerId()}), and the run configuration's own one will be removed (#2565).
      */
     @Deprecated(since = "0.31.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public void setInstallerConfiguration(String installerConfiguration) {
         setOwnInstallerConfiguration(installerConfiguration);
     }

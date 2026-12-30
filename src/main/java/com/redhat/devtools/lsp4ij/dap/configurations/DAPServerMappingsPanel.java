@@ -29,6 +29,7 @@ import java.util.List;
  * {@link ServerMappingsPanel#ServerMappingsPanel(FormPanelBuilder, boolean, String, boolean)}.
  */
 @Deprecated(since = "0.31.0", forRemoval = true)
+@ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
 public class DAPServerMappingsPanel extends ServerMappingsPanel {
 
     @ApiStatus.Internal
@@ -44,6 +45,7 @@ public class DAPServerMappingsPanel extends ServerMappingsPanel {
      * @deprecated use {@link #setMappings(List)} with all the mappings.
      */
     @Deprecated(since = "0.31.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public void refreshMappings(@NotNull List<ServerMappingSettings> languageMappings,
                                 @NotNull List<ServerMappingSettings> allFileTypeMappings) {
         List<ServerMappingSettings> mappings = new ArrayList<>(languageMappings);
