@@ -55,11 +55,12 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
     }
 
     @Override
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected void buildRoot(@NotNull HierarchyNodeDescriptor descriptor,
                              @NotNull PsiFile psiFile,
                              @NotNull Document document,
                              int offset,
-                             @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
+                             @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
         // Consume LSP 'textDocument/prepareTypeHierarchy' request
         LSPPrepareTypeHierarchySupport prepareTypeHierarchySupport = LSPFileSupport.getSupport(psiFile).getPrepareTypeHierarchySupport();
         var params = new LSPTypeHierarchyPrepareParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
@@ -73,9 +74,10 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
         fillChildren(descriptor, prepareTypeHierarchyFuture, descriptors);
     }
 
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected void fillChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                 @Nullable CompletableFuture<List<TypeHierarchyItemData>> typeHierarchyFuture,
-                                @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
+                                @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
         if (isDoneNormally(typeHierarchyFuture)) {
             List<TypeHierarchyItemData> items = typeHierarchyFuture.getNow(null);
             if (items != null) {

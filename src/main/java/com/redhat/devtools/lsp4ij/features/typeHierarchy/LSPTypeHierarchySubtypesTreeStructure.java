@@ -41,10 +41,11 @@ public class LSPTypeHierarchySubtypesTreeStructure extends LSPTypeHierarchyTreeS
     }
 
     @Override
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected void buildChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                  @NotNull PsiFile psiFile,
                                  @Nullable TypeHierarchyItem hierarchyItem,
-                                 @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
+                                 @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
         LSPTypeHierarchySubtypesSupport typeHierarchySubtypesSupport = LSPFileSupport.getSupport(psiFile).getTypeHierarchySubtypesSupport();
         typeHierarchySubtypesSupport.cancel();
         var params = new TypeHierarchySubtypesParams(hierarchyItem);

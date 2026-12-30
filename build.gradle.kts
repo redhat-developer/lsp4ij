@@ -150,11 +150,12 @@ kotlin {
 // plugin runs there even though the toolchain uses Java 25 for the platforms from 2026.2 on.
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(21)
-    // Lists each use of a deprecated API, in the main and the test classes, instead of javac's one note per source set,
-    // up to javac's 100 warnings a source set. The uses of an API scheduled for removal are listed without it. Warnings
-    // don't fail the build. The other three kinds list raw types, unchecked casts and redundant casts, which LSP4IJ has
-    // none of but those it can't avoid, which it suppresses where they are.
-    options.compilerArgs.add("-Xlint:deprecation,rawtypes,unchecked,cast")
+    // Lists each use of a deprecated API, in the main and the test classes, instead of javac's one note per source set.
+    // The uses of an API scheduled for removal are listed without it. Warnings don't fail the build. The other three
+    // kinds list raw types, unchecked casts and redundant casts, which LSP4IJ has none of but those it can't avoid,
+    // which it suppresses where they are. By default javac lists only the first 100 warnings of a source set, which
+    // the deprecated API in the tests uses up.
+    options.compilerArgs.addAll(listOf("-Xlint:deprecation,rawtypes,unchecked,cast", "-Xmaxwarns", "1000"))
 }
 
 // Set Kotlin JVM language level to match Java compatibility. The API version must not exceed the Kotlin standard library

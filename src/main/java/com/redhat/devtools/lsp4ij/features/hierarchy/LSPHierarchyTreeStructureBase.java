@@ -48,7 +48,8 @@ public abstract class LSPHierarchyTreeStructureBase<T> extends HierarchyTreeStru
         if (nodeDescriptor == null) {
             return ArrayUtilRt.EMPTY_OBJECT_ARRAY;
         }
-        final List<LSPHierarchyNodeDescriptor<?>> descriptors = new ArrayList<>();
+        @SuppressWarnings("rawtypes") // As the parameter of buildRoot and buildChildren
+        final List<LSPHierarchyNodeDescriptor> descriptors = new ArrayList<>();
         if (descriptor instanceof LSPHierarchyNodeDescriptor<?> lspDescriptor) {
             final PsiElement element = lspDescriptor.getPsiElement();
             if (element != null) {
@@ -99,15 +100,17 @@ public abstract class LSPHierarchyTreeStructureBase<T> extends HierarchyTreeStru
             @NotNull PsiElement element,
             @Nullable T hierarchyItem);
 
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected abstract void buildRoot(@NotNull HierarchyNodeDescriptor descriptor,
                                       @NotNull PsiFile psiFile,
                                       @NotNull Document document,
                                       int offset,
-                                      @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors);
+                                      @NotNull List<LSPHierarchyNodeDescriptor> descriptors);
 
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected abstract void buildChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                           @NotNull PsiFile psiFile,
                                           @Nullable T hierarchyItem,
-                                          @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors);
+                                          @NotNull List<LSPHierarchyNodeDescriptor> descriptors);
 
 }
