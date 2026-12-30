@@ -106,7 +106,7 @@ public class DAPSuspendContext extends XSuspendContext {
     @NotNull
     @Override
     public XExecutionStack @NotNull [] getExecutionStacks() {
-        return myExecutionStacks.toArray(new DAPExecutionStack[0]);
+        return myExecutionStacks.stream().map(DAPExecutionStack::getShownStack).toArray(DAPExecutionStack[]::new);
     }
 
     /**

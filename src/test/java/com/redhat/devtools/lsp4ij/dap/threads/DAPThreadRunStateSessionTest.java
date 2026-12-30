@@ -130,12 +130,44 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
 
         assertEquals(List.of("main [stopped: " + stopDescription + "]", "worker [stopped]"), getRows());
         assertEquals("The threads in the Frames view", List.of("main: " + stopDescription, "worker"),
-                Arrays.stream(getSuspendContext().getExecutionStacks()).map(XExecutionStack::getDisplayName).toList());
+                getStackNames());
 
         session.resume();
         assertNotNull("The DAP server receives 'continue'", server.continues.poll(BOUND_SECONDS, TimeUnit.SECONDS));
         server.waitUntilHandled();
         assertEquals(List.of("main [running]", "worker [running]"), getRows());
+    }
+
+    public void testAThreadWhichContinuedAloneNoLongerShowsWhyItStopped() throws Exception {
+        stopDescription = "Paused at A";
+        debug();
+        // The worker stops for a reason of its own, and then 'main' again, where the session is suspended
+        server.stopped(WORKER, "Paused at B");
+        waitForStacks("main: Paused at A", "worker: Paused at B");
+        server.stopped(MAIN, "Paused at C");
+        waitForStacks("main: Paused at C", "worker: Paused at B");
+
+        server.continued(WORKER, false);
+        server.waitUntilHandled();
+
+        waitForStacks("main: Paused at C", "worker");
+        assertEquals(List.of("main [stopped: Paused at C]", "worker [running]"), getRows());
+        assertEquals("Frames not available: the thread is running", framesOf(getStack("worker")).error());
+        assertTrue("The session stays suspended where 'main' stopped", session.isSuspended());
+    }
+
+    private void waitForStacks(@NotNull String... names) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "The Frames view shows " + getStackNames(),
+                () -> getStackNames().equals(List.of(names)), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the names of the threads as the Frames view shows them, or none while the session isn't suspended.
+     */
+    private @NotNull List<String> getStackNames() {
+        var context = session.getSuspendContext();
+        return context == null ? List.of() :
+                Arrays.stream(context.getExecutionStacks()).map(XExecutionStack::getDisplayName).toList();
     }
 
     public void testAThreadWhichContinuedAloneRunsAndShowsNoFramesOfItsStop() throws Exception {
@@ -462,6 +494,17 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
             continued.setThreadId(threadId);
             continued.setAllThreadsContinued(allThreadsContinued);
             client.continued(continued);
+        }
+
+        /**
+         * Sends that the given thread stopped, alone, for the given reason.
+         */
+        void stopped(int threadId, @NotNull String description) {
+            var stopped = new StoppedEventArguments();
+            stopped.setReason(StoppedEventArgumentsReason.BREAKPOINT);
+            stopped.setThreadId(threadId);
+            stopped.setDescription(description);
+            client.stopped(stopped);
         }
 
         /**

@@ -49,6 +49,9 @@ public class DAPExecutionStack extends XExecutionStack {
     private final @NotNull DAPClient client;
     private final @NotNull DAPSuspendContext suspendContext;
     private final int threadId;
+    // This stack without why its thread stopped, for once the thread left the stop, as the name of a stack is final, or
+    // null if the name of this stack doesn't say why
+    private final @Nullable DAPExecutionStack withoutStopDescription;
     // The first frames of this stack, or null if none are loaded
     private @Nullable List<DAPStackFrame> stackFrames;
     // Whether the frames are all the frames of the stack, rather than its first pages
@@ -87,8 +90,18 @@ public class DAPExecutionStack extends XExecutionStack {
         this.threadId = thread.getId();
         this.client = client;
         this.suspendContext = suspendContext;
+        this.withoutStopDescription = stopDescription != null ?
+                new DAPExecutionStack(client, suspendContext, thread, null, null) : null;
         this.stackFrames = stackFrames != null ? toDAPStackFrames(stackFrames.frames()) : null;
         this.allFramesLoaded = stackFrames != null && stackFrames.last();
+    }
+
+    /**
+     * Returns the stack which the Frames view shows for the thread: this one, or one with only the name of the thread
+     * once the thread left the stop, as when it continued alone. Neither has frames to show then.
+     */
+    @NotNull DAPExecutionStack getShownStack() {
+        return withoutStopDescription != null && getLeftStopMessage() != null ? withoutStopDescription : this;
     }
 
     private static @NlsContexts.ListItem String getDisplayName(@NotNull Thread thread,
