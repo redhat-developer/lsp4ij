@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.installation.definition;
 
+import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -92,17 +94,21 @@ public class ServerInstallerDescriptor {
         /**
          * A language server, which its installer installs by default into {@code ~/.lsp4ij/lsp/<id>}.
          */
-        LANGUAGE_SERVER("lsp"),
+        LANGUAGE_SERVER("lsp", "language server", "server.kind.language.server"),
 
         /**
          * A debug adapter, which its installer installs by default into {@code ~/.lsp4ij/dap/<id>}.
          */
-        DEBUG_ADAPTER("dap");
+        DEBUG_ADAPTER("dap", "debug adapter", "server.kind.debug.adapter");
 
         private final @NotNull String folder;
+        private final @NotNull String englishName;
+        private final @NotNull String nameKey;
 
-        ServerKind(@NotNull String folder) {
+        ServerKind(@NotNull String folder, @NotNull String englishName, @NotNull String nameKey) {
             this.folder = folder;
+            this.englishName = englishName;
+            this.nameKey = nameKey;
         }
 
         /**
@@ -113,6 +119,29 @@ public class ServerInstallerDescriptor {
          */
         public @NotNull String getFolder() {
             return folder;
+        }
+
+        /**
+         * Returns the given name of a server with this kind, as {@code Ruby LSP (language server)}, for the title of a
+         * notification: a project can use a language server and a debug adapter for the same language (#2974). A name
+         * which says the kind already, as {@code PHP Language Server (php-lsp)}, stays as it is.
+         *
+         * @param serverName    the name of the server.
+         * @param instanceLabel the label which says which instance of the server it is, or null for none.
+         * @return the name with the kind, and with the label if there is one.
+         */
+        @ApiStatus.Internal
+        public @NotNull String describe(@NotNull String serverName, @Nullable String instanceLabel) {
+            String kind = LanguageServerBundle.message(nameKey);
+            // Most names are in English, also those which show in an IDE in another language
+            if (StringUtil.containsIgnoreCase(serverName, englishName)
+                    || StringUtil.containsIgnoreCase(serverName, kind)) {
+                return instanceLabel == null ? serverName
+                        : LanguageServerBundle.message("server.name.with.kind", serverName, instanceLabel);
+            }
+            return instanceLabel == null ? LanguageServerBundle.message("server.name.with.kind", serverName, kind)
+                    : LanguageServerBundle.message("server.name.with.kind.and.instance", serverName, kind,
+                    instanceLabel);
         }
     }
 
@@ -143,6 +172,7 @@ public class ServerInstallerDescriptor {
     private @Nullable InstallerTask run;
     private @Nullable InstallerTask start;
     private @Nullable String minLsp4ijVersion;
+    private @Nullable ServerKind serverKind;
     private @NotNull Scope scope = Scope.LSP4IJ;
     // Whether the start of a server reported that this installer needs a newer LSP4IJ
     private final AtomicBoolean newerLsp4ijReported = new AtomicBoolean();
@@ -160,6 +190,21 @@ public class ServerInstallerDescriptor {
 
     public @NotNull String getName() {
         return name;
+    }
+
+    /**
+     * Returns the name of this installer with the kind of its server, as {@code Ruby LSP (language server)}, or only
+     * its name if the kind is unknown, as for an installer which another plugin loads without it.
+     *
+     * @return the name of this installer for the title of a notification.
+     */
+    @ApiStatus.Internal
+    public @NotNull String getNameWithKind() {
+        return serverKind != null ? serverKind.describe(name, null) : name;
+    }
+
+    void setServerKind(@Nullable ServerKind serverKind) {
+        this.serverKind = serverKind;
     }
 
     public boolean isExecuteOnStartServer() {

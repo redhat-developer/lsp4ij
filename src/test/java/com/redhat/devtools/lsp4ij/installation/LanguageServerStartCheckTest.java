@@ -279,7 +279,8 @@ public class LanguageServerStartCheckTest extends BasePlatformTestCase {
      * of the other tests, which share the project, show such notifications too, and one can come during this test.
      */
     private boolean saysThatThisStartFailed(@NotNull Notification notification) {
-        return "Cannot start server".equals(notification.getSubtitle()) && serverName.equals(notification.getTitle());
+        return "Cannot start server".equals(notification.getSubtitle())
+                && (serverName + " (language server)").equals(notification.getTitle());
     }
 
     /**

@@ -14,12 +14,12 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -33,6 +33,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
+
+import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
 
 /**
  * The language servers of a project whose runtime is a tool of mise or asdf, as they are before a version of the tool
@@ -169,9 +171,10 @@ record LanguageServersOfTool(@NotNull List<Running> running, @NotNull List<NotIn
                                    @NotNull String runtimeName,
                                    @NotNull Project project) {
         Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.title",
-                        serverName, runtimeName, fix.version())),
-                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.content",
+                escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.title",
+                        ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER.describe(serverName, null), runtimeName,
+                        fix.version())),
+                escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.content",
                         serverName, runtimeName, fix.version())),
                 NotificationType.INFORMATION), project);
     }

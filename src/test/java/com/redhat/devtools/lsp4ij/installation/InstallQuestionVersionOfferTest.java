@@ -188,7 +188,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         var installation = installer.checkInstallation();
         waitForQuestions(1);
         var question = questions.get(0);
-        assertEquals("Test server doesn't run in the project '" + getProject().getName() + "'", question.getTitle());
+        assertEquals("Test server (language server) doesn't run in the project '" + getProject().getName() + "'",
+                question.getTitle());
         var offer = question.versionOffer();
         assertNotNull(offer);
         assertEquals("Set Ruby 4.0.9 for This Project", offer.getActionText());
@@ -365,7 +366,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         waitForQuestions(1);
         var answer = InstallQuestion.notify(questions.get(0), getProject());
         try {
-            String title = "Test server doesn&#39;t run in the project &#39;" + getProject().getName() + "&#39;";
+            String title = "Test server (language server) doesn&#39;t run in the project &#39;"
+                    + getProject().getName() + "&#39;";
             PlatformTestUtil.waitWithEventsDispatching("The notification asks", () -> notifications.stream()
                     .anyMatch(notification -> notification.getTitle().equals(title)), TIMEOUT);
             var question = notifications.stream().filter(n -> n.getTitle().equals(title)).findFirst().orElseThrow();
@@ -451,7 +453,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         var installation = installer.checkInstallation();
         waitForQuestions(1);
         var question = questions.get(0);
-        assertEquals("Install Test server?", question.getTitle());
+        assertEquals("Install Test server (language server)?", question.getTitle());
         var offer = question.versionOffer();
         assertNotNull("gem of mise would run the one of the system", offer);
         assertTrue(offer.isBeforeInstall());
@@ -464,7 +466,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
 
         waitForQuestions(2);
         assertEquals("use ruby@4.0.9", versionWhichIsSet());
-        assertEquals("Install Test server?", questions.get(1).getTitle());
+        assertEquals("Install Test server (language server)?", questions.get(1).getTitle());
         assertNull("gem is the one of the project now", questions.get(1).versionOffer());
         assertFalse(installation.isDone());
         answers.get(1).complete(false);
@@ -689,7 +691,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         var failure = checkStart(program, projectDir, started::incrementAndGet);
 
         assertNotNull("ruby runs, as the one of the system, but not the program", failure);
-        assertEquals("Test server doesn&#39;t run in the project &#39;" + getProject().getName() + "&#39;",
+        assertEquals("Test server (language server) doesn&#39;t run in the project &#39;"
+                        + getProject().getName() + "&#39;",
                 failure.title());
         assertTrue(failure.content(), failure.content().contains("mise use ruby@4.0.9"));
         assertEquals(List.of("Set Ruby 4.0.9 for This Project"),
@@ -895,7 +898,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
 
     private @NotNull List<Notification> messagesOfKeptServers() {
         return notifications.stream()
-                .filter(notification -> notification.getTitle().equals("Test server isn&#39;t in Ruby 4.0.9"))
+                .filter(notification -> notification.getTitle()
+                        .equals("Test server (language server) isn&#39;t in Ruby 4.0.9"))
                 .toList();
     }
 
@@ -1073,7 +1077,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         installer.checkInstallation();
         waitForQuestions(1);
         assertNull(questions.get(0).versionOffer());
-        assertEquals("Install Test server?", questions.get(0).getTitle());
+        assertEquals("Install Test server (language server)?", questions.get(0).getTitle());
         answers.get(0).complete(false);
     }
 

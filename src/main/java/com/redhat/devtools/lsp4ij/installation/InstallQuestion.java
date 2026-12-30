@@ -213,15 +213,17 @@ public record InstallQuestion(@NotNull String serverName,
     }
 
     /**
-     * Returns the title of the notification which asks this question.
+     * Returns the title of the notification which asks this question, which says whether it is about a language server
+     * or a debug adapter (#2974).
      *
      * @return the title of the notification which asks this question.
      */
     public @NotNull String getTitle() {
+        String name = settings != null ? settings.kind().describe(serverName, null) : serverName;
         return versionOffer != null && !versionOffer.isBeforeInstall()
-                ? LanguageServerBundle.message("server.installer.version.not.set.title", serverName,
+                ? LanguageServerBundle.message("server.installer.version.not.set.title", name,
                 versionOffer.getProjectName())
-                : LanguageServerBundle.message("server.installer.global.question.title", serverName);
+                : LanguageServerBundle.message("server.installer.global.question.title", name);
     }
 
     /**

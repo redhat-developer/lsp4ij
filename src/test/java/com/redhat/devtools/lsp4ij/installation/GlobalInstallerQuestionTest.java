@@ -598,7 +598,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
                 () -> !notInstalledNotifications().isEmpty(), TIMEOUT);
         var notification = notInstalledNotifications().get(0);
         assertEquals("Cannot start server", notification.getSubtitle());
-        assertEquals(SERVER_NAME, notification.getTitle());
+        assertEquals(SERVER_NAME + " (language server)", notification.getTitle());
         assertEquals(LSPNotificationConstants.LANGUAGE_SERVER_START_ERRORS_ID, notification.getGroupId());
         assertEquals(ServerStatus.not_installed, languageServer.getServerStatus());
 

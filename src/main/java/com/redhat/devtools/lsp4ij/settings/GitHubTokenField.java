@@ -42,6 +42,8 @@ import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
+
 /**
  * The field of the GitHub token of the LSP4IJ settings, which the {@code github} downloads of installers send to the
  * GitHub API when neither {@code GITHUB_TOKEN} nor {@code GH_TOKEN} is set (#2188). It's a password field, which never
@@ -197,7 +199,7 @@ final class GitHubTokenField implements Disposable {
                         // As after OK, which closes the settings before the write fails
                         Notifications.Bus.notify(new Notification(NOTIFICATION_GROUP_ID,
                                 LanguageServerBundle.message("language.server.github.token.store.failed.title"),
-                                StringUtil.escapeXmlEntities(LanguageServerBundle.message(
+                                escapeXmlEntities(LanguageServerBundle.message(
                                         "language.server.github.token.store.failed.notification", reason)),
                                 NotificationType.ERROR));
                     }
