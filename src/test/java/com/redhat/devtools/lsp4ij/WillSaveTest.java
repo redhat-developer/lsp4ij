@@ -175,6 +175,33 @@ public class WillSaveTest extends LSPCodeInsightFixtureTestCase {
         assertFalse(received().contains("willSaveWaitUntil"));
     }
 
+    public void testARequestWhichWaitsForAnotherNotificationIsNoTimeoutOfTheServer() throws Exception {
+        serverAsks(false, true);
+        open("text");
+        var wrapper = LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers().iterator().next();
+        var goOn = new CompletableFuture<Void>();
+        // As the didSave of a file which a slow disk doesn't have yet
+        var before = wrapper.sendNotification(ls -> {
+            goOn.completeOnTimeout(null, 1, TimeUnit.MINUTES).join();
+            return ls;
+        });
+        for (int i = 0; i < DocumentContentSynchronizer.WILL_SAVE_WAIT_UNTIL_MAX_TIMEOUTS; i++) {
+            type("a");
+            save();
+            // ends the UI event, as between two saves by the user
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        }
+        assertFalse(received().contains("willSaveWaitUntil"));
+        goOn.complete(null);
+        before.get(30, TimeUnit.SECONDS);
+
+        type("a");
+        save();
+
+        assertEquals("The server is still asked, once", 1,
+                received().stream().filter("willSaveWaitUntil"::equals).count());
+    }
+
     private static void serverAsks(boolean willSave, boolean willSaveWaitUntil) {
         MockLanguageServer.reset(() -> {
             var capabilities = MockLanguageServer.defaultServerCapabilities();

@@ -49,6 +49,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * A language server which reads a file from disk as it hears that the file changed or was saved reads the new content,
@@ -148,23 +149,17 @@ public class PendingFileWritesTest extends LSPCodeInsightFixtureTestCase {
                 started.countDown();
                 try {
                     goOn.await(30, TimeUnit.SECONDS);
-                    throw new UncheckedIOException(new IOException("disk full"));
+                    // As IntelliJ does when several writes failed
+                    var failures = new IllegalStateException("2 task(s) failed to execute");
+                    failures.addSuppressed(new IOException("a.txt: disk full"));
+                    failures.addSuppressed(new IOException("b.txt: disk full"));
+                    throw failures;
                 } catch (InterruptedException e) {
                     throw new IllegalStateException("the write was interrupted", e);
                 }
             }
         };
-        var file = new LightVirtualFile("saved.txt") {
-            @Override
-            public @NotNull VirtualFileSystem getFileSystem() {
-                return fileSystem;
-            }
-
-            @Override
-            public boolean isInLocalFileSystem() {
-                return true;
-            }
-        };
+        var file = fileOf(fileSystem);
 
         var waiting = new Thread(() -> PendingFileWrites.await(file, myFixture.getProject()), "notifications");
         waiting.start();
@@ -178,7 +173,54 @@ public class PendingFileWritesTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the user must be told of the failure",
                 () -> !notifications.isEmpty(), 10);
         var content = notifications.element().getContent();
-        assertTrue(content, content.contains("disk full"));
+        assertTrue(content, content.contains("a.txt: disk full, b.txt: disk full"));
+    }
+
+    public void testADiskWhichDoesNotAnswerIsWaitedForOnlyOnce() throws Exception {
+        var waits = new AtomicInteger();
+        var answer = new CountDownLatch(1);
+        var ended = new CountDownLatch(1);
+        var file = fileOf(new DummyFileSystem() {
+            @Override
+            public Path getNioPath(@NotNull VirtualFile file) {
+                waits.incrementAndGet();
+                try {
+                    answer.await(1, TimeUnit.MINUTES);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                ended.countDown();
+                return null;
+            }
+        });
+        try {
+            PendingFileWrites.await(file, myFixture.getProject(), 100);
+            // It would wait for the minute
+            PendingFileWrites.await(file, myFixture.getProject(), TimeUnit.MINUTES.toMillis(2));
+            assertEquals(1, waits.get());
+        } finally {
+            answer.countDown();
+        }
+        assertTrue("the first one ends", ended.await(30, TimeUnit.SECONDS));
+
+        PlatformTestUtil.waitWithEventsDispatching("the disk answers again, so it is waited for again", () -> {
+            PendingFileWrites.await(file, myFixture.getProject(), 10_000);
+            return waits.get() == 2;
+        }, 10);
+    }
+
+    private static VirtualFile fileOf(VirtualFileSystem fileSystem) {
+        return new LightVirtualFile("saved.txt") {
+            @Override
+            public @NotNull VirtualFileSystem getFileSystem() {
+                return fileSystem;
+            }
+
+            @Override
+            public boolean isInLocalFileSystem() {
+                return true;
+            }
+        };
     }
 
     private void saveAfterLargeFile(Document document, String content, int round) {

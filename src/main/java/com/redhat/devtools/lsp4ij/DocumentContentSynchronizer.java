@@ -78,7 +78,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
     private static final long WAIT_AFTER_SENDING_DID_OPEN = 500L;
 
     // After this many textDocument/willSaveWaitUntil timeouts, the request is no longer sent for the document
-    private static final int WILL_SAVE_WAIT_UNTIL_MAX_TIMEOUTS = 3;
+    static final int WILL_SAVE_WAIT_UNTIL_MAX_TIMEOUTS = 3;
 
     private final @NotNull LanguageServerWrapper languageServerWrapper;
     private final @NotNull Document document;
@@ -612,15 +612,27 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             return;
         }
         // Sent from the dispatcher once the notifications before it are, so that the server has the text and the willSave
+        var sent = new AtomicBoolean();
         CompletableFuture<List<TextEdit>> request = languageServerWrapper.sendNotification(ls -> ls)
-                .thenCompose(ls -> ls != null
-                        ? ls.getTextDocumentService().willSaveWaitUntil(params)
-                        : CompletableFuture.completedFuture(null));
+                .thenCompose(ls -> {
+                    if (ls == null) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    sent.set(true);
+                    return ls.getTextDocumentService().willSaveWaitUntil(params);
+                });
         List<TextEdit> edits;
         try {
             edits = request.get(Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
         } catch (TimeoutException e) {
             request.cancel(true);
+            if (!sent.get()) {
+                // Not the fault of the server: a notification before it, as the didSave of another file, still waits
+                // for the disk (#2975)
+                LOGGER.warn("textDocument/willSaveWaitUntil for '{}' isn't sent: the notifications before it still wait",
+                        fileUri);
+                return;
+            }
             willSaveWaitUntilTimeouts++;
             LOGGER.warn("textDocument/willSaveWaitUntil for '{}' took too long, so its edits are dropped{}", fileUri,
                     willSaveWaitUntilTimeouts < WILL_SAVE_WAIT_UNTIL_MAX_TIMEOUTS ? "" : ", and it is no longer sent for this document");

@@ -20,12 +20,18 @@ import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Waits for the writes to disk that IntelliJ still has to do for files which it has saved.
@@ -39,7 +45,10 @@ public final class PendingFileWrites {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PendingFileWrites.class);
 
-    private static final long TIMEOUT_SECONDS = 10;
+    private static final long TIMEOUT_MILLIS = 10_000;
+
+    // The last wait which took too long, on a disk which doesn't answer
+    private static volatile @Nullable Future<?> hanging;
 
     private PendingFileWrites() {
     }
@@ -47,23 +56,34 @@ public final class PendingFileWrites {
     /**
      * Waits until the content of the given file, and of the other files that were saved before this call, is on disk,
      * for a limited time, so that a disk which doesn't answer doesn't hold back the language server for good. It must
-     * not be called on the EDT.
+     * not be called on the EDT. While an earlier wait which took too long still goes on, it doesn't wait: the limits
+     * of several files, or of several language servers, would add up.
      *
      * @param file    the file whose content must be on disk.
      * @param project the project to tell of a write which failed.
      */
     public static void await(@NotNull VirtualFile file, @NotNull Project project) {
-        if (!file.isInLocalFileSystem()) {
+        await(file, project, TIMEOUT_MILLIS);
+    }
+
+    @VisibleForTesting
+    static void await(@NotNull VirtualFile file, @NotNull Project project, long timeoutMillis) {
+        var earlier = hanging;
+        if (!file.isInLocalFileSystem() || earlier != null && !earlier.isDone()) {
             return;
         }
         // On a thread of the application: it can do the writes itself, and the stop of a language server interrupts the
         // thread of its notifications, which would leave a file half written
         var writes = AppExecutorUtil.getAppExecutorService().submit(() -> flush(file, project));
         try {
-            writes.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            writes.get(timeoutMillis, TimeUnit.MILLISECONDS);
+            hanging = null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (TimeoutException e) {
+            hanging = writes;
+            LOGGER.warn("The files saved before the notification of '{}' aren't written to disk yet", file.getUrl(), e);
+        } catch (ExecutionException e) {
             LOGGER.warn("Cannot wait until '{}' is written to disk", file.getUrl(), e);
         }
     }
@@ -82,9 +102,20 @@ public final class PendingFileWrites {
             if (!project.isDisposed()) {
                 new Notification(LSPNotificationConstants.LSP4IJ_GENERAL_NOTIFICATIONS_ID,
                         LanguageServerBundle.message("file.write.failed.title"),
-                        LanguageServerBundle.message("file.write.failed.content", String.valueOf(e.getMessage())),
+                        LanguageServerBundle.message("file.write.failed.content", getReason(e)),
                         NotificationType.ERROR).notify(project);
             }
         }
+    }
+
+    /**
+     * Returns the messages of the writes which failed: when several did, IntelliJ gives an exception which only counts
+     * them, and has theirs as suppressed ones.
+     */
+    private static @NotNull String getReason(@NotNull Exception failure) {
+        var failures = failure.getSuppressed();
+        return failures.length == 0 ? String.valueOf(failure.getMessage())
+                : Stream.of(failures).map(Throwable::getMessage).filter(Objects::nonNull).distinct()
+                .collect(Collectors.joining(", "));
     }
 }
