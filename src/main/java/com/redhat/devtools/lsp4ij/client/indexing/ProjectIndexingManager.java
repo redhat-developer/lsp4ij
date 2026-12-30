@@ -38,6 +38,7 @@ import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -62,6 +63,8 @@ public class ProjectIndexingManager implements Disposable {
     private volatile boolean followed;
     // Connects the files which editors show, once they are found
     private volatile @NotNull Executor connector = AppExecutorUtil.getAppExecutorService();
+    // Done once the files which the last refresh found are connected, for the tests
+    private volatile @NotNull CompletableFuture<?> lastRefresh = CompletableFuture.completedFuture(null);
     private final Set<VirtualFile> filesToRefresh;
 
     private static CompletableFuture<Void> waitForIndexingAllFuture;
@@ -139,6 +142,11 @@ public class ProjectIndexingManager implements Disposable {
     }
 
     @TestOnly
+    public @NotNull CompletableFuture<?> getLastRefresh() {
+        return lastRefresh;
+    }
+
+    @TestOnly
     public void setIndexing(boolean indexing) {
         if (indexing) {
             this.indexing = true;
@@ -197,22 +205,30 @@ public class ProjectIndexingManager implements Disposable {
         return psiFile != null ? new ShownFile(psiFile, editorCloses) : null;
     }
 
+    /**
+     * Refreshes the editors of the given files at the end of the indexing.
+     */
+    private void refreshOnceIndexed(@NotNull Set<VirtualFile> files) {
+        filesToRefresh.addAll(files);
+        if (!isIndexingAll()) {
+            // It ended meanwhile, without these files
+            refreshEditorsIfIndexed();
+        }
+    }
+
     private void connect(@NotNull List<ShownFile> files, @NotNull Set<VirtualFile> asked) {
         if (project.isDisposed()) {
             return;
         }
         if (isIndexingAll()) {
             // Indexes again: the end of that indexing refreshes the files
-            filesToRefresh.addAll(asked);
-            if (!isIndexingAll()) {
-                // It ended meanwhile, without these files
-                refreshEditorsIfIndexed();
-            }
+            refreshOnceIndexed(asked);
             return;
         }
+        var refreshes = new ArrayList<CompletableFuture<?>>();
         for (var file : files) {
             try {
-                refreshEditorsOf(file);
+                refreshes.add(refreshEditorsOf(file));
             } catch (CancellationException e) {
                 // The project closes, or the file is gone. ProcessCanceledException is one too
             } catch (RuntimeException e) {
@@ -220,9 +236,10 @@ public class ProjectIndexingManager implements Disposable {
                 LOGGER.warn("Error while refreshing the editors of '{}' after the indexing", file.file().getName(), e);
             }
         }
+        lastRefresh = CompletableFuture.allOf(refreshes.toArray(CompletableFuture[]::new));
     }
 
-    private void refreshEditorsOf(@NotNull ShownFile shownFile) {
+    private @NotNull CompletableFuture<?> refreshEditorsOf(@NotNull ShownFile shownFile) {
         var file = shownFile.file();
         // The editor which shows the file keeps it connected once the scope is closed
         var connection = DocumentConnectionScope.forEditor(shownFile.editorCloses());
@@ -235,7 +252,7 @@ public class ProjectIndexingManager implements Disposable {
             connection.close();
             throw e;
         }
-        connected.thenAccept(servers -> {
+        return connected.thenAccept(servers -> {
             if (!servers.isEmpty()) {
                 EditorFeatureManager.getInstance(project)
                         .refreshEditorFeature(file, EditorFeatureType.ALL, true, new PsiFileCancelChecker(file));
@@ -352,7 +369,7 @@ public class ProjectIndexingManager implements Disposable {
         if (ProjectIndexingManager.isIndexingAll()) {
             // The file is associated to a language server, but the project is indexing
             // Execute the LSP feature when the project indexing process is finished.
-            manager.filesToRefresh.add(file);
+            manager.refreshOnceIndexed(Set.of(file));
             return ExecuteLSPFeatureStatus.AFTER_INDEXING;
         }
         // The file is associated to a language server, execute the LSP feature now.

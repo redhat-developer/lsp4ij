@@ -121,7 +121,9 @@ public class ProjectsIndexingTest extends LSPCodeInsightFixtureTestCase {
             PlatformTestUtil.waitWithEventsDispatching("the connection must be tried", attempted::isDone,
                     TIMEOUT_SECONDS);
             assertTrue(editor.isDisposed());
-            // It would have sent its didOpen before that of a later connection
+            var refresh = manager.getLastRefresh();
+            PlatformTestUtil.waitWithEventsDispatching("the refresh must end", refresh::isDone, TIMEOUT_SECONDS);
+            // A didOpen of the closed file would be sent before that of a later connection
             connect("later.ts", connection);
             assertFalse("the closed file must stay disconnected",
                     MockLanguageServer.INSTANCE.getNotifications().contains("didOpen:closed.ts"));
