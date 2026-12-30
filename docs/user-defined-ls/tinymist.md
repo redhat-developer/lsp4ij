@@ -49,8 +49,8 @@ saved, and to break long lines when the file is formatted:
 ```
 
 The `Export PDF` code lens at the top of a Typst file fails with `output path is relative`: Tinymist 0.15.14 gives its
-own command a file URI, which only its VS Code extension turns into the path that the command expects. Use
-`"tinymist.exportPdf": "onSave"` instead.
+own command a file URI, where the command expects a path. Its VS Code extension has other code lenses instead. Use
+`"tinymist.exportPdf": "onSave"` to export the PDF.
 
 ## Highlighting
 
