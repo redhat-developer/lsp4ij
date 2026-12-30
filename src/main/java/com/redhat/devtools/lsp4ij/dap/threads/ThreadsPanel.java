@@ -20,7 +20,6 @@ import com.intellij.openapi.actionSystem.DataSink;
 import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.util.IconLoader;
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.ColoredTableCellRenderer;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.ScrollPaneFactory;
@@ -290,8 +289,6 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
                         append(" [" + getRunStateText(thread.getState())
                                 + (stopDescription != null ? ": " + stopDescription : "") + "]",
                                 SimpleTextAttributes.GRAYED_ATTRIBUTES);
-                        // The column may be too narrow for it
-                        setToolTipText(stopDescription != null ? StringUtil.escapeXmlEntities(stopDescription) : null);
                         setIcon(getRunStateIcon(thread.getState()));
                     }
                 }
