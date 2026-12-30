@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
@@ -201,6 +203,15 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
             // Stop active Language Servers and clean up resources before the project is closed.
             LanguageServerLifecycleManager.getInstance(project).dispose();
             LanguageServiceAccessor.getInstance(project).projectClosing(project);
+        }
+
+        @Override
+        public void projectClosed(@NotNull Project project) {
+            // The features of the other projects also waited for the indexing of the closed one, if it was indexing.
+            // Later, as the project is closed in a write action
+            var application = ApplicationManager.getApplication();
+            application.invokeLater(ProjectIndexingManager::refreshEditorsIfIndexed, ModalityState.nonModal(),
+                    unused -> application.isDisposed());
         }
     }
 }

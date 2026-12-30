@@ -10,19 +10,33 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorKind;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.UnindexedFilesScannerExecutor;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.indexing.CancelledScanning;
+import com.intellij.util.indexing.ScanningParameters;
+import com.intellij.util.indexing.UnindexedFilesScanner;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import kotlinx.coroutines.CompletableDeferred;
+import kotlinx.coroutines.CompletableDeferredKt;
+import kotlinx.coroutines.Job;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Tests of {@link ProjectIndexingManager}: when the LSP features wait for the indexing, and what its end
@@ -36,31 +50,71 @@ public class ProjectsIndexingTest extends LSPCodeInsightFixtureTestCase {
         super("*.ts");
     }
 
-    public void testAProjectIndexesFromTheStartOfADumbModeToItsEnd() {
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        waitUntilIndexingEnds(myFixture.getProject());
+    }
+
+    public void testAProjectIndexesUntilTheScanWhichOutlastsItsDumbModeEnds() {
         var project = myFixture.getProject();
-        assertFalse(ProjectIndexingManager.isIndexing(project));
+        var scan = new HeldScan(project);
+        try {
+            DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+                assertTrue(ProjectIndexingManager.isIndexing(project));
+                scan.start();
+            });
+            waitForTheEventsPostedBefore();
+            assertFalse(DumbService.isDumb(project));
+            assertTrue("the files are still scanned", scan.isRunning());
+            assertTrue("the scan belongs to the indexing", ProjectIndexingManager.isIndexing(project));
+        } finally {
+            scan.end();
+        }
 
-        DumbModeTestUtils.runInDumbModeSynchronously(project,
-                () -> assertTrue(ProjectIndexingManager.isIndexing(project)));
-
-        PlatformTestUtil.waitWithEventsDispatching("the indexing must end with the dumb mode",
+        PlatformTestUtil.waitWithEventsDispatching("the indexing must end with the scan",
                 () -> !ProjectIndexingManager.isIndexing(project), TIMEOUT_SECONDS);
     }
 
+    public void testALaterScanWithoutADumbModeDoesNotPauseTheFeatures() {
+        var project = myFixture.getProject();
+        var scan = new HeldScan(project);
+        try {
+            scan.start();
+            waitForTheEventsPostedBefore();
+
+            assertTrue(scan.isRunning());
+            assertFalse(DumbService.isDumb(project));
+            assertFalse(ProjectIndexingManager.isIndexing(project));
+        } finally {
+            scan.end();
+        }
+    }
+
     public void testTheEndOfTheIndexingOfAnotherProjectConnectsTheFilesWhichWaitedForIt() throws Exception {
+        assertTheFilesWhichWaitedForAnotherProjectAreConnected(
+                other -> ProjectIndexingManager.getInstance(other).setIndexing(false));
+    }
+
+    public void testTheCloseOfAProjectWhichIndexesConnectsTheFilesWhichWaitedForIt() throws Exception {
+        assertTheFilesWhichWaitedForAnotherProjectAreConnected(PlatformTestUtil::forceCloseProjectWithoutSaving);
+    }
+
+    private void assertTheFilesWhichWaitedForAnotherProjectAreConnected(@NotNull Consumer<Project> end)
+            throws Exception {
+        var project = myFixture.getProject();
         var file = myFixture.addFileToProject("shown.ts", "const shown=1;");
         var opened = new CompletableFuture<DidOpenTextDocumentParams>();
         MockLanguageServer.INSTANCE.getTextDocumentService().setDidOpenCallback(opened,
                 params -> params.getTextDocument().getUri().endsWith("/shown.ts"));
         var directory = FileUtil.createTempDirectory("other", null);
         var other = PlatformTestUtil.loadAndOpenProject(directory.toPath(), getTestRootDisposable());
-        PlatformTestUtil.waitWithEventsDispatching("both projects must be indexed",
-                () -> !ProjectIndexingManager.isIndexingAll(), TIMEOUT_SECONDS);
         // An editor which connects no file by itself, as the selection of a tab does
-        var project = myFixture.getProject();
         var document = Objects.requireNonNull(LSPIJUtils.getDocument(file.getVirtualFile()));
         var preview = EditorFactory.getInstance().createViewer(document, project, EditorKind.PREVIEW);
         try {
+            PlatformTestUtil.waitWithEventsDispatching("both projects must be indexed",
+                    () -> !ProjectIndexingManager.isIndexingAll(), TIMEOUT_SECONDS);
             ProjectIndexingManager.getInstance(other).setIndexing(true);
             ProjectIndexingManager.getInstance(project).setIndexing(true);
             assertEquals(ExecuteLSPFeatureStatus.AFTER_INDEXING, ProjectIndexingManager.canExecuteLSPFeature(file));
@@ -68,13 +122,50 @@ public class ProjectsIndexingTest extends LSPCodeInsightFixtureTestCase {
             assertEquals("the features wait for the other project too",
                     ExecuteLSPFeatureStatus.AFTER_INDEXING, ProjectIndexingManager.canExecuteLSPFeature(file));
 
-            ProjectIndexingManager.getInstance(other).setIndexing(false);
+            end.accept(other);
 
             PlatformTestUtil.waitWithEventsDispatching("the file must be connected once no project indexes",
                     opened::isDone, TIMEOUT_SECONDS);
         } finally {
+            ProjectIndexingManager.getInstance(project).setIndexing(false);
             EditorFactory.getInstance().releaseEditor(preview);
-            PlatformTestUtil.forceCloseProjectWithoutSaving(other);
+            if (!other.isDisposed()) {
+                PlatformTestUtil.forceCloseProjectWithoutSaving(other);
+            }
+        }
+    }
+
+    private static void waitForTheEventsPostedBefore() {
+        var dispatched = new AtomicBoolean();
+        ApplicationManager.getApplication().invokeLater(() -> dispatched.set(true), ModalityState.any());
+        PlatformTestUtil.waitWithEventsDispatching("the EDT must run the events posted before", dispatched::get,
+                TIMEOUT_SECONDS);
+    }
+
+    /**
+     * A scan of the files of a project by IntelliJ, which runs until the test ends it, and then scans nothing.
+     */
+    private static final class HeldScan {
+
+        private final CompletableDeferred<ScanningParameters> files =
+                CompletableDeferredKt.CompletableDeferred((Job) null);
+        private final @NotNull Project project;
+
+        private HeldScan(@NotNull Project project) {
+            this.project = project;
+        }
+
+        private void start() {
+            new UnindexedFilesScanner(project, files).queue();
+        }
+
+        private boolean isRunning() {
+            return UnindexedFilesScannerExecutor.getInstance(project).isRunning().getValue();
+        }
+
+        private void end() {
+            files.complete(CancelledScanning.INSTANCE);
+            PlatformTestUtil.waitWithEventsDispatching("the scan must end", () -> !isRunning(), TIMEOUT_SECONDS);
         }
     }
 }

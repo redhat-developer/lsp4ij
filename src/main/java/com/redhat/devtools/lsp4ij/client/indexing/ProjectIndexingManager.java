@@ -32,9 +32,13 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArraySet;
 
@@ -45,9 +49,13 @@ import java.util.concurrent.CopyOnWriteArraySet;
  */
 public class ProjectIndexingManager implements Disposable {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ProjectIndexingManager.class);
+
     private final @NotNull Project project;
     // From the start of a dumb mode until IntelliJ is smart again and no longer scans the files of the project
     private volatile boolean indexing;
+    // Whether an indexing of the project was followed from its start or in its course
+    private volatile boolean followed;
     private final Set<VirtualFile> filesToRefresh;
 
     private static CompletableFuture<Void> waitForIndexingAllFuture;
@@ -105,6 +113,7 @@ public class ProjectIndexingManager implements Disposable {
      */
     private void onStartedIndexing() {
         indexing = true;
+        followed = true;
         DumbService.getInstance(project).runWhenSmart(this::onFinishedIndexing);
     }
 
@@ -132,7 +141,8 @@ public class ProjectIndexingManager implements Disposable {
      * refreshes their editors: the code vision, the inlay hints, the folding, etc. Those of each open project, as the
      * features of a project also wait for the indexing of the others.
      */
-    private static void refreshEditorsIfIndexed() {
+    @ApiStatus.Internal
+    public static void refreshEditorsIfIndexed() {
         if (isIndexingAll()) {
             return;
         }
@@ -159,14 +169,33 @@ public class ProjectIndexingManager implements Disposable {
                         .toList())
                 .expireWith(this)
                 .submit(AppExecutorUtil.getAppExecutorService())
-                .onSuccess(files -> {
-                    if (isIndexingAll()) {
-                        // Indexes again: the end of that indexing refreshes the files
-                        filesToRefresh.addAll(asked);
-                        return;
-                    }
-                    files.forEach(this::refreshEditorsOf);
-                });
+                // Not in the read action of the search, which a write action cancels: the files would be lost
+                .onSuccess(files -> AppExecutorUtil.getAppExecutorService().execute(() -> connect(files, asked)));
+    }
+
+    private void connect(@NotNull List<PsiFile> files, @NotNull Set<VirtualFile> asked) {
+        if (project.isDisposed()) {
+            return;
+        }
+        if (isIndexingAll()) {
+            // Indexes again: the end of that indexing refreshes the files
+            filesToRefresh.addAll(asked);
+            if (!isIndexingAll()) {
+                // It ended meanwhile, without these files
+                refreshEditorsIfIndexed();
+            }
+            return;
+        }
+        for (var file : files) {
+            try {
+                refreshEditorsOf(file);
+            } catch (CancellationException e) {
+                // The project closes, or the file is gone. ProcessCanceledException is one too
+            } catch (RuntimeException e) {
+                // The other files are still refreshed
+                LOGGER.warn("Error while refreshing the editors of '{}' after the indexing", file.getName(), e);
+            }
+        }
     }
 
     private void refreshEditorsOf(@NotNull PsiFile file) {
@@ -210,8 +239,8 @@ public class ProjectIndexingManager implements Disposable {
         @Override
         public void exitDumbMode() {
             var manager = getInstance(project);
-            if (!manager.indexing) {
-                // Nothing asked before whether the project is indexing. The first dumb mode can end before the first
+            if (!manager.followed) {
+                // Nothing asked during the first dumb mode whether the project is indexing. It can end before the first
                 // scan, which another dumb mode follows
                 manager.onStartedIndexing();
             }
@@ -220,7 +249,10 @@ public class ProjectIndexingManager implements Disposable {
 
     @Override
     public void dispose() {
-        CancellationSupport.cancel(waitForIndexingAllFuture);
+        if (ProjectManager.getInstance().getOpenProjects().length == 0) {
+            // The other open projects still wait for it
+            CancellationSupport.cancel(waitForIndexingAllFuture);
+        }
     }
 
     public static CompletableFuture<Void> waitForIndexingAll() {
