@@ -15,17 +15,24 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.impl.CoreProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.NioFiles;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerManager;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.installation.DebugAdapterServerInstallerBase;
@@ -37,20 +44,28 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguag
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -70,6 +85,10 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     private Path projectDir;
     private Path tools;
     private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
+    // The ones of the language servers, which end after their stop
+    private final List<ProcessHandle> processes = new ArrayList<>();
+    // Where a language server starts, when it isn't the directory of the project
+    private @Nullable Path startDirectory;
     // What happens at the end of a check, before the installer goes on, when set
     private volatile @Nullable Runnable afterCheck;
     // What happens before the installer selects the project of its next check, when set
@@ -91,11 +110,18 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                       [ -f version-is-set.txt ] && echo '[{"version": "4.0.9"}]' && exit 0
                       [ -f project-version.txt ] && echo '[{"version": "3.3.0"}]' || echo '[]' ;;
                   use) [ -f mise-fails.txt ] && exit 1; echo "$@" > version-is-set.txt ;;
+                  which) [ -f version-is-set.txt ] && [ ! -f "$2-is-missing.txt" ] && echo "installs/$2" ;;
                 esac""", """
                 @echo off
                 if "%1"=="ls" goto ls
+                if "%1"=="which" goto which
                 if exist mise-fails.txt exit /b 1
                 echo %*> version-is-set.txt
+                exit /b 0
+                :which
+                if exist %2-is-missing.txt exit /b 1
+                if not exist version-is-set.txt exit /b 1
+                echo installs/%2
                 exit /b 0
                 :ls
                 if exist mise-is-unsure.txt exit /b 1
@@ -107,9 +133,11 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                   --version) echo 'asdf version 0.18.0' ;;
                   current) echo 'ruby            ______          ______          '; exit 126 ;;
                   set) echo "$@" > version-is-set.txt ;;
+                  which) [ -f version-is-set.txt ] && echo "installs/$2" ;;
                 esac""", """
                 @echo off
                 if "%1"=="--version" (echo asdf version 0.18.0& exit /b 0)
+                if "%1"=="which" (if exist version-is-set.txt (echo installs/%2& exit /b 0) else exit /b 1)
                 if "%1"=="current" (echo ruby            ______          ______& exit /b 126)
                 echo %*> version-is-set.txt""");
         getProject().getMessageBus().connect(getTestRootDisposable())
@@ -136,6 +164,15 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         try {
             for (var definition : definitions) {
                 LanguageServersRegistry.getInstance().removeServerDefinition(getProject(), definition);
+            }
+            // Windows deletes no directory in which a process runs
+            for (var process : processes) {
+                try {
+                    process.onExit().get(TIMEOUT, TimeUnit.SECONDS);
+                } catch (TimeoutException e) {
+                    process.destroyForcibly();
+                    process.onExit().get(TIMEOUT, TimeUnit.SECONDS);
+                }
             }
             NioFiles.deleteRecursively(tools);
         } catch (Throwable e) {
@@ -703,6 +740,283 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         assertFalse(Files.exists(tools.resolve("ran.txt")));
     }
 
+    public void testALanguageServerWhichRunsIsRestartedIfItIsInThatVersion() throws Exception {
+        var languageServer = languageServerWhichRuns(".local/share/mise/shims/running-ls");
+        var start = languageServer.getRunningStart();
+        assertEquals(List.of("before"), starts());
+
+        setVersionOfAnotherServer();
+
+        PlatformTestUtil.waitWithEventsDispatching("It runs again, with the version", () -> starts().size() == 2
+                && languageServer.getServerStatus() == ServerStatus.started, TIMEOUT);
+        assertEquals(List.of("before", "version"), starts());
+        keepProcess(languageServer);
+        assertNotSame(start, languageServer.getRunningStart());
+        assertEmpty(messagesOfKeptServers());
+
+        // As the check for a start from before it, which a restart by the user replaced meanwhile
+        var restarted = languageServer.getRunningStart();
+        inBackground(() -> {
+            languageServer.restartIfRunning(start);
+            return null;
+        });
+        assertSame(restarted, languageServer.getRunningStart());
+        assertEquals("No other start", List.of("before", "version"), starts());
+    }
+
+    public void testALanguageServerWhichRunsAndIsNotInThatVersionKeepsRunning() throws Exception {
+        var languageServer = languageServerWhichRuns(".local/share/mise/shims/running-ls");
+        var start = languageServer.getRunningStart();
+        Files.writeString(projectDir.resolve("running-ls-is-missing.txt"), "");
+
+        setVersionOfAnotherServer();
+
+        PlatformTestUtil.waitWithEventsDispatching("The user is told", () -> !messagesOfKeptServers().isEmpty(),
+                TIMEOUT);
+        String content = messagesOfKeptServers().get(0).getContent();
+        assertTrue(content, content.contains("Test server keeps running with the Ruby from before"));
+        assertSame(start, languageServer.getRunningStart());
+        assertEquals(List.of("before"), starts());
+    }
+
+    public void testALanguageServerWhichRunsAndIsNoShimKeepsRunning() throws Exception {
+        assertKeepsRunningWithoutAWord(languageServerWhichRuns("bin/running-ls"), "before");
+    }
+
+    public void testALanguageServerOfAnotherToolKeepsRunning() throws Exception {
+        assertKeepsRunningWithoutAWord(languageServerWhichRuns(".local/share/mise/shims/running-ls", "node"), "before");
+    }
+
+    /**
+     * The action of a start whose runtime doesn't run, which isn't the one of a server without a version.
+     */
+    public void testTheActionOfAStartWhoseRuntimeDoesNotRunRestartsTheOthers() throws Exception {
+        var languageServer = languageServerWhichRuns(".local/share/mise/shims/running-ls");
+        // From here on, ruby is a shim which fails without a version
+        NioFiles.deleteRecursively(tools.resolve(SystemInfo.isWindows ? "bin/ruby.cmd" : "bin/ruby"));
+        program(tools.resolve(".local/share/mise/shims/ruby"), "it fails");
+        var startsAgain = new AtomicInteger();
+        var failure = checkStart(script(tools.resolve("bin/other-ls"), "exit 0", "@exit /b 0"), projectDir,
+                startsAgain::incrementAndGet);
+        assertNotNull(failure);
+        assertEquals("Ruby doesn't run", StringUtil.unescapeXmlEntities(failure.title()));
+
+        fire(failure);
+
+        PlatformTestUtil.waitWithEventsDispatching("It runs again, with the version", () -> starts().size() == 2
+                && languageServer.getServerStatus() == ServerStatus.started, TIMEOUT);
+        waitForTheEndOfTheBackgroundTask();
+        keepProcess(languageServer);
+        assertEquals(List.of("before", "version"), starts());
+        assertEquals(1, startsAgain.get());
+    }
+
+    public void testALanguageServerInADirectoryWithAVersionOfItsOwnIsNotRestarted() throws Exception {
+        startDirectory = Files.createDirectory(projectDir.resolve("server"));
+        Files.writeString(startDirectory.resolve("version-is-set.txt"), "");
+        assertKeepsRunningWithoutAWord(languageServerWhichRuns(".local/share/mise/shims/running-ls"), "version");
+    }
+
+    public void testALanguageServerWhichIsNotInTheVersionOfItsOwnDirectoryKeepsRunning() throws Exception {
+        startDirectory = Files.createDirectory(projectDir.resolve("server"));
+        // Ruby 3.3.0, which doesn't have it: to install it in the version of the project wouldn't help
+        Files.writeString(startDirectory.resolve("project-version.txt"), "");
+        assertKeepsRunningWithoutAWord(languageServerWhichRuns(".local/share/mise/shims/running-ls"), "before");
+    }
+
+    private void assertKeepsRunningWithoutAWord(@NotNull LanguageServerWrapper languageServer,
+                                                @NotNull String start) throws Exception {
+        var running = languageServer.getRunningStart();
+
+        setVersionOfAnotherServer();
+        waitForTheEndOfTheBackgroundTask();
+
+        assertSame(running, languageServer.getRunningStart());
+        assertEmpty(messagesOfKeptServers());
+        assertEquals(List.of(start), starts());
+    }
+
+    public void testALanguageServerOfAsdfWhichRunsIsRestarted() throws Exception {
+        var languageServer = languageServerWhichRuns(".asdf/shims/running-ls");
+        var installation = installerOf(program(tools.resolve(".asdf/shims/fake-ls"),
+                "No version is set for command fake-ls",
+                "Consider adding one of the following versions in your config file at .tool-versions", "ruby 4.0.9"))
+                .checkInstallation();
+        waitForQuestions(1);
+
+        questions.get(0).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("It runs again, with the version", () -> starts().size() == 2
+                && languageServer.getServerStatus() == ServerStatus.started, TIMEOUT);
+        assertTrue(installation.isDone());
+        assertEquals(List.of("before", "version"), starts());
+        keepProcess(languageServer);
+    }
+
+    public void testTheMessageFromBeforeGoesOnceTheServerWasCheckedAgain() throws Exception {
+        ruby();
+        var other = installerWhichGemInstalls(shimOfGem());
+        var definition = definitions.get(definitions.size() - 1);
+        declined(other);
+        // The start asks again, and Not now then shows the message
+        start(definition);
+        waitForQuestions(2);
+        answers.get(1).complete(false);
+        PlatformTestUtil.waitWithEventsDispatching("It says that it can't start",
+                () -> wrapperOf(definition) != null && wrapperOf(definition).getStartError() != null, TIMEOUT);
+        var message = wrapperOf(definition).getStartError();
+
+        installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(3);
+        assertSame("It still shows", message, wrapperOf(definition).getStartError());
+        questions.get(2).versionOffer().setVersion();
+
+        PlatformTestUtil.waitWithEventsDispatching("The message goes", message::isExpired, TIMEOUT);
+        assertNull("No other one comes", wrapperOf(definition).getStartError());
+        assertTrue(other.isInstallationDeclined());
+        assertSize(3, questions);
+    }
+
+    /**
+     * Sets the version with the question of another server, and waits until its check passes.
+     */
+    private void setVersionOfAnotherServer() throws IOException {
+        int number = questions.size() + 1;
+        var installation = installerOfShim(NOT_SET).checkInstallation();
+        waitForQuestions(number);
+        questions.get(number - 1).versionOffer().setVersion();
+        PlatformTestUtil.waitWithEventsDispatching("The version is set", installation::isDone, TIMEOUT);
+    }
+
+    private static void waitForTheEndOfTheBackgroundTask() {
+        PlatformTestUtil.waitWithEventsDispatching("The task which set the version ends",
+                () -> CoreProgressManager.getCurrentIndicators().isEmpty(), TIMEOUT);
+    }
+
+    private @NotNull List<Notification> messagesOfKeptServers() {
+        return notifications.stream()
+                .filter(notification -> notification.getTitle().equals("Test server isn&#39;t in Ruby 4.0.9"))
+                .toList();
+    }
+
+    /**
+     * Returns whether a version was set at each start of the language server of {@link #languageServerWhichRuns}.
+     */
+    private @NotNull List<String> starts() {
+        try {
+            Path starts = tools.resolve("starts.txt");
+            return Files.exists(starts) ? Files.readAllLines(starts).stream().map(String::strip).toList() : List.of();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private void keepProcess(@NotNull LanguageServerWrapper languageServer) {
+        ProcessHandle.of(Objects.requireNonNull(languageServer.getCurrentProcessId())).ifPresent(process -> {
+            // Those of a batch file too
+            process.descendants().forEach(processes::add);
+            processes.add(process);
+        });
+    }
+
+    private void start(@NotNull UserDefinedLanguageServerDefinition definition) {
+        // No file of it is open
+        LanguageServerManager.getInstance(getProject())
+                .start(definition, new LanguageServerManager.StartOptions().setForceStart(true));
+    }
+
+    private @Nullable LanguageServerWrapper wrapperOf(@NotNull UserDefinedLanguageServerDefinition definition) {
+        return LanguageServiceAccessor.getInstance(getProject()).getStartedServers().stream()
+                .filter(languageServer -> languageServer.getServerDefinition() == definition)
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Starts a language server with a program at the given path, which runs without a version too, as mise runs the one
+     * of the system then, and waits until it runs.
+     */
+    private @NotNull LanguageServerWrapper languageServerWhichRuns(@NotNull String path) throws Exception {
+        return languageServerWhichRuns(path, "ruby");
+    }
+
+    private @NotNull LanguageServerWrapper languageServerWhichRuns(@NotNull String path,
+                                                                   @NotNull String tool) throws Exception {
+        ruby();
+        String java = ProcessHandle.current().info().command()
+                .orElse(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        String classes = Objects.requireNonNull(PathManager.getJarPathForClass(AnsweringServer.class));
+        String run = "\"" + java + "\" -cp \"" + classes + "\" " + quoted(AnsweringServer.class.getName());
+        Path starts = tools.resolve("starts.txt");
+        installerOf(script(tools.resolve(path), """
+                [ "$1" = --version ] && exit 0
+                [ -f version-is-set.txt ] && echo version >> 'STARTS' || echo before >> 'STARTS'
+                exec RUN""".replace("STARTS", starts.toString()).replace("RUN", run), """
+                @echo off
+                if "%1"=="--version" exit /b 0
+                if exist version-is-set.txt (echo version>> "STARTS") else (echo before>> "STARTS")
+                RUN""".replace("STARTS", starts.toString()).replace("RUN", run)), "gem install fake-ls", tool);
+        var definition = definitions.get(definitions.size() - 1);
+        start(definition);
+        PlatformTestUtil.waitWithEventsDispatching(() -> "The language server runs: "
+                + (wrapperOf(definition) == null ? "none" : wrapperOf(definition).getServerStatus() + " "
+                + wrapperOf(definition).getServerError()), () -> wrapperOf(definition) != null
+                && wrapperOf(definition).getServerStatus() == ServerStatus.started, TIMEOUT);
+        startDirectory = null;
+        var languageServer = Objects.requireNonNull(wrapperOf(definition));
+        keepProcess(languageServer);
+        return languageServer;
+    }
+
+    private static @NotNull String quoted(@NotNull String argument) {
+        // The $ of a nested class, which a shell takes for a variable
+        return SystemInfo.isWindows ? argument : "'" + argument + "'";
+    }
+
+    /**
+     * The process of a language server without capabilities, which answers each request until its input ends.
+     */
+    public static final class AnsweringServer {
+
+        private static final Pattern ID = Pattern.compile("\"id\":\\s*(\"[^\"]*\"|\\d+)");
+
+        public static void main(String[] args) throws IOException {
+            var in = new BufferedInputStream(System.in);
+            int length = 0;
+            while (true) {
+                String line = readLine(in);
+                if (line == null) {
+                    return;
+                }
+                if (line.startsWith("Content-Length:")) {
+                    length = Integer.parseInt(line.substring(line.indexOf(':') + 1).strip());
+                } else if (line.isEmpty()) {
+                    String message = new String(in.readNBytes(length), StandardCharsets.UTF_8);
+                    var id = ID.matcher(message);
+                    if (message.contains("\"method\":\"exit\"")) {
+                        return;
+                    }
+                    if (message.contains("\"method\"") && id.find()) {
+                        String answer = "{\"jsonrpc\":\"2.0\",\"id\":" + id.group(1)
+                                + ",\"result\":{\"capabilities\":{}}}";
+                        System.out.print("Content-Length: " + answer.length() + "\r\n\r\n" + answer);
+                        System.out.flush();
+                    }
+                }
+            }
+        }
+
+        private static @Nullable String readLine(@NotNull InputStream in) throws IOException {
+            var line = new StringBuilder();
+            for (int read = in.read(); read != '\n'; read = in.read()) {
+                if (read == -1) {
+                    return null;
+                }
+                line.append((char) read);
+            }
+            return line.toString().strip();
+        }
+    }
+
     private void ruby() throws IOException {
         script(tools.resolve("bin/ruby"), "echo 'ruby 2.6.10'", "@echo ruby 2.6.10");
     }
@@ -796,8 +1110,9 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                                                              @NotNull String run,
                                                              @NotNull String tool) {
         var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "Test server",
-                null, null, "\"" + program + "\" --stdio", null, Map.of(), true, null, false, null, null, null,
-                null, """
+                null, null, "\"" + program + "\" --stdio",
+                (startDirectory != null ? startDirectory : projectDir).toString(), pathWithTools(), true, null,
+                false, null, null, null, null, """
                 {
                   "name": "Test server",
                   "scope": "global",
@@ -868,8 +1183,18 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     private @NotNull Map<String, String> environment() {
         Map<String, String> environment = new HashMap<>(EnvironmentUtil.getEnvironmentMap());
         String name = environment.keySet().stream().filter("PATH"::equalsIgnoreCase).findFirst().orElse("PATH");
-        environment.merge(name, tools.resolve("bin").toString(), (path, bin) -> bin + File.pathSeparator + path);
+        String directories = tools.resolve("bin") + File.pathSeparator + tools.resolve(".local/share/mise/shims");
+        environment.merge(name, directories, (path, first) -> first + File.pathSeparator + path);
         return environment;
+    }
+
+    /**
+     * Returns the PATH of {@link #environment()}, for the process of a language server.
+     */
+    private @NotNull Map<String, String> pathWithTools() {
+        Map<String, String> path = new HashMap<>(environment());
+        path.keySet().removeIf(name -> !"PATH".equalsIgnoreCase(name));
+        return path;
     }
 
     private static @NotNull Path script(@NotNull Path file, @NotNull String shellBody, @NotNull String windowsBody)

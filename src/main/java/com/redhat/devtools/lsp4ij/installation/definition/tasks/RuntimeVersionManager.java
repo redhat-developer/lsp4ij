@@ -278,6 +278,53 @@ enum RuntimeVersionManager {
     }
 
     /**
+     * Returns the file of the program which the given shim runs in the given directory, as the {@code which} of this
+     * version manager says, or null if no version which is set there has it, or if it fails: running the shim doesn't
+     * tell it, as mise then runs the program of the system, if there is one, and the program can be one which waits
+     * for its client.
+     *
+     * @param executable  the program of this version manager.
+     * @param shim        the file of the shim.
+     * @param directory   the directory where the command runs.
+     * @param environment the environment of the command.
+     * @return the file of the program, or null.
+     */
+    @Nullable String which(@NotNull Path executable,
+                           @NotNull Path shim,
+                           @NotNull Path directory,
+                           @NotNull Map<String, String> environment) {
+        String name = shim.getFileName().toString();
+        if (SystemInfo.isWindows) {
+            // As ruby-lsp of ruby-lsp.cmd
+            name = name.replaceFirst("(?i)\\.(exe|cmd|bat)$", "");
+        }
+        var output = run(List.of(executable.toString(), "which", name), directory, environment);
+        return output == null || output.isTimeout() || output.getExitCode() != 0 || output.getStdout().isBlank()
+                ? null : output.getStdout().strip();
+    }
+
+    /**
+     * Returns true if the given directory sets the given version of the given tool, as this version manager says, and
+     * false if it sets another one, as in a directory with a version of its own, or if the version manager fails.
+     */
+    boolean setsVersion(@NotNull Path executable,
+                        @NotNull String tool,
+                        @NotNull String version,
+                        @NotNull Path directory,
+                        @NotNull Map<String, String> environment) {
+        var output = run(this == MISE
+                        ? List.of(executable.toString(), "ls", "--current", "--json", tool)
+                        : List.of(executable.toString(), "current", tool),
+                directory, environment);
+        if (output == null || output.isTimeout() || output.getExitCode() != 0) {
+            return false;
+        }
+        return this == MISE ? parseMiseVersions(output.getStdout(), tool).contains(version)
+                : output.getStdout().lines().map(line -> List.of(line.strip().split("\\s+")))
+                .anyMatch(words -> words.size() > 1 && tool.equals(words.get(0)) && version.equals(words.get(1)));
+    }
+
+    /**
      * Returns the version of the given tool which the given output of a shim of this version manager names, as one
      * which has the program of the shim, when the shim says that no version is set, or null if it names none or failed
      * for another reason (#2865). mise names it in the command which sets it, as {@code mise use -g ruby@4.0.9}, and

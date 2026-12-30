@@ -549,6 +549,37 @@ public class LanguageServerWrapper implements Disposable {
         restart(true);
     }
 
+    /**
+     * Returns the start of the process of this language server, while it starts or runs, which each start has one of
+     * its own of, or null if it doesn't run, or if its connection provider doesn't say how it starts it.
+     */
+    @ApiStatus.Internal
+    public @Nullable ServerProcessStart getRunningStart() {
+        var context = currentInitializingContext;
+        return (serverStatus == ServerStatus.started || serverStatus == ServerStatus.starting) && context != null
+                && context.provider instanceof ServerProcessStart start ? start : null;
+    }
+
+    /**
+     * Restarts this language server if it still runs with the given start, so that it takes the version of its runtime
+     * which was set for the project since (#2973), and not if it was stopped, or started again, meanwhile.
+     */
+    @ApiStatus.Internal
+    public synchronized void restartIfRunning(@NotNull ServerProcessStart start) {
+        if (!isDisposed() && getRunningStart() == start) {
+            restartOnItsOwn();
+        }
+    }
+
+    /**
+     * Returns the notification which says that this language server can't start, while it shows, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable Notification getStartError() {
+        var notification = errorNotification;
+        return notification != null && !notification.isExpired() ? notification : null;
+    }
+
     private synchronized void restart(boolean onItsOwn) {
         // From before the stop, which disconnects the open documents, until they are connected again or the start ends
         // without that
