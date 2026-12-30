@@ -171,8 +171,8 @@ record LanguageServersOfTool(@NotNull List<Running> running, @NotNull List<NotIn
         Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.title",
                         serverName, runtimeName, fix.version())),
-                LanguageServerBundle.messageHtmlBody("server.installer.version.kept.content", serverName, runtimeName,
-                        fix.version()),
+                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.content",
+                        serverName, runtimeName, fix.version())),
                 NotificationType.INFORMATION), project);
     }
 }
