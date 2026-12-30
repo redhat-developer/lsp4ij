@@ -80,6 +80,30 @@ public class DAPThreadRunStatesTest {
     }
 
     @Test
+    void aStopWithADescriptionLeavesAThreadWhichExitedAsItIs() {
+        var exited = new ThreadEventArguments();
+        exited.setThreadId(MAIN);
+        exited.setReason(ThreadEventArgumentsReason.EXITED);
+        var args = stopped(MAIN, true);
+        args.setDescription("Paused");
+
+        assertStates(DAPThreadRunStates.INITIAL.thread(exited).stopped(args), EXITED, STOPPED, STOPPED);
+    }
+
+    @Test
+    void eachThreadKeepsTheDescriptionOfItsOwnStop() {
+        var main = stopped(MAIN, null);
+        main.setDescription("Paused at A");
+        var worker = stopped(WORKER, null);
+        worker.setDescription("Paused at B");
+
+        var states = DAPThreadRunStates.INITIAL.stopped(main).stopped(worker);
+
+        assertEquals("Paused at A", states.getStopDescription(MAIN));
+        assertEquals("Paused at B", states.getStopDescription(WORKER));
+    }
+
+    @Test
     void theTextOfAStopStandsInForItsDescription() {
         var args = stopped(MAIN, null);
         args.setDescription(" ");

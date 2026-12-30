@@ -161,8 +161,9 @@ public final class DAPThreadRunStates {
         String description = getStopDescription(args);
         if (Boolean.TRUE.equals(args.getAllThreadsStopped())) {
             var stopped = withAllThreads(DAPThreadRunState.STOPPED, false);
-            // Only the thread of the event stopped for the reason which it gives
-            return threadId != null && description != null ? stopped.withStoppedThread(threadId, description) : stopped;
+            // Only the thread of the event stopped for the reason which it gives, unless it exited
+            return threadId != null && description != null && stopped.getState(threadId) == DAPThreadRunState.STOPPED ?
+                    stopped.withStoppedThread(threadId, description) : stopped;
         }
         return threadId != null ? withStoppedThread(threadId, description) : this;
     }
