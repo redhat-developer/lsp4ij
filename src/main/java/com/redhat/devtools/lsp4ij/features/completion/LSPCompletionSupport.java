@@ -10,9 +10,13 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.completion;
 
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.LanguageServersWhileIndexing;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
@@ -39,6 +43,10 @@ public class LSPCompletionSupport extends AbstractLSPDocumentFeatureSupport<LSPC
 
     private Integer previousOffset;
 
+    // true if the items were loaded while the IDE indexed, from only some of the language servers of the file, see
+    // LSPHoverSupport
+    private boolean loadedWhileIndexing;
+
     public LSPCompletionSupport(@NotNull PsiFile file) {
         super(file, true, true);
     }
@@ -53,18 +61,44 @@ public class LSPCompletionSupport extends AbstractLSPDocumentFeatureSupport<LSPC
     }
 
     @Override
+    protected boolean checkValid() {
+        return super.checkValid()
+                && loadedWhileIndexing == ProjectIndexingManager.isWaitingForIndexing(getFile().getProject());
+    }
+
+    @Override
     protected CompletableFuture<List<CompletionData>> doLoad(@NotNull LSPCompletionParams params,
                                                              @NotNull CancellationSupport cancellationSupport) {
         PsiFile file = super.getFile();
-        return getCompletions(file, params, cancellationSupport);
+        // Read once, for the language servers which are asked and for the items which are kept
+        loadedWhileIndexing = ProjectIndexingManager.isWaitingForIndexing(file.getProject());
+        return getCompletions(file, params, loadedWhileIndexing, cancellationSupport);
+    }
+
+    /**
+     * Returns true if a language server of the given file which runs already completes while the IDE indexes.
+     *
+     * @param file the file.
+     * @return true if a language server of the given file which runs already completes while the IDE indexes.
+     */
+    static boolean canCompleteWhileIndexing(@NotNull PsiFile file) {
+        return LanguageServersWhileIndexing.hasAny(file, f -> isEnabledWhileIndexing(f, file));
+    }
+
+    private static boolean isEnabledWhileIndexing(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file) {
+        var completionFeature = clientFeatures.getCompletionFeature();
+        return completionFeature.isEnabledWhileIndexing(file) && completionFeature.isEnabled(file);
     }
 
     private static @NotNull CompletableFuture<List<CompletionData>> getCompletions(@NotNull PsiFile file,
                                                                                    @NotNull LSPCompletionParams params,
+                                                                                   boolean whileIndexing,
                                                                                    @NotNull CancellationSupport cancellationSupport) {
 
         return getLanguageServers(file,
-                f -> f.getCompletionFeature().isEnabled(file),
+                f -> whileIndexing
+                        ? LanguageServersWhileIndexing.isAsked(f, file, cf -> isEnabledWhileIndexing(cf, file))
+                        : f.getCompletionFeature().isEnabled(file),
                 f -> f.getCompletionFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
@@ -76,7 +110,14 @@ public class LSPCompletionSupport extends AbstractLSPDocumentFeatureSupport<LSPC
                     // Collect list of textDocument/completion future for each language servers
                     List<CompletableFuture<List<CompletionData>>> completionPerServerFutures = languageServers
                             .stream()
-                            .map(languageServer -> getCompletionsFor(params, file, languageServer, cancellationSupport))
+                            .map(languageServer -> {
+                                try {
+                                    return getCompletionsFor(params, file, languageServer, cancellationSupport);
+                                } catch (IndexNotReadyException e) {
+                                    // The other language servers still answer, see LanguageServersWhileIndexing
+                                    return CompletableFuture.completedFuture(List.<CompletionData>of());
+                                }
+                            })
                             .toList();
 
                     // Merge list of textDocument/completion future in one future which return the list of completion items

@@ -24,6 +24,12 @@ import org.jetbrains.annotations.NotNull;
 public class UserDefinedCompletionFeature extends LSPCompletionFeature {
 
     @Override
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        // A user-defined language server knows nothing of the IDE, so it needs none of its indexes
+        return true;
+    }
+
+    @Override
     public boolean useContextAwareSorting(@NotNull PsiFile file) {
         ClientConfigurableLanguageServerDefinition serverDefinition = (ClientConfigurableLanguageServerDefinition) getClientFeatures().getServerDefinition();
         ClientConfigurationSettings clientConfiguration = serverDefinition.getLanguageServerClientConfiguration();
