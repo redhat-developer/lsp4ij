@@ -13,7 +13,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Says when a test may dispose the project of a debug session whose debug adapter's process has ended.
  */
-final class DebugAdapterProcessEnd {
+public final class DebugAdapterProcessEnd {
 
     private DebugAdapterProcessEnd() {
     }
@@ -29,7 +29,7 @@ final class DebugAdapterProcessEnd {
      * @param handler the process handler of a debug adapter.
      * @return true once the end of the process has been told to all its listeners, and false otherwise.
      */
-    static boolean isNotified(@NotNull ProcessHandler handler) {
+    public static boolean isNotified(@NotNull ProcessHandler handler) {
         // Without waiting: true once the handler has notified the end and the thread which waited for it is done
         return handler.waitFor(0);
     }

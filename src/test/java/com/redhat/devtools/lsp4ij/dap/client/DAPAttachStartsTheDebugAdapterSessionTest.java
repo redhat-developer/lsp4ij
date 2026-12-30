@@ -20,6 +20,7 @@ import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterProcessEnd;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import org.eclipse.lsp4j.debug.launch.DSPLauncher;
@@ -54,6 +55,13 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
             if (session != null && !session.isStopped()) {
                 session.stop();
             }
+            if (session != null) {
+                var process = session.getDebugProcess().getProcessHandler();
+                PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
+            }
+        } catch (Throwable e) {
+            addSuppressedException(e);
         } finally {
             super.tearDown();
         }
@@ -77,7 +85,10 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
                         .buildAndExecute());
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter gets the request that starts its session", () -> {
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
-            session = sessions.length == 1 ? sessions[0] : null;
+            if (sessions.length == 1) {
+                // Kept also once it ends, so that the end of the test waits for its process
+                session = sessions[0];
+            }
             return session != null && holdsALine(record);
         }, BOUND_SECONDS);
 
