@@ -652,8 +652,9 @@ Your plugin can also register its DAP server with the `debugAdapterServer` exten
 give each configuration its id with `setServerId("my-test-debugger")`, and its command for the run with `setCommand`,
 which overrides the DAP server's. Its factory then decides which files the DAP server debugs, without mappings in each
 configuration, and what `Debug` from a file does for them: `prepareConfiguration` returning `false` creates no
-configuration, so that your line markers create them. The exception breakpoints are those of the DAP server, for all
-its runs, and the conversion never changes a configuration of a DAP server of a plugin.
+configuration, so that your line markers create them. A configuration has the exception breakpoints which the user
+chose last for the DAP server, until the user changes them in one of its debug sessions, which it then keeps, and the
+conversion never changes a configuration of a DAP server of a plugin.
 
 ```xml
 <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
