@@ -28,7 +28,8 @@ At the first start, the [installer](../Installer.md) downloads the archive of th
 | Windows | x64           | `tinymist-x86_64-pc-windows-msvc.zip`       |
 | Windows | ARM64         | `tinymist-aarch64-pc-windows-msvc.zip`      |
 
-If the GitHub API gives no release, it downloads version 0.15.14.
+If the GitHub API gives no release, it looks for the latest one without the API, and downloads version 0.15.14 if that
+gives none either.
 
 To use a `tinymist` of your own, as one which a package manager installed, set the command to its path followed by
 `lsp`, and empty the `Installer` tab before you click `OK`.
@@ -49,7 +50,8 @@ saved, and to break long lines when the file is formatted:
 ```
 
 The `Export PDF` code lens at the top of a Typst file fails with `output path is relative`: Tinymist 0.15.14 gives its
-own command a file URI, where the command expects a path. Its VS Code extension has other code lenses instead. Use
+own command a file URI, where the command expects a path
+([tinymist#2831](https://github.com/Myriad-Dreamin/tinymist/issues/2831)). Its VS Code extension has other code lenses instead. Use
 `"tinymist.exportPdf": "onSave"` to export the PDF.
 
 ## Highlighting
