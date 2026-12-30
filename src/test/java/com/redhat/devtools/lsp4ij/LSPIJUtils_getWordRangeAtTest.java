@@ -11,12 +11,13 @@
 package com.redhat.devtools.lsp4ij;
 
 import com.intellij.openapi.editor.Document;
+import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
 import static com.redhat.devtools.lsp4ij.LSP4IJAssert.assertWordRangeAt;
 
 /**
- * Tests for {@link LSPIJUtils#getWordRangeAt(Document, int)}.
+ * Tests for {@link LSPIJUtils#getWordRangeAt(Document, PsiFile, int)}.
  */
 public class LSPIJUtils_getWordRangeAtTest extends BasePlatformTestCase {
 

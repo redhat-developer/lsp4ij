@@ -26,6 +26,7 @@ import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
 import com.intellij.xdebugger.frame.XValue;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterProcessEnd;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugSessionConsoleText;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
@@ -103,15 +104,23 @@ public class DAPSessionTreeTest extends HeavyPlatformTestCase {
                 // The project is disposed once the end of the process is told to all its listeners, see
                 // DebugAdapterProcessEnd, and the threads which read its output are gone
                 PlatformTestUtil.waitWithEventsDispatching("the debug adapter ends with its session",
-                        () -> adapterProcess.waitFor(0), BOUND_SECONDS);
+                        () -> DebugAdapterProcessEnd.isNotified(adapterProcess), BOUND_SECONDS);
                 PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                         DAPAttachStartsTheDebugAdapterSessionTest::isConnectionClosed, BOUND_SECONDS);
             }
-            if (server != null) {
-                server.close();
-            }
+        } catch (Throwable e) {
+            // Not lost under the threads of the server, which the test framework would report instead
+            addSuppressedException(e);
         } finally {
-            super.tearDown();
+            try {
+                if (server != null) {
+                    server.close();
+                }
+            } catch (Throwable e) {
+                addSuppressedException(e);
+            } finally {
+                super.tearDown();
+            }
         }
     }
 

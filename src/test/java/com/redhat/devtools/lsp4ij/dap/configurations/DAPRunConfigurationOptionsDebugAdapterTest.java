@@ -829,7 +829,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
 
     /**
      * Options of a plugin, which give the command of the debug adapter themselves, through the getter which LSP4IJ
-     * before 0.31.0 read: an override of the deprecated getter, on purpose.
+     * before 0.31.0 read.
      */
     public static class PluginCommandOptions extends DAPRunConfigurationOptions {
 

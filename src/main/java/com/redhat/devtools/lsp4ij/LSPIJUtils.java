@@ -820,8 +820,9 @@ public class LSPIJUtils {
      * @param range    the LSP range to convert.
      * @param document the document.
      * @return the IJ {@link TextRange} from the given LSP range and null otherwise.
+     * @deprecated use {@link #toTextRange(Range, Document, PsiFile, boolean)}, which takes the PSI file too.
      */
-    @Deprecated
+    @Deprecated(since = "0.6.0", forRemoval = true)
     public static @Nullable TextRange toTextRange(@NotNull Range range,
                                                   @NotNull Document document,
                                                   boolean adjust) {
@@ -898,8 +899,9 @@ public class LSPIJUtils {
      * @param document
      * @param offset
      * @return the word range from the document at given offset and null otherwise.
+     * @deprecated use {@link #getWordRangeAt(Document, PsiFile, int)}, which takes the PSI file too.
      */
-    @Deprecated
+    @Deprecated(since = "0.6.0", forRemoval = true)
     @Nullable
     public static TextRange getWordRangeAt(@NotNull Document document,
                                            int offset) {
