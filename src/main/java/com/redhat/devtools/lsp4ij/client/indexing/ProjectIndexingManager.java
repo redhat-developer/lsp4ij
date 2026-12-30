@@ -63,7 +63,8 @@ public class ProjectIndexingManager implements Disposable {
     private volatile boolean followed;
     // Connects the files which editors show, once they are found
     private volatile @NotNull Executor connector = AppExecutorUtil.getAppExecutorService();
-    // Done once the files which the last refresh found are connected, for the tests
+    // Done once the last refresh has connected the files it found, and asked for the refresh of their editors, for the
+    // tests. It is pending from the end of the indexing on
     private volatile @NotNull CompletableFuture<?> lastRefresh = CompletableFuture.completedFuture(null);
     private final Set<VirtualFile> filesToRefresh;
 
@@ -178,6 +179,8 @@ public class ProjectIndexingManager implements Disposable {
             return;
         }
         filesToRefresh.removeAll(asked);
+        var refreshed = new CompletableFuture<Void>();
+        lastRefresh = refreshed;
         // Not on the EDT, on which the indexing ends: the language servers of a file are searched
         ReadAction.nonBlocking(() -> asked.stream()
                         // A feature can ask about a file which no editor shows, as Find Usages from the Project view:
@@ -188,7 +191,9 @@ public class ProjectIndexingManager implements Disposable {
                 .expireWith(this)
                 .submit(AppExecutorUtil.getAppExecutorService())
                 // Not in the read action of the search, which a write action cancels: the files would be lost
-                .onSuccess(files -> connector.execute(() -> connect(files, asked)));
+                .onSuccess(files -> connector.execute(() -> connect(files, asked)
+                        .whenComplete((unused, error) -> refreshed.complete(null))))
+                .onError(error -> refreshed.complete(null));
     }
 
     /**
@@ -216,14 +221,14 @@ public class ProjectIndexingManager implements Disposable {
         }
     }
 
-    private void connect(@NotNull List<ShownFile> files, @NotNull Set<VirtualFile> asked) {
+    private @NotNull CompletableFuture<?> connect(@NotNull List<ShownFile> files, @NotNull Set<VirtualFile> asked) {
         if (project.isDisposed()) {
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         if (isIndexingAll()) {
             // Indexes again: the end of that indexing refreshes the files
             refreshOnceIndexed(asked);
-            return;
+            return CompletableFuture.completedFuture(null);
         }
         var refreshes = new ArrayList<CompletableFuture<?>>();
         for (var file : files) {
@@ -236,7 +241,7 @@ public class ProjectIndexingManager implements Disposable {
                 LOGGER.warn("Error while refreshing the editors of '{}' after the indexing", file.file().getName(), e);
             }
         }
-        lastRefresh = CompletableFuture.allOf(refreshes.toArray(CompletableFuture[]::new));
+        return CompletableFuture.allOf(refreshes.toArray(CompletableFuture[]::new));
     }
 
     private @NotNull CompletableFuture<?> refreshEditorsOf(@NotNull ShownFile shownFile) {

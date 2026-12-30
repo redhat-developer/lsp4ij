@@ -60,6 +60,7 @@ public abstract class LSPCodeBlockProviderFixtureTestCase extends LSPCodeInsight
         // Initialize the language server
         awaitLanguageServers(file);
 
+        waitUntilEditorsAreRefreshed(project);
         EditorTestUtil.buildInitialFoldingsInBackground(editor);
 
         CaretModel caretModel = editor.getCaretModel();
