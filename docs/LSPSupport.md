@@ -568,6 +568,10 @@ you can use `order="first"` to gain priority:
         implementationClass="com.redhat.devtools.lsp4ij.features.signatureHelp.LSPParameterInfoHandler"/>
 ```
 
+While the IDE indexes, only a user-defined language server which runs already is asked, and the one of a plugin which
+turns it on with `isEnabledWhileIndexing` of the [LSP signatureHelp feature](./LSPApi.md#lsp-signatureHelp-feature), as
+for the [hover](#hover).
+
 While the popup is shown, a change of the text or of the caret asks the language servers again, as a retrigger
 (`isRetrigger`, with the last reply as `activeSignatureHelp`), and the popup shows the signatures as the last reply
 describes them:
