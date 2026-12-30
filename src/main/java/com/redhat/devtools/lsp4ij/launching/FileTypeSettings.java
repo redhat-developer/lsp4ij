@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.launching;
 
 /**
  * Backward-compatible
+ *
+ * @deprecated use {@link com.redhat.devtools.lsp4ij.templates.FileTypeSettings}.
  */
-@Deprecated
+@Deprecated(since = "0.14.0", forRemoval = true)
 public class FileTypeSettings extends com.redhat.devtools.lsp4ij.templates.FileTypeSettings {
 }

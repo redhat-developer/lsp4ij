@@ -166,7 +166,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      * @deprecated use {@link #createStartServerCommandLine(String, String, Map, boolean)}, which takes the working
      * directory too.
      */
-    @Deprecated
+    @Deprecated(since = "0.30.0", forRemoval = true)
     protected @NotNull GeneralCommandLine createStartServerCommandLine(@Nullable String command,
                                                                        @NotNull Map<String, String> userEnvironmentVariables,
                                                                        boolean includeSystemEnvironmentVariables) throws ExecutionException {
