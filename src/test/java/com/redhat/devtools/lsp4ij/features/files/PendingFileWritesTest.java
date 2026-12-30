@@ -81,8 +81,11 @@ public class PendingFileWritesTest extends LSPCodeInsightFixtureTestCase {
     public void testAWatchedFileHasItsNewContentWhenTheServerHearsOfTheChange() throws Exception {
         var watched = createFile("watched.watched");
         connect(myFixture.configureByText("main.foo", "").getVirtualFile());
-        var watcher = new FileSystemWatcher(Either.forRight(
-                new RelativePattern(Either.forRight(directory.toUri().toString()), "*.watched")));
+        // From the root of the disk, which LSP4IJ doesn't refresh: it would refresh the directory, if the pattern named
+        // it, and find a file which is half written changed on disk
+        var watcher = new FileSystemWatcher(Either.forRight(new RelativePattern(
+                Either.forRight(directory.getRoot().toUri().toString()),
+                "**/" + directory.getFileName() + "/*.watched")));
         MockLanguageServer.INSTANCE.getRemoteProxies().get(0)
                 .registerCapability(new RegistrationParams(List.of(new Registration("watched",
                         "workspace/didChangeWatchedFiles",
