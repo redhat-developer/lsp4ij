@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.options.EnvironmentVariable
 import com.redhat.devtools.lsp4ij.dap.configurations.options.FileOptionConfigurable;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
@@ -357,8 +358,9 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     /**
      * Returns the exception breakpoint filters of the debug sessions of this descriptor: those of the run configuration
      * when it has no debug adapter, as the id of this descriptor is then its name (#2603), or one of its project, whose
-     * folder doesn't keep them (#2588), and otherwise those which the settings of the IDE keep under the id of its
-     * debug adapter, for all its run configurations.
+     * folder doesn't keep them (#2588), or once the user changed them in one of its debug sessions (#2774), and
+     * otherwise those which the settings of the IDE keep under the id of its debug adapter, the last ones which the
+     * user chose for it.
      *
      * @return the exception breakpoint filters of the debug sessions of this descriptor.
      */
@@ -377,8 +379,32 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
                 dapOptions.takeExceptionFiltersOf(serverDefinition.getId());
                 return dapOptions.getOrCreateExceptionFilters();
             }
+            var own = dapOptions.getExceptionFilters();
+            if (own != null) {
+                return own;
+            }
         }
         return super.getExceptionFilterSettings();
+    }
+
+    /**
+     * Keeps the given exception breakpoint filters, which the user changed in a debug session, in the run
+     * configuration (#2774): not before, so that a run configuration which a team shares doesn't change because it is
+     * debugged. The settings of the IDE keep a copy of them under the id of its debug adapter, unless it is one of the
+     * project, for the run configurations without their own, as one which is made from the next file to debug.
+     */
+    @Override
+    @ApiStatus.Internal
+    public void keepExceptionFilterSettings(@NotNull FilterItemSettings filters) {
+        if (options instanceof DAPRunConfigurationOptions dapOptions) {
+            var serverDefinition = getServerDefinition();
+            if (serverDefinition != null
+                    && !(serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition)) {
+                // The filters which the session shows, which it changes in place
+                dapOptions.setExceptionFilters(filters);
+                UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(getId(), filters.copy());
+            }
+        }
     }
 
     @Override

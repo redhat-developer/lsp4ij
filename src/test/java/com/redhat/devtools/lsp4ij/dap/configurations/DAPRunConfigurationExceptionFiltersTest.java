@@ -174,6 +174,7 @@ public class DAPRunConfigurationExceptionFiltersTest extends BasePlatformTestCas
                 .getExceptionBreakpointsFilterConditions().get("uncaught"));
 
         // A run configuration with a debug adapter doesn't take them: its sessions use those of its debug adapter
+        // until the user changes them
         addDebugAdapter();
         var withDebugAdapter = createConfiguration(NAME);
         withDebugAdapter.setServerId(debugAdapter.getId());
@@ -203,23 +204,71 @@ public class DAPRunConfigurationExceptionFiltersTest extends BasePlatformTestCas
         assertEquals(Map.of("uncaught", "e.isFatal()"), settings.getExceptionBreakpointsFilterConditions());
     }
 
-    public void testARunConfigurationWithADebugAdapterKeepsThemUnderTheIdOfItsDebugAdapter() throws Exception {
-        addDebugAdapter();
-        var configuration = createConfiguration(NAME);
-        configuration.setServerId(debugAdapter.getId());
-
-        exceptionBreakpointsOfASession(configuration).setCondition("uncaught", "IllegalArgument");
-
+    public void testARunConfigurationWithADebugAdapterHasItsOwnOnceTheUserChangesThem() throws Exception {
+        var configuration = createConfigurationOfTheDebugAdapter(NAME);
         var settings = UserDefinedDebugAdapterServerSettings.getInstance();
-        var underItsId = settings.getFilterSettings(debugAdapter.getId());
-        assertNotNull("the settings keep them under the id of the debug adapter", underItsId);
-        assertEquals(Map.of("uncaught", "IllegalArgument"), underItsId.getExceptionBreakpointsFilterConditions());
-        assertNull("the run configuration keeps none", configuration.getOptions().getExceptionFilters());
+        var panel = exceptionBreakpointsOfASession(configuration);
+        panel.refresh(filters());
+        assertNull("a session without a choice of the user doesn't change the run configuration",
+                configuration.getOptions().getExceptionFilters());
+
+        setEnabled(panel, "uncaught", true);
+        panel.setCondition("uncaught", "IllegalArgument");
+        // Also the next one, which the session changes in the filters which it shows
+        setEnabled(panel, "caught", false);
+
+        var own = configuration.getOptions().getExceptionFilters();
+        assertEquals(Map.of("uncaught", true, "caught", false), enabled(own));
+        assertEquals(Map.of("uncaught", "IllegalArgument"), own.getExceptionBreakpointsFilterConditions());
         assertNull(settings.getFilterSettings(NAME));
-        // The sessions of another run configuration of the debug adapter find them
-        var other = createConfiguration(OTHER_NAME);
-        other.setServerId(debugAdapter.getId());
-        assertEquals("IllegalArgument", exceptionBreakpointsOfASession(other).getCondition("uncaught"));
+        // A run configuration without its own starts from the last choice for the debug adapter
+        var other = createConfigurationOfTheDebugAdapter(OTHER_NAME);
+        var otherPanel = exceptionBreakpointsOfASession(other);
+        assertEquals("IllegalArgument", otherPanel.getCondition("uncaught"));
+        assertEquals(List.of("uncaught"), otherPanel.refresh(filters()).stream()
+                .map(ExceptionBreakpointsFilter::getFilter).toList());
+        assertNull(other.getOptions().getExceptionFilters());
+
+        // Its choice is its own, and the next one of the others without their own
+        otherPanel.setCondition("uncaught", "OutOfBounds");
+        setEnabled(otherPanel, "caught", true);
+        assertEquals(Map.of("uncaught", true, "caught", true), enabled(other.getOptions().getExceptionFilters()));
+        assertEquals("IllegalArgument", exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+        assertEquals(Map.of("uncaught", true, "caught", false),
+                enabled(configuration.getOptions().getExceptionFilters()));
+        assertEquals(Map.of("uncaught", "OutOfBounds"),
+                settings.getFilterSettings(debugAdapter.getId()).getExceptionBreakpointsFilterConditions());
+
+        // They are written with the run configuration, and read with it
+        var element = new Element("configuration");
+        configuration.writeExternal(element);
+        assertEquals("IllegalArgument",
+                exceptionBreakpointsOfASession(read(NAME, element)).getCondition("uncaught"));
+    }
+
+    public void testTwoSessionsOfOneDebugAdapterEachKeepTheFiltersWhichTheyShow() throws Exception {
+        var first = createConfigurationOfTheDebugAdapter(NAME);
+        var second = createConfigurationOfTheDebugAdapter(OTHER_NAME);
+        var firstPanel = exceptionBreakpointsOfASession(first);
+        firstPanel.refresh(filters());
+        // Which starts after it, and replaces the filters which the settings keep by its own
+        var secondPanel = exceptionBreakpointsOfASession(second);
+        secondPanel.refresh(filters());
+
+        setEnabled(firstPanel, "uncaught", true);
+        setEnabled(secondPanel, "caught", false);
+
+        assertEquals(Map.of("uncaught", true, "caught", true), enabled(first.getOptions().getExceptionFilters()));
+        assertEquals(Map.of("uncaught", false, "caught", false), enabled(second.getOptions().getExceptionFilters()));
+    }
+
+    private @NotNull DAPRunConfiguration createConfigurationOfTheDebugAdapter(@NotNull String name) {
+        if (debugAdapter == null) {
+            addDebugAdapter();
+        }
+        var configuration = createConfiguration(name);
+        configuration.setServerId(debugAdapter.getId());
+        return configuration;
     }
 
     /**

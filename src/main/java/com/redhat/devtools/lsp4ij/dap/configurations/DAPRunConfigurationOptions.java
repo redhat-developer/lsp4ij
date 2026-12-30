@@ -1468,12 +1468,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     // Exception breakpoints
 
     /**
-     * Returns the exception breakpoint filters which the debug sessions of the run configuration chose while it had no
-     * debug adapter, or one of its project, with their conditions, as they are stored, for the serializer. Without a
+     * Returns the exception breakpoint filters which the debug sessions of the run configuration chose, with their
+     * conditions, as they are stored, for the serializer. Without a
      * debug adapter, its debug sessions keep them in the run configuration, with which they are shared, copied, renamed
-     * and deleted (#2603), and so do they with a debug adapter of its project, whose folder doesn't keep them (#2588);
-     * with a debug adapter of the IDE or of a plugin, the settings of the IDE keep them under its id, for all its run
-     * configurations.
+     * and deleted (#2603), and so do they with a debug adapter of its project, whose folder doesn't keep them (#2588),
+     * and with one of the IDE or of a plugin once the user changed them in a debug session (#2774): until then, the
+     * run configuration has none, and uses those which the settings of the IDE keep under the id of its debug adapter.
      *
      * @return the exception breakpoint filters, or null if the run configuration has none.
      */

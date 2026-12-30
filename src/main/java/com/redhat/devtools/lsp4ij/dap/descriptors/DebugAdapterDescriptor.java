@@ -549,6 +549,17 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         return filters;
     }
 
+    /**
+     * Keeps the given exception breakpoint filters, those of {@link #getExceptionFilterSettings()}, once the user
+     * changed them in a debug session. They are changed in place, where they are kept already.
+     *
+     * @param filters the exception breakpoint filters which the user changed.
+     */
+    @ApiStatus.Internal
+    public void keepExceptionFilterSettings(@NotNull FilterItemSettings filters) {
+        // Do nothing
+    }
+
     @Override
     public boolean isDebuggableFile(@NotNull VirtualFile file, @NotNull Project project) {
         return serverDefinition != null && serverDefinition.isDebuggableFile(file, project);

@@ -1671,6 +1671,13 @@ public final class ProjectLanguageServers implements Disposable {
                     after.setTransport(definition.getTransport());
                 }
                 event = changeOf(definition, before, after);
+                if (event == null && (!folder.equals(definition.getFolder())
+                        || !Objects.equals(before.getServerUrl(), after.getServerUrl()))) {
+                    // A change which starts nothing again, for the pages which show it (#2774)
+                    event = new LanguageServerChangedEvent(
+                            LanguageServerDefinitionListener.LanguageServerDefinitionEvent.UpdatedBy.USER, project,
+                            definition, false, false, false, false, false, false, false, false, false);
+                }
                 definition.setFolder(folder);
                 // The command and the transport which its installed flag goes with, which those of the folder replace
                 var installedWith = definition.getCommandLineAndTransport();

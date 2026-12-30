@@ -665,6 +665,28 @@ public class ProjectDebugAdaptersReloadTest extends ProjectDebugAdaptersTestCase
                 projectAdapter.getModel().launchConfigurations().get(0).getContent());
     }
 
+    public void testAPullOfOnlyTheUrlTellsThePagesWhichShowTheDebugAdapter() throws Exception {
+        var adapters = ProjectDebugAdapters.getInstance(getProject());
+        var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
+        assertEquals(WriteResult.WRITTEN, adapters.write(projectAdapter, projectAdapter.getModel()));
+        waitForTheDisk(projectAdapter);
+        var changes = recordChanges();
+
+        Path file = projectAdapter.getFolder().resolve(TEMPLATE_FILE_NAME);
+        var template = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        template.addProperty("url", "https://pulled.example");
+        Files.writeString(file, template.toString());
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        assertEquals("https://pulled.example", projectAdapter.getModel().url());
+        assertEquals(1, changes.size());
+        var change = changes.get(0);
+        assertSame(projectAdapter, change.serverDefinition);
+        assertFalse(change.nameChanged || change.commandChanged || change.transportChanged || change.mappingsChanged
+                || change.launchConfigurationsContentChanged || change.changesInstallation());
+    }
+
     public void testAWriteAfterAPullKeepsWhatThePullChanged() throws Exception {
         var adapters = ProjectDebugAdapters.getInstance(getProject());
         var projectAdapter = registerProjectAdapter(UUID.randomUUID().toString());
