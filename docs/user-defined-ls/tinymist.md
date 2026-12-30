@@ -1,8 +1,8 @@
 # Tinymist
 
 To enable [Typst](https://typst.app/) language support in your IDE, you can integrate
-[Tinymist](https://github.com/Myriad-Dreamin/tinymist), a language server which has the Typst compiler built in. It needs
-no Typst installation.
+[Tinymist](https://github.com/Myriad-Dreamin/tinymist), a language server which has the Typst compiler built in. It
+needs no Typst installation.
 
 ## Install the language server
 
@@ -10,6 +10,10 @@ no Typst installation.
 2. Select `Tinymist` as the template. It maps `*.typ` files to the language id `typst`, and `*.typc` files to
    `typst-code`.
 3. Click `OK`, and open a Typst file.
+
+Or open a Typst file and click `Install Tinymist` in the banner of its editor.
+
+![Typst file with an error and the completion of Tinymist](../images/user-defined-ls/tinymist/editor.png)
 
 At the first start, the [installer](../Installer.md) downloads the archive of the latest
 [Tinymist release](https://github.com/Myriad-Dreamin/tinymist/releases) for your OS and architecture, and extracts
@@ -26,8 +30,8 @@ At the first start, the [installer](../Installer.md) downloads the archive of th
 
 If the GitHub API gives no release, it downloads version 0.15.14.
 
-To use a `tinymist` of your own, as one which a package manager installed, set the command to its path followed by `lsp`,
-and empty the `Installer` tab before you click `OK`.
+To use a `tinymist` of your own, as one which a package manager installed, set the command to its path followed by
+`lsp`, and empty the `Installer` tab before you click `OK`.
 
 ## Configure the language server
 
@@ -43,3 +47,12 @@ saved, and to break long lines when the file is formatted:
   "tinymist.formatterPrintWidth": 100
 }
 ```
+
+The `Export PDF` code lens at the top of a Typst file fails with `output path is relative`: Tinymist 0.15.14 gives its
+own command a file URI, which only its VS Code extension turns into the path that the command expects. Use
+`"tinymist.exportPdf": "onSave"` instead.
+
+## Highlighting
+
+IntelliJ has no TextMate grammar for Typst, so a Typst file opens as plain text, and its colors come from the semantic
+tokens of Tinymist: the keywords, strings and numbers have one, and most of the markup, such as a heading, has none.
