@@ -22,7 +22,6 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.util.PsiModificationTracker;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.redhat.devtools.lsp4ij.DocumentMatcher;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -280,11 +279,6 @@ public class HoverWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         } finally {
             registry.removeServerDefinition(project, definition);
         }
-    }
-
-    private void whileIndexing(@NotNull Runnable test) {
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
-        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     /**

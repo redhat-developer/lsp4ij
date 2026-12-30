@@ -19,7 +19,6 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.UiInterceptors;
 import com.intellij.ui.popup.AbstractPopup;
@@ -518,10 +517,5 @@ public class GoToActionsWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
         uri = LSPIJUtils.toUriAsString(file);
         assertSize(servers, awaitLanguageServers(file));
         return file;
-    }
-
-    private void whileIndexing(@NotNull Runnable test) {
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
-        waitUntilIndexingEnds(myFixture.getProject());
     }
 }

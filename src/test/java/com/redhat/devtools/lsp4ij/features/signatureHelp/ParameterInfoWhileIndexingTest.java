@@ -14,7 +14,6 @@ import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.utils.parameterInfo.MockCreateParameterInfoContext;
 import com.intellij.testFramework.utils.parameterInfo.MockUpdateParameterInfoContext;
@@ -290,10 +289,5 @@ public class ParameterInfoWhileIndexingTest extends LSPCodeInsightFixtureTestCas
         var file = myFixture.configureByText(fileName, "greet(<caret>)");
         assertSize(servers, awaitLanguageServers(file));
         return file;
-    }
-
-    private void whileIndexing(@NotNull Runnable test) {
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
-        waitUntilIndexingEnds(myFixture.getProject());
     }
 }

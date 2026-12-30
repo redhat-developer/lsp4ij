@@ -14,7 +14,6 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -224,7 +223,7 @@ public class LSPLazyCodeActionsTest extends LSPCodeInsightFixtureTestCase {
                 new LSPLazyCodeActions(List.of(diagnostic), file.getVirtualFile(), languageServer), 0);
 
         // The quick fix is DumbAware, so IntelliJ may ask it for its text while indexing
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), () -> {
+        whileIndexing(() -> {
             assertEquals("", onPooledThread(quickFix::getText));
             assertEquals(LanguageServerBundle.message("lsp.intention.code.action.kind.empty"),
                     onPooledThread(quickFix::getFamilyName));

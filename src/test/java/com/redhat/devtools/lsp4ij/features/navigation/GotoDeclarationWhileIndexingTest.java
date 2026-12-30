@@ -14,7 +14,6 @@
 package com.redhat.devtools.lsp4ij.features.navigation;
 
 import com.intellij.openapi.actionSystem.IdeActions;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
@@ -65,8 +64,7 @@ public class GotoDeclarationWhileIndexingTest extends LSPCodeInsightFixtureTestC
         var file = myFixture.configureByText("test.foo", "def thing\nuse th<caret>ing");
         assertOneElement(awaitLanguageServers(file));
 
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(),
-                () -> myFixture.performEditorAction(IdeActions.ACTION_GOTO_DECLARATION));
+        whileIndexing(() -> myFixture.performEditorAction(IdeActions.ACTION_GOTO_DECLARATION));
 
         assertEquals(4, myFixture.getCaretOffset());
     }

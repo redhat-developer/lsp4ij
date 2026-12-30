@@ -10,7 +10,6 @@ package com.redhat.devtools.lsp4ij.client.features;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -104,7 +103,7 @@ public class EditorBehaviorFeatureTest extends LSPCodeInsightFixtureTestCase {
         PsiFile file = openAFileOfTheLanguageServer();
         assertTrue(EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
 
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), () -> {
+        whileIndexing(() -> {
             assertTrue("the flag which was computed before the indexing",
                     EditorBehaviorFeature.enableSemanticTokensFileViewProvider(file));
 

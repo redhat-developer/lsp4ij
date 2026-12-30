@@ -14,7 +14,6 @@ import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -252,11 +251,6 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         var file = myFixture.configureByText(fileName, "greet<caret>");
         assertSize(servers, awaitLanguageServers(file));
         return file;
-    }
-
-    private void whileIndexing(@NotNull Runnable test) {
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
-        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     /**
