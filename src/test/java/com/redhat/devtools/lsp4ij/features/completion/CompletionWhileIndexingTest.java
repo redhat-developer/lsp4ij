@@ -11,12 +11,15 @@
 package com.redhat.devtools.lsp4ij.features.completion;
 
 import com.intellij.codeInsight.lookup.LookupElement;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPCompletionFeature;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingStrategyBase;
@@ -37,6 +40,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -45,12 +49,16 @@ import java.util.stream.Stream;
 public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
 
     private static final List<String> FIRST = List.of("greetFirst", "greetSnippet");
+    private static final List<String> SECOND = List.of("greetSecond");
     private static final List<String> BOTH = List.of("greetFirst", "greetSecond", "greetSnippet");
 
-    private volatile boolean enabledWhileIndexing;
+    // What the language server of the fixture says
+    private volatile Predicate<PsiFile> enabledWhileIndexing = file -> false;
+    private volatile Predicate<PsiFile> enabled = file -> true;
+    private volatile boolean itemsNeedAnIndex;
 
     public CompletionWhileIndexingTest() {
-        super("*.foo");
+        super("*.foo", "*.first");
     }
 
     @Override
@@ -61,7 +69,21 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
                 return super.createClientFeatures().setCompletionFeature(new LSPCompletionFeature() {
                     @Override
                     public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
-                        return enabledWhileIndexing;
+                        return enabledWhileIndexing.test(file);
+                    }
+
+                    @Override
+                    public boolean isEnabled(@NotNull PsiFile file) {
+                        return enabled.test(file);
+                    }
+
+                    @Override
+                    public LookupElement createLookupElement(@NotNull CompletionItem item,
+                                                             @NotNull LSPCompletionContext context) {
+                        if (itemsNeedAnIndex) {
+                            throw IndexNotReadyException.create();
+                        }
+                        return super.createLookupElement(item, context);
                     }
                 });
             }
@@ -88,7 +110,7 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testByDefaultOnlyAUserDefinedLanguageServerIsAsked() {
-        var file = open(1);
+        var file = open("test.foo", 1);
 
         assertFalse(new LSPCompletionFeature().isEnabledWhileIndexing(file));
         assertTrue(new UserDefinedCompletionFeature().isEnabledWhileIndexing(file));
@@ -97,8 +119,8 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testAnItemIsInsertedWhileTheIdeIndexes() {
-        enabledWhileIndexing = true;
-        open(1);
+        enabledWhileIndexing = file -> true;
+        open("test.foo", 1);
 
         whileIndexing(() -> {
             assertEquals(FIRST, complete());
@@ -108,8 +130,8 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testASnippetIsInsertedWhileTheIdeIndexes() {
-        enabledWhileIndexing = true;
-        open(1);
+        enabledWhileIndexing = file -> true;
+        open("test.foo", 1);
 
         whileIndexing(() -> {
             assertEquals(FIRST, complete());
@@ -119,7 +141,7 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testAnotherLanguageServerIsAskedOnceTheIdeHasIndexed() {
-        open(1);
+        open("test.foo", 1);
 
         whileIndexing(() -> assertEquals(List.of(), complete()));
         waitUntilIndexingEnds(myFixture.getProject());
@@ -127,9 +149,9 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testTheItemsOfSomeLanguageServersAreNotKeptOnceTheIdeHasIndexed() {
-        enabledWhileIndexing = true;
-        withASecondLanguageServer(() -> {
-            open(2);
+        enabledWhileIndexing = file -> true;
+        withASecondLanguageServer(false, () -> {
+            open("test.foo", 2);
 
             whileIndexing(() -> assertEquals(FIRST, complete()));
             waitUntilIndexingEnds(myFixture.getProject());
@@ -142,9 +164,9 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
      * the items are kept for. Asks for them as the contributor does: the completion itself drops them as it ends.
      */
     public void testTheItemsOfSomeLanguageServersAreNotKeptOnceTheIdeHasScannedTheFiles() {
-        enabledWhileIndexing = true;
-        withASecondLanguageServer(() -> {
-            var file = open(2);
+        enabledWhileIndexing = file -> true;
+        withASecondLanguageServer(false, () -> {
+            var file = open("test.foo", 2);
             waitUntilIndexingEnds(myFixture.getProject());
             var scanning = new Scanning();
 
@@ -158,12 +180,64 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         });
     }
 
+    public void testACompletionWhichIsTurnedOffStaysOff() {
+        enabledWhileIndexing = file -> true;
+        enabled = file -> false;
+        withASecondLanguageServer(true, () -> {
+            open("test.foo", 2);
+
+            whileIndexing(() -> assertEquals(SECOND, items()));
+        });
+    }
+
+    public void testAPluginWhichNeedsAnIndexToTellLeavesTheItemsToTheOtherLanguageServer() {
+        enabledWhileIndexing = file -> {
+            throw IndexNotReadyException.create();
+        };
+        withASecondLanguageServer(true, () -> {
+            open("test.foo", 2);
+
+            whileIndexing(() -> assertEquals(SECOND, items()));
+        });
+    }
+
+    public void testAPluginWhoseItemsNeedAnIndexLeavesTheOthersToTheOtherLanguageServer() {
+        enabledWhileIndexing = file -> true;
+        itemsNeedAnIndex = true;
+        withASecondLanguageServer(true, () -> {
+            open("test.foo", 2);
+
+            whileIndexing(() -> assertEquals(SECOND, items()));
+        });
+    }
+
+    public void testALanguageServerWhichDoesNotRunIsNotStarted() {
+        enabledWhileIndexing = file -> true;
+        // No editor shows it, so nothing but its completion can start its language servers
+        var file = myFixture.addFileToProject("test.foo", "greet");
+        withASecondLanguageServer(true, () -> {
+            open("other.first", 1);
+
+            whileIndexing(() -> assertEquals(1, askedLanguageServers(file)));
+            assertSize(1, LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers().stream()
+                    .filter(server -> server.getServerStatus() != ServerStatus.none).toList());
+        });
+    }
+
     private int askedLanguageServers(@NotNull PsiFile file) {
         int offset = file.getTextLength();
         var items = LSPFileSupport.getSupport(file).getCompletionSupport().getCompletions(new LSPCompletionParams(
                 new TextDocumentIdentifier(), new Position(0, offset), offset, null, false));
         PlatformTestUtil.waitWithEventsDispatching("the language servers answer", items::isDone, 30);
         return items.getNow(List.of()).size();
+    }
+
+    /**
+     * Completes to the only item, which IntelliJ inserts without a popup, or to several ones.
+     */
+    private @NotNull List<String> items() {
+        return myFixture.completeBasic() != null ? myFixture.getLookupElementStrings()
+                : List.of(myFixture.getEditor().getDocument().getText());
     }
 
     private @NotNull List<String> complete() {
@@ -175,8 +249,8 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
                 .toList();
     }
 
-    private @NotNull PsiFile open(int servers) {
-        var file = myFixture.configureByText("test.foo", "greet<caret>");
+    private @NotNull PsiFile open(@NotNull String fileName, int servers) {
+        var file = myFixture.configureByText(fileName, "greet<caret>");
         assertSize(servers, awaitLanguageServers(file));
         return file;
     }
@@ -186,11 +260,21 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     }
 
     /**
-     * Runs the given test with a second language server of the same files, of a plugin which says nothing of indexes.
+     * Runs the given test with a second language server of the same files, which needs the indexes, or not.
      */
-    private void withASecondLanguageServer(@NotNull Runnable test) {
+    private void withASecondLanguageServer(boolean whileIndexing, @NotNull Runnable test) {
         var project = myFixture.getProject();
-        var definition = new MockLanguageServerDefinition("second", false);
+        var definition = new MockLanguageServerDefinition("second", false) {
+            @Override
+            public @NotNull LSPClientFeatures createClientFeatures() {
+                return super.createClientFeatures().setCompletionFeature(new LSPCompletionFeature() {
+                    @Override
+                    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+                        return whileIndexing;
+                    }
+                });
+            }
+        };
         definition.getServer().setTextDocumentService(answering(new CompletionItem("greetSecond")));
         var registry = LanguageServersRegistry.getInstance();
         registry.addServerDefinition(project, definition,

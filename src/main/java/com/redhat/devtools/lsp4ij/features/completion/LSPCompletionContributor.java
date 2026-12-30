@@ -19,6 +19,7 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAware;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.UserDataHolder;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -64,9 +65,13 @@ public class LSPCompletionContributor extends CompletionContributor implements D
         if (ProjectIndexingManager.canExecuteLSPFeature(psiFile) == ExecuteLSPFeatureStatus.NOT) {
             return;
         }
-        if (ProjectIndexingManager.isWaitingForIndexing(psiFile.getProject())
-                && !LSPCompletionSupport.canCompleteWhileIndexing(psiFile)) {
-            return;
+        if (ProjectIndexingManager.isWaitingForIndexing(psiFile.getProject())) {
+            if (!LSPCompletionSupport.canCompleteWhileIndexing(psiFile)) {
+                return;
+            }
+            // The next letter typed asks again, as the other language servers of the file may answer by then: IntelliJ
+            // closes the popup only at the end of its dumb mode, not once it has scanned the files
+            result.restartCompletionOnAnyPrefixChange();
         }
 
         Editor editor = parameters.getEditor();
@@ -105,13 +110,19 @@ public class LSPCompletionContributor extends CompletionContributor implements D
                 CompletionPrefix completionPrefix = new CompletionPrefix(offset, document);
                 for (var item : data) {
                     ProgressManager.checkCanceled();
-                    addCompletionItems(
-                            parameters,
-                            completionPrefix,
-                            item.completion(),
-                            item.languageServer(),
-                            item.triggerKind(),
-                            result);
+                    try {
+                        addCompletionItems(
+                                parameters,
+                                completionPrefix,
+                                item.completion(),
+                                item.languageServer(),
+                                item.triggerKind(),
+                                result);
+                    } catch (IndexNotReadyException e) {
+                        // The items of the other language servers don't go with those of a plugin which asks an index
+                        LOGGER.debug("The completion items of the language server '{}' need the indexes",
+                                item.languageServer().getServerDefinition().getId());
+                    }
                 }
             }
         }

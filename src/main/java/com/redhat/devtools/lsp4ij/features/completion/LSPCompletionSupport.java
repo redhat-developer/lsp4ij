@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.completion;
 
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
@@ -109,7 +110,14 @@ public class LSPCompletionSupport extends AbstractLSPDocumentFeatureSupport<LSPC
                     // Collect list of textDocument/completion future for each language servers
                     List<CompletableFuture<List<CompletionData>>> completionPerServerFutures = languageServers
                             .stream()
-                            .map(languageServer -> getCompletionsFor(params, file, languageServer, cancellationSupport))
+                            .map(languageServer -> {
+                                try {
+                                    return getCompletionsFor(params, file, languageServer, cancellationSupport);
+                                } catch (IndexNotReadyException e) {
+                                    // The other language servers still answer, see LanguageServersWhileIndexing
+                                    return CompletableFuture.completedFuture(List.<CompletionData>of());
+                                }
+                            })
                             .toList();
 
                     // Merge list of textDocument/completion future in one future which return the list of completion items
