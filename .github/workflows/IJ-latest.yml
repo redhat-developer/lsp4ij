@@ -200,7 +200,7 @@ jobs:
           ides: idea/${{ needs.discover.outputs.version }} notebook
 
       - name: Build with Gradle
-        run: ./gradlew check -PplatformType=IU -PplatformVersion=${{ needs.discover.outputs.version }}
+        run: ./gradlew check -PplatformType=IU -PplatformVersion=${{ needs.discover.outputs.version }} -Pcoverage=false
 
       - name: Collect Tests Result
         uses: actions/upload-artifact@v7
@@ -331,7 +331,7 @@ jobs:
 
       - name: Build with Gradle
         id: check
-        run: ./gradlew check -PplatformType=IU -PplatformVersion=${{ needs.discover.outputs.newest-release }}
+        run: ./gradlew check -PplatformType=IU -PplatformVersion=${{ needs.discover.outputs.newest-release }} -Pcoverage=false
 
       - name: Say whether ci.yml can move to the newest release
         if: always()
@@ -414,7 +414,7 @@ jobs:
         timeout-minutes: 45
         env:
           PLATFORM_VERSION: ${{ matrix.version }}
-        run: ./gradlew check -PplatformType=IU -PplatformVersion="$PLATFORM_VERSION"
+        run: ./gradlew check -PplatformType=IU -PplatformVersion="$PLATFORM_VERSION" -Pcoverage=false
 
       - name: Say that the release doesn't pass
         if: failure() && steps.gradle.outcome == 'failure'

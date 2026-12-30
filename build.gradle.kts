@@ -27,7 +27,7 @@ plugins {
     alias(libs.plugins.changelog) // Gradle Changelog Plugin
     alias(libs.plugins.testLogger) // Nice test logs
     alias(libs.plugins.kover) // Gradle Kover Plugin
-    jacoco // Code coverage
+    jacoco // Code coverage, off unless -Pjacoco=true
 }
 
 group = prop("pluginGroup")
@@ -288,9 +288,8 @@ changelog {
 }
 
 // Tests that need IntelliJ's JavaScript plugin. The sandbox of the other tests disables it (see prepareTestSandbox), so
-// they run in testJavaScript, whose sandbox keeps it. Kover makes check run testJavaScript: check makes its XML report
-// (onCheck, in kover below) and its verification (koverVerify, which Kover puts on check by default), and both take the
-// coverage of every test task that Kover doesn't leave out. Of the IDEs the tests run on, only IntelliJ IDEA Ultimate
+// they run in testJavaScript, whose sandbox keeps it, and which check runs too. Of the IDEs the tests run on, only
+// IntelliJ IDEA Ultimate
 // (-PplatformType=IU, as on CI's 2026.3 leg) bundles the plugin; elsewhere the task is skipped.
 val javaScriptPluginTests = "**/*JavaScriptPluginTest.class"
 val bundlesJavaScriptPlugin = properties("platformType").get() == "IU"
@@ -515,7 +514,17 @@ val testForks = properties("testForks")
     .orElse(providers.of(MachineTestForks::class) {})
     .get()
 
+// JaCoCo measures the coverage too, and makes its report in check, only with -Pjacoco=true: nothing reads that report, as
+// Codecov gets Kover's (#2269)
+val jacocoEnabled = properties("jacoco").map(String::toBooleanStrict).orElse(false).get()
+
 tasks.withType<Test>().configureEach {
+    extensions.configure<JacocoTaskExtension> {
+        isEnabled = jacocoEnabled
+        // IntelliJ's class loader gives the plugin's classes no location, and JaCoCo leaves such classes out by default
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
     // UiTextBundleUsageTest uses this path to read production Java call sites and bundle properties.
     systemProperty("lsp4ij.sourceRoot", layout.projectDirectory.dir("src/main").asFile.absolutePath)
     dependsOn(deleteTestSystemDirectories)
@@ -559,6 +568,8 @@ kover {
     // updateTemplateVersions, which writes the templates and their hashes when a template changed (#2589)
     currentProject {
         instrumentation {
+            // -Pcoverage=false runs the tests without Kover's agent, as the CI jobs whose coverage nothing reads
+            disabledForAll = properties("coverage").map { !it.toBooleanStrict() }.orElse(false)
             disabledForTestTasks.add("testNotebook")
             disabledForTestTasks.add("updateTemplateVersions")
         }
@@ -641,7 +652,11 @@ tasks {
     }
 
     check {
-        dependsOn(jacocoTestReport)
+        // Kover makes check run it only while it measures the coverage (see kover)
+        dependsOn("testJavaScript")
+        if (jacocoEnabled) {
+            dependsOn(jacocoTestReport)
+        }
     }
 
     register<JavaExec>("auditInstallerDownloads") {
