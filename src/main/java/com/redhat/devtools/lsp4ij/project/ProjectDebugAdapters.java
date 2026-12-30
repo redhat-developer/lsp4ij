@@ -1562,6 +1562,12 @@ public final class ProjectDebugAdapters implements Disposable {
                     after.setTransport(definition.getTransport());
                 }
                 event = changeOf(definition, before, after);
+                if (event == null && (!folder.equals(definition.getFolder())
+                        || !Objects.equals(before.getServerUrl(), after.getServerUrl()))) {
+                    // A change of nothing which a run uses, for the pages which show it (#2774)
+                    event = new ChangedEvent(definition, false, false, false, false, false, false, false, false,
+                            false, false, false, false, false);
+                }
                 definition.setFolder(folder);
                 // Not a write of an installer, whose revision a page of the settings no longer takes then
                 definition.setModel(taken, commandOfFolderChanged ? definition.getCommandLineAndTransport() : null,

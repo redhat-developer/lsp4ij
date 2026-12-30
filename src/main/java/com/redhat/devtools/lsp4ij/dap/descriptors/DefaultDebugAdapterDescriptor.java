@@ -357,8 +357,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     /**
      * Returns the exception breakpoint filters of the debug sessions of this descriptor: those of the run configuration
      * when it has no debug adapter, as the id of this descriptor is then its name (#2603), or one of its project, whose
-     * folder doesn't keep them (#2588), and otherwise those which the settings of the IDE keep under the id of its
-     * debug adapter, for all its run configurations.
+     * folder doesn't keep them (#2588), and otherwise as any descriptor.
      *
      * @return the exception breakpoint filters of the debug sessions of this descriptor.
      */
@@ -367,6 +366,10 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     public @NotNull FilterItemSettings getExceptionFilterSettings() {
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
             var serverDefinition = getServerDefinition();
+            if (serverDefinition == null
+                    || serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+                dapOptions.dropExceptionFiltersOfAnotherDebugAdapter();
+            }
             if (serverDefinition == null) {
                 // Shared, copied, renamed and deleted with the run configuration, and not shared with a run
                 // configuration of the same name in another project

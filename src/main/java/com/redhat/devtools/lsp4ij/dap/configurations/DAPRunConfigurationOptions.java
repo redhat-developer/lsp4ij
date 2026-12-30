@@ -250,11 +250,16 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> installerConfiguration = string(null)
             .provideDelegate(this, "installerConfiguration");
 
-    // The exception breakpoint filters which the debug sessions of the run configuration chose without a debug adapter,
-    // with their conditions: not a setting of a debug adapter, whose own filters the settings of the IDE keep (#2603)
+    // The exception breakpoint filters which the debug sessions of the run configuration chose, with their conditions:
+    // not a setting of a debug adapter, whose own filters the settings of the IDE keep (#2603)
     private final StoredProperty<FilterItemSettings> exceptionFilters =
             this.<FilterItemSettings>property(null, filters -> filters == null)
                     .provideDelegate(this, "exceptionFilters");
+
+    // The id of the debug adapter of the IDE or of a plugin which these filters were chosen with, as the run
+    // configuration stores it: those of another debug adapter aren't used (#2774)
+    private final StoredProperty<String> exceptionFiltersServerId = string(null)
+            .provideDelegate(this, "exceptionFiltersServerId");
 
     // An LSP4IJ before 0.31.0 stored the run configuration with a copy of its debug adapter, and with the debug
     // configurations of both debug modes
@@ -812,14 +817,14 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Returns the mappings of the files which the debug adapter debugs: the run configuration's own ones, if it has
      * some, and otherwise the ones of its debug adapter.
+     * <p>
+     * Since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      *
      * @return the run configuration's own mappings as they are stored, which a change changes as before 0.31.0, also
      * when there are none and its debug adapter has none either, or else copies of those of its debug adapter, in a
      * list which can't be changed.
-     * @deprecated since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      */
-    @Deprecated(since = "0.31.0")
     public List<ServerMappingSettings> getServerMappings() {
         List<ServerMappingSettings> own = serverMappings.getValue(this);
         if (own != null && (!own.isEmpty() || resolveServerMappings().isEmpty())) {
@@ -900,12 +905,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Returns the name of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
      * its debug adapter.
+     * <p>
+     * Since 0.31.0, the name belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the name of the debug adapter, or an empty string if there is none.
-     * @deprecated since 0.31.0, the name belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getServerName() {
         return resolveServerName();
     }
@@ -1010,12 +1015,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Returns the URL of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
      * its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, the URL belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the URL of the debug adapter, or an empty string if there is none.
-     * @deprecated since 0.31.0, the URL belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getServerUrl() {
         return resolveServerUrl();
     }
@@ -1043,13 +1048,13 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
 
     /**
      * Returns the command which starts the debug adapter, as {@link #getCommand()}.
+     * <p>
+     * Since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the command which starts the debug adapter.
-     * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
     @Override
-    @Deprecated(since = "0.31.0")
     public String getCommandLine() {
         // Through getCommand(), which a plugin may override, as before 0.31.0
         return getRunCommand();
@@ -1073,12 +1078,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      * <p>
      * ex : node path/to/js-debug/src/dapDebugServer.js ${port}
      * </p>
+     * <p>
+     * Since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the command to execute to start the Debug Adapter Protocol server.
-     * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getCommand() {
         return resolveCommand();
     }
@@ -1124,7 +1129,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
      */
     @ApiStatus.Internal
     public @NotNull String getRunCommand() {
-        // Through the deprecated getter, which a subclass of the options may override
+        // Through the getter, which a subclass of the options may override
         return Objects.requireNonNullElse(getCommand(), "");
     }
 
@@ -1157,12 +1162,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Retrieves the current strategy used to wait for the debug server: the run configuration's own one, if it has
      * one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the current {@link DebugServerWaitStrategy} instance.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public DebugServerWaitStrategy getDebugServerWaitStrategy() {
         return resolveDebugServerWait().strategy();
     }
@@ -1179,12 +1184,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Returns the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise: the run
      * configuration's own one, if it has one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public int getConnectTimeout() {
         return resolveDebugServerWait().connectTimeout();
     }
@@ -1201,12 +1206,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     /**
      * Returns the pattern of the trace which says that the debug server is ready: the run configuration's own one, if
      * it has one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the debug server ready pattern, or an empty string if there is none.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getDebugServerReadyPattern() {
         return resolveDebugServerWait().readyPattern();
     }
@@ -1229,7 +1234,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         DebugServerWait own = getOwnDebugServerWait();
         if (own != null) {
             // The three values as they are stored, and not only those in effect: the serializer writes them through
-            // the deprecated getters, which give these, so that a value which the strategy doesn't use, as the timeout
+            // the getters, which give these, so that a value which the strategy doesn't use, as the timeout
             // of a TRACE which an older LSP4IJ stored, is written again as it was read rather than lost
             return own;
         }
@@ -1468,12 +1473,12 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     // Exception breakpoints
 
     /**
-     * Returns the exception breakpoint filters which the debug sessions of the run configuration chose while it had no
-     * debug adapter, or one of its project, with their conditions, as they are stored, for the serializer. Without a
+     * Returns the exception breakpoint filters which the debug sessions of the run configuration chose, with their
+     * conditions, as they are stored, for the serializer. Without a
      * debug adapter, its debug sessions keep them in the run configuration, with which they are shared, copied, renamed
-     * and deleted (#2603), and so do they with a debug adapter of its project, whose folder doesn't keep them (#2588);
-     * with a debug adapter of the IDE or of a plugin, the settings of the IDE keep them under its id, for all its run
-     * configurations.
+     * and deleted (#2603), and so do they with a debug adapter of its project, whose folder doesn't keep them (#2588),
+     * and with one of the IDE or of a plugin once the user changed them in a debug session (#2774): until then, the
+     * run configuration has none, and uses those which the settings of the IDE keep under the id of its debug adapter.
      *
      * @return the exception breakpoint filters, or null if the run configuration has none.
      */
@@ -1491,6 +1496,68 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     @ApiStatus.Internal
     public void setExceptionFilters(@Nullable FilterItemSettings exceptionFilters) {
         this.exceptionFilters.setValue(this, exceptionFilters);
+    }
+
+    /**
+     * Returns the id of the debug adapter of the IDE or of a plugin which the exception breakpoint filters of the run
+     * configuration were chosen with, for the serializer.
+     *
+     * @return the id, or null for filters chosen without a debug adapter, or with one of the project.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getExceptionFiltersServerId() {
+        return exceptionFiltersServerId.getValue(this);
+    }
+
+    /**
+     * Sets the id of the debug adapter which the exception breakpoint filters were chosen with, for the serializer: see
+     * {@link #getExceptionFiltersServerId()}.
+     *
+     * @param exceptionFiltersServerId the id, or null.
+     */
+    @ApiStatus.Internal
+    public void setExceptionFiltersServerId(@Nullable String exceptionFiltersServerId) {
+        this.exceptionFiltersServerId.setValue(this, exceptionFiltersServerId);
+    }
+
+    /**
+     * Returns the exception breakpoint filters which the user chose in a debug session of the run configuration with
+     * the debug adapter of the IDE or of a plugin which it refers to now, or null if there are none: not those which
+     * were chosen with another debug adapter, or without one (#2774).
+     *
+     * @return the exception breakpoint filters, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable FilterItemSettings getExceptionFiltersOfDebugAdapter() {
+        String chosenWith = getExceptionFiltersServerId();
+        return chosenWith != null && chosenWith.equals(getServerId()) ? getExceptionFilters() : null;
+    }
+
+    /**
+     * Keeps the exception breakpoint filters which the user chose with the debug adapter of the IDE or of a plugin
+     * which the run configuration refers to: see {@link #getExceptionFiltersOfDebugAdapter()}.
+     *
+     * @param filters the exception breakpoint filters.
+     */
+    @ApiStatus.Internal
+    public void setExceptionFiltersOfDebugAdapter(@NotNull FilterItemSettings filters) {
+        setExceptionFilters(filters);
+        // As it is stored, which another IDE, where the debug adapter has another id, compares too
+        setExceptionFiltersServerId(getServerId());
+    }
+
+    /**
+     * Drops the exception breakpoint filters which were chosen with a debug adapter of the IDE or of a plugin which the
+     * run configuration no longer refers to, before a debug session without a debug adapter, or with one of the
+     * project, uses its own.
+     */
+    @ApiStatus.Internal
+    public void dropExceptionFiltersOfAnotherDebugAdapter() {
+        String chosenWith = getExceptionFiltersServerId();
+        if (chosenWith != null && !chosenWith.equals(getServerId())) {
+            setExceptionFilters(null);
+            setExceptionFiltersServerId(null);
+        }
     }
 
     /**
@@ -1701,6 +1768,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         // The exception breakpoint filters, as a copy, which the two run configurations don't share
         FilterItemSettings filters = exceptionFilters.getValue(this);
         target.exceptionFilters.setValue(target, filters != null ? filters.copy() : null);
+        target.exceptionFiltersServerId.setValue(exceptionFiltersServerId);
 
         target.referenceFormat.setValue(referenceFormat);
     }

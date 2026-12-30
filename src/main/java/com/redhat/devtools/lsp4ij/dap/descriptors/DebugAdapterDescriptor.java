@@ -49,6 +49,7 @@ import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSett
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointPositions;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -75,6 +76,9 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
     protected final @NotNull ExecutionEnvironment environment;
     private final @Nullable DebugAdapterServerDefinition serverDefinition;
     private @NotNull DebugAdapterVariableSupport variableSupport;
+    // The id of the debug adapter which the run configuration referred to as this descriptor was created, or null: the
+    // user can choose another one while the debug session runs
+    private final @Nullable String serverIdOfRunConfiguration;
 
     public DebugAdapterDescriptor(@NotNull RunConfigurationOptions options,
                                   @NotNull ExecutionEnvironment environment,
@@ -82,6 +86,8 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
         this.options = options;
         this.environment = environment;
         this.serverDefinition = serverDefinition;
+        this.serverIdOfRunConfiguration = options instanceof DAPRunConfigurationOptions dapOptions
+                ? dapOptions.getServerId() : null;
     }
 
     public String getId() {
@@ -166,7 +172,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      * @deprecated use {@link #createStartServerCommandLine(String, String, Map, boolean)}, which takes the working
      * directory too.
      */
-    @Deprecated
+    @Deprecated(since = "0.30.0", forRemoval = true)
     protected @NotNull GeneralCommandLine createStartServerCommandLine(@Nullable String command,
                                                                        @NotNull Map<String, String> userEnvironmentVariables,
                                                                        boolean includeSystemEnvironmentVariables) throws ExecutionException {
@@ -532,13 +538,21 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
 
     /**
      * Returns the exception breakpoint filters which the debug sessions of this descriptor chose, with their
-     * conditions, which the Exception Breakpoints tab of a session shows and changes in place: those which the settings
-     * of the IDE keep under the id of this descriptor, or new ones, which they then keep there.
+     * conditions, which the Exception Breakpoints tab of a session shows and changes in place: those of the run
+     * configuration once the user changed them in one of its debug sessions (#2774), and otherwise those which the
+     * settings of the IDE keep under the id of this descriptor, the last ones which the user chose for it, or new ones,
+     * which they then keep there.
      *
      * @return the exception breakpoint filters of the debug sessions of this descriptor.
      */
     @ApiStatus.Internal
     public @NotNull FilterItemSettings getExceptionFilterSettings() {
+        if (getServerDefinition() != null && options instanceof DAPRunConfigurationOptions dapOptions) {
+            var own = dapOptions.getExceptionFiltersOfDebugAdapter();
+            if (own != null) {
+                return own;
+            }
+        }
         var settings = UserDefinedDebugAdapterServerSettings.getInstance();
         String id = getId();
         var filters = settings.getFilterSettings(id);
@@ -547,6 +561,33 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
             settings.setFilterSettings(id, filters);
         }
         return filters;
+    }
+
+    /**
+     * Keeps the given exception breakpoint filters, those of {@link #getExceptionFilterSettings()}, once the user
+     * changed them in a debug session, in the run configuration (#2774): not before, so that a run configuration which
+     * a team shares doesn't change because it is debugged. The settings of the IDE keep a copy of them under the id of
+     * this descriptor, for the run configurations without their own, as one which is made from the next file to debug.
+     * <p>
+     * Otherwise they stay where they are kept already, as the session changes them in place: in the run configuration,
+     * as {@link DefaultDebugAdapterDescriptor} does without a debug adapter or with one of the project, or in the
+     * settings of the IDE, as for a run configuration which doesn't name its debug adapter, which one of a type of a
+     * plugin can, or which refers to another one since the session started.
+     *
+     * @param filters the exception breakpoint filters which the user changed.
+     */
+    @ApiStatus.Internal
+    public void keepExceptionFilterSettings(@NotNull FilterItemSettings filters) {
+        var serverDefinition = getServerDefinition();
+        if (serverDefinition == null || serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition
+                || !(options instanceof DAPRunConfigurationOptions dapOptions)
+                || !dapOptions.hasDebugAdapterId()
+                || !dapOptions.getServerId().equals(serverIdOfRunConfiguration)) {
+            return;
+        }
+        // The filters which the session shows, which it changes in place
+        dapOptions.setExceptionFiltersOfDebugAdapter(filters);
+        UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(getId(), filters.copy());
     }
 
     @Override

@@ -946,7 +946,36 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         assertEquals(1, reloads.get());
         assertSame(projectServer, servers.getServerDefinition(projectServer.getId()));
         assertEquals(renamed, projectServer.getFolder());
-        assertEquals("nothing which the listeners of the language servers hear of changed", List.of(), events);
+        assertEquals("the pages which show it must hear of its new folder", 1, events.size());
+        assertChangesNothingWhichRuns(events.get(0));
+    }
+
+    public void testAPullOfOnlyTheUrlTellsThePagesWhichShowTheLanguageServer() throws Exception {
+        var projectServer = registerWrittenServer(newMockServer());
+        var events = recordChanges();
+
+        Path file = projectServer.getFolder().resolve(TEMPLATE_FILE_NAME);
+        var template = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        template.addProperty("url", "https://pulled.example");
+        Files.writeString(file, template.toString());
+        refreshItsFolder(getProject());
+        loadTheChanges(getProject());
+
+        assertEquals("https://pulled.example", projectServer.getModel().url());
+        assertEquals(1, events.size());
+        assertSame(projectServer, events.get(0).serverDefinition);
+        assertChangesNothingWhichRuns(events.get(0));
+    }
+
+    /**
+     * Checks that the given change starts no language server again, nor its installer.
+     */
+    private static void assertChangesNothingWhichRuns(@NotNull LanguageServerChangedEvent event) {
+        assertFalse(event.nameChanged || event.commandChanged || event.workingDirChanged
+                || event.userEnvironmentVariablesChanged || event.includeSystemEnvironmentVariablesChanged
+                || event.mappingsChanged || event.clientConfigurationContentChanged
+                || event.installerConfigurationContentChanged || event.workspaceFolderStrategyConfigurationChanged
+                || event.templateIdChanged || event.changesInstallation());
     }
 
     public void testARenamedFolderOfALanguageServerWithoutANameGivesItItsNewName() throws Exception {

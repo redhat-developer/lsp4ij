@@ -19,6 +19,7 @@ import com.intellij.xdebugger.XDebugProcess;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerManagerListener;
+import com.redhat.devtools.lsp4ij.dap.DebugAdapterProcessEnd;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
@@ -66,6 +67,13 @@ public class DAPStdioConsoleSessionTest extends HeavyPlatformTestCase {
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPStdioConsoleSessionTest::isConnectionClosed, BOUND_SECONDS);
+            if (debugSession != null) {
+                var process = debugSession.getDebugProcess().getProcessHandler();
+                PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
+            }
+        } catch (Throwable e) {
+            addSuppressedException(e);
         } finally {
             super.tearDown();
         }
