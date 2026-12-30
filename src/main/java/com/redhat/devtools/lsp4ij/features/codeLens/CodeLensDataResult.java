@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.features.codeLens;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensProvider.getCodeLensLine;
 
@@ -20,15 +21,15 @@ import static com.redhat.devtools.lsp4ij.features.codeLens.LSPCodeLensProvider.g
 public class CodeLensDataResult {
 
     private final List<CodeLensData> codeLensData;
-    private int nbToResolve;
+    // The code lenses are resolved by several threads
+    private final AtomicInteger nbToResolve = new AtomicInteger();
 
     CodeLensDataResult(List<CodeLensData> codeLensData) {
         this.codeLensData = codeLensData;
-        nbToResolve = 0;
         for(var codeLens : codeLensData) {
             codeLens.setResult(this);
             if (codeLens.isToResolve()) {
-                nbToResolve++;
+                nbToResolve.incrementAndGet();
             }
         }
     }
@@ -39,7 +40,7 @@ public class CodeLensDataResult {
      * @return true if there are some code lens to resolve and false otherwise.
      */
     public boolean hasToResolve() {
-        return nbToResolve > 0;
+        return nbToResolve.get() > 0;
     }
 
     /**
@@ -70,6 +71,6 @@ public class CodeLensDataResult {
     }
 
     void decrementResolve() {
-        nbToResolve--;
+        nbToResolve.decrementAndGet();
     }
 }

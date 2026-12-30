@@ -24,8 +24,9 @@ import java.util.concurrent.CompletableFuture;
 public class CodeLensData {
 
     private final @NotNull LanguageServerItem languageServer;
-    private @NotNull CodeLens codeLens;
-    private boolean toResolve;
+    // Set by the thread which gets the resolved code lens, and read by those which show it
+    private volatile @NotNull CodeLens codeLens;
+    private volatile boolean toResolve;
     private CompletableFuture<CodeLens> resolveCodeLensFuture;
     private CodeLensDataResult result;
 
@@ -49,7 +50,13 @@ public class CodeLensData {
         return toResolve;
     }
 
-    public CompletableFuture<CodeLens> resolveCodeLens() {
+    /**
+     * Resolves the code lens with codeLens/resolve. Several threads can ask at once, as the Code Vision of two editors
+     * of the file: the request is sent once, so that the code lens is also counted once as resolved.
+     *
+     * @return the resolved code lens, or null when the language server doesn't resolve it.
+     */
+    public synchronized CompletableFuture<CodeLens> resolveCodeLens() {
         if (resolveCodeLensFuture != null) {
             return resolveCodeLensFuture;
         }
