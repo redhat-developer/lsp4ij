@@ -30,4 +30,10 @@ public class UserDefinedReferencesFeature extends LSPReferencesFeature {
         ClientConfigurationSettings clientConfiguration = serverDefinition.getLanguageServerClientConfiguration();
         return clientConfiguration != null ? clientConfiguration.references.processExternalReferences : super.processExternalReferences(file);
     }
+
+    @Override
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        // A user-defined language server knows nothing of the IDE, so it needs none of its indexes
+        return true;
+    }
 }

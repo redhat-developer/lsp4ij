@@ -11,6 +11,8 @@
 package com.redhat.devtools.lsp4ij.features.implementation;
 
 import org.eclipse.lsp4j.ImplementationParams;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.features.AbstractLSPGoToAction;
 import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -39,6 +41,7 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
 
     private Integer previousOffset;
     private boolean previousGoToAction;
+    private boolean previousWhileIndexing;
 
     public LSPImplementationSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -56,11 +59,13 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
         int offset = params.getOffset();
         // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
         if (previousOffset != null
-                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction()
+                || previousWhileIndexing != params.isWhileIndexing())) {
             super.cancel();
         }
         previousOffset = offset;
         previousGoToAction = params.isGoToAction();
+        previousWhileIndexing = params.isWhileIndexing();
         return super.getFeatureData(params);
     }
 
@@ -93,9 +98,8 @@ public class LSPImplementationSupport extends AbstractLSPDocumentFeatureSupport<
                                                                                      @NotNull CancellationSupport cancellationSupport) {
         // The file is connected for the time of the request only, as no editor may show it (#2341)
         return requestForItsTime(file,
-                f -> params.isGoToAction()
-                        ? f.getImplementationFeature().isGoToActionEnabled(file)
-                        : f.getImplementationFeature().isEnabled(file),
+                f -> AbstractLSPGoToAction.isAsked(f, file, LSPClientFeatures::getImplementationFeature,
+                        params.isGoToAction(), params.isWhileIndexing()),
                 f -> f.getImplementationFeature().isSupported(file),
                 cancellationSupport,
                 languageServers -> {

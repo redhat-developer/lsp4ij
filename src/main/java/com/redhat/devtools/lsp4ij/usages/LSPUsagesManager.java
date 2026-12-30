@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.features.LSPPsiElementFactory;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.LocationLink;
@@ -75,6 +76,12 @@ public class LSPUsagesManager {
                 // Open locations in a Popup
                 @Nullable Editor editor = dataContext.getData(CommonDataKeys.EDITOR);
                 if (editor == null) {
+                    return;
+                }
+                if (ProjectIndexingManager.isWaitingForIndexing(project)) {
+                    // IntelliJ finds no usages while it indexes, and says so rather than showing its popup
+                    LocationsPopup.show(locations, project, editor, event, chosen ->
+                            openLocation(chosen.location(), chosen.languageServer().getClientFeatures(), project));
                     return;
                 }
                 LocationData ref = locations.get(0);

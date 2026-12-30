@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.client.features;
 
 import com.intellij.psi.PsiFile;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -36,5 +37,26 @@ public abstract class AbstractLSPGoToFeature extends AbstractLSPDocumentFeature 
      */
     public boolean isGoToActionEnabled(@NotNull PsiFile file) {
         return isEnabled(file);
+    }
+
+    /**
+     * Returns true if the action of this feature in the {@code Go To} menu, as {@code LSP Reference(s)}, also asks the
+     * language server while the IDE indexes, and false otherwise.
+     * <p>
+     * As for {@link LSPHoverFeature#isEnabledWhileIndexing(PsiFile)}, only a language server which runs already is
+     * asked then. Return true for a language server which answers by itself. One which asks the IDE for its answer, as
+     * for the classes of the project, needs the indexes, and must wait for them. {@link #isGoToActionEnabled(PsiFile)},
+     * which must be true too, must need no index either.
+     * <p>
+     * The action is disabled while the plugin of a language server of the file needs the indexes to tell whether its
+     * language server is for the file, with a {@link com.redhat.devtools.lsp4ij.DocumentMatcher}.
+     *
+     * @param file the file.
+     * @return true if the action also asks the language server while the IDE indexes, and false otherwise.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        return false;
     }
 }

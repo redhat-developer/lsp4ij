@@ -17,6 +17,7 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.client.features.AbstractLSPGoToFeature;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPGoToAction;
 import com.redhat.devtools.lsp4ij.usages.LSPUsageType;
@@ -47,10 +48,20 @@ public class LSPGoToReferenceAction extends AbstractLSPGoToAction {
                                                                  @NotNull Document document,
                                                                  @NotNull Editor editor,
                                                                  int offset) {
+        return getLocations(psiFile, document, editor, offset, false);
+    }
+
+    @Override
+    protected CompletableFuture<List<LocationData>> getLocations(@NotNull PsiFile psiFile,
+                                                                 @NotNull Document document,
+                                                                 @NotNull Editor editor,
+                                                                 int offset,
+                                                                 boolean whileIndexing) {
         LSPReferenceSupport referenceSupport = LSPFileSupport.getSupport(psiFile).getReferenceSupport();
         var params = new LSPReferenceParams(new TextDocumentIdentifier(),
                 LSPIJUtils.toPosition(offset, document), offset)
-                .ofGoToAction(isEnabledApart(psiFile, LSPClientFeatures::getReferencesFeature));
+                .ofGoToAction(!whileIndexing && isEnabledApart(psiFile, LSPClientFeatures::getReferencesFeature))
+                .ofWhileIndexing(whileIndexing);
         CompletableFuture<List<LocationData>> referencesFuture = referenceSupport.getAnsweredReferences(params);
         try {
             awaitWithCheckCanceled(referencesFuture);
@@ -59,6 +70,11 @@ public class LSPGoToReferenceAction extends AbstractLSPGoToAction {
         } catch (CancellationException ignore) {
         }
         return referencesFuture;
+    }
+
+    @Override
+    protected @NotNull AbstractLSPGoToFeature getFeature(@NotNull LSPClientFeatures clientFeatures) {
+        return clientFeatures.getReferencesFeature();
     }
 
     @Override

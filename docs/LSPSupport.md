@@ -191,6 +191,10 @@ The [textDocument/references](https://microsoft.github.io/language-server-protoc
 * the `Navigate / LSP Reference(s)` global menu.
 * or with the `Go To/ LSP Reference(s)` editor menu.
 
+While the IDE indexes, the action only asks a user-defined language server which runs already, and the one of a plugin
+which turns it on with `isEnabledWhileIndexing` of the [feature](./LSPApi.md#lsp-references-feature), as for the [hover](#hover).
+Several locations show in a list then, as the IDE doesn't show its popup of usages.
+
 The action has no shortcut by default, since `Ctrl+Alt+H` is the shortcut of [Call Hierarchy](#call-hierarchy). One can be
 assigned to it in `Settings / Keymap`, and [Find Usages](./UserGuide.md#find-usages) (`Alt+F7`) shows the references too.
 
@@ -234,6 +238,10 @@ The [textDocument/implementation](https://microsoft.github.io/language-server-pr
 * the `Navigate / LSP Implementation(s)` global menu.
 * or with the `Go To/ LSP Implementation(s)` editor menu.
 
+While the IDE indexes, the action only asks a user-defined language server which runs already, and the one of a plugin
+which turns it on with `isEnabledWhileIndexing` of the [feature](./LSPApi.md#lsp-implementation-feature), as for the [hover](#hover).
+Several locations show in a list then, as the IDE doesn't show its popup of usages.
+
 ![textDocument/implementation menu](./images/lsp-support/textDocument_implementation_menu.png)
 
 This menu action either opens the implementation in a popup or navigates to the implementation if there are several implementations:
@@ -261,6 +269,10 @@ The [textDocument/typeDefinition](https://microsoft.github.io/language-server-pr
  * the `Navigate / LSP Type Definition(s)` global menu.
  * or with the `Go To/ LSP Type Definition(s)` editor menu.
 
+While the IDE indexes, the action only asks a user-defined language server which runs already, and the one of a plugin
+which turns it on with `isEnabledWhileIndexing` of the [feature](./LSPApi.md#lsp-typedefinition-feature), as for the [hover](#hover).
+Several locations show in a list then, as the IDE doesn't show its popup of usages.
+
 This menu action either opens the type definition in a popup or navigates to the type definition if there are several type definitions:
 
 [textDocument/typeDefinition](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_typeDefinition) is also used via [Find Usages](./UserGuide.md#find-usages) to show Type definitions.
@@ -275,6 +287,10 @@ The [textDocument/declaration](https://microsoft.github.io/language-server-proto
 
  * the `Navigate / LSP Declaration(s)` global menu.
  * or with the `Go To/ LSP Declaration(s)` editor menu.
+
+While the IDE indexes, the action only asks a user-defined language server which runs already, and the one of a plugin
+which turns it on with `isEnabledWhileIndexing` of the [feature](./LSPApi.md#lsp-declaration-feature), as for the [hover](#hover).
+Several locations show in a list then, as the IDE doesn't show its popup of usages.
 
 This menu action either opens the declaration in a popup or navigates to the declaration if there are several declarations:
 

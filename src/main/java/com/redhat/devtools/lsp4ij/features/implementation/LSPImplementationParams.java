@@ -24,6 +24,7 @@ public class LSPImplementationParams extends ImplementationParams {
     // Use transient to avoid serializing the fields when GSON will be processed
     private transient final int offset;
     private transient boolean goToAction;
+    private transient boolean whileIndexing;
 
     public LSPImplementationParams(TextDocumentIdentifier textDocument, Position position, int offset) {
         super.setTextDocument(textDocument);
@@ -54,6 +55,27 @@ public class LSPImplementationParams extends ImplementationParams {
     @ApiStatus.Internal
     public @NotNull LSPImplementationParams ofGoToAction(boolean goToAction) {
         this.goToAction = goToAction;
+        return this;
+    }
+
+    /**
+     * Returns true if the action of the {@code Go To} menu asks while the IDE indexes, and so only the language servers
+     * which need no index.
+     */
+    @ApiStatus.Internal
+    public boolean isWhileIndexing() {
+        return whileIndexing;
+    }
+
+    /**
+     * Sets whether the action of the {@code Go To} menu asks while the IDE indexes (#2997).
+     *
+     * @param whileIndexing true if the action asks while the IDE indexes.
+     * @return these parameters.
+     */
+    @ApiStatus.Internal
+    public @NotNull LSPImplementationParams ofWhileIndexing(boolean whileIndexing) {
+        this.whileIndexing = whileIndexing;
         return this;
     }
 }

@@ -11,6 +11,8 @@
 package com.redhat.devtools.lsp4ij.features.references;
 
 import org.eclipse.lsp4j.ReferenceParams;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.features.AbstractLSPGoToAction;
 import com.redhat.devtools.lsp4ij.features.progress.LSPWorkDoneProgress;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
@@ -40,6 +42,7 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
 
     private Integer previousOffset;
     private boolean previousGoToAction;
+    private boolean previousWhileIndexing;
 
     public LSPReferenceSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -57,11 +60,13 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
         int offset = params.getOffset();
         // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
         if (previousOffset != null
-                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction()
+                || previousWhileIndexing != params.isWhileIndexing())) {
             super.cancel();
         }
         previousOffset = offset;
         previousGoToAction = params.isGoToAction();
+        previousWhileIndexing = params.isWhileIndexing();
         return super.getFeatureData(params);
     }
 
@@ -92,9 +97,8 @@ public class LSPReferenceSupport extends AbstractLSPDocumentFeatureSupport<LSPRe
                                                                                 @NotNull LSPReferenceParams params,
                                                                                 @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> params.isGoToAction()
-                        ? f.getReferencesFeature().isGoToActionEnabled(file)
-                        : f.getReferencesFeature().isEnabled(file),
+                f -> AbstractLSPGoToAction.isAsked(f, file, LSPClientFeatures::getReferencesFeature,
+                        params.isGoToAction(), params.isWhileIndexing()),
                 f -> f.getReferencesFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file

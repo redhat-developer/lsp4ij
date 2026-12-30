@@ -18,6 +18,7 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.NlsContexts;
@@ -28,6 +29,7 @@ import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.features.AbstractLSPGoToFeature;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.LanguageServersWhileIndexing;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.usages.LSPUsageType;
 import com.redhat.devtools.lsp4ij.usages.LSPUsagesManager;
@@ -35,6 +37,7 @@ import com.redhat.devtools.lsp4ij.usages.LocationData;
 import org.eclipse.lsp4j.Location;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.List;
@@ -46,7 +49,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.isDoneNorma
 /**
  * Abstract class for Go To Implementation, Reference etc
  */
-public abstract class AbstractLSPGoToAction extends AnAction {
+public abstract class AbstractLSPGoToAction extends AnAction implements DumbAware {
 
     @NotNull
     private final LSPUsageType usageType;
@@ -83,7 +86,9 @@ public abstract class AbstractLSPGoToAction extends AnAction {
         }
         // Consume LSP 'textDocument/implementation' request
         int offset = TargetElementUtil.adjustOffset(psiFile, document, editor.getCaretModel().getOffset());
-        goTo(project, psiFile, document, editor, offset, e.getDataContext());
+        // Read once, for the language servers which are asked
+        boolean whileIndexing = ProjectIndexingManager.isWaitingForIndexing(project);
+        goTo(project, psiFile, document, editor, offset, e.getDataContext(), whileIndexing);
     }
 
     /**
@@ -106,11 +111,23 @@ public abstract class AbstractLSPGoToAction extends AnAction {
                      @NotNull Editor editor,
                      int offset,
                      @NotNull DataContext dataContext) {
+        // A command comes from a language server which runs, also while the IDE indexes: it asks as ever
+        goTo(project, psiFile, document, editor, offset, dataContext, false);
+    }
+
+    private void goTo(@NotNull Project project,
+                      @NotNull PsiFile psiFile,
+                      @NotNull Document document,
+                      @NotNull Editor editor,
+                      int offset,
+                      @NotNull DataContext dataContext,
+                      boolean whileIndexing) {
         ProgressManager.getInstance().run(new Task.Backgroundable(project, getProgressTitle(psiFile, offset), true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 // A cancelled progress throws ProcessCanceledException, which shows nothing
-                CompletableFuture<List<LocationData>> locationsFuture = getLocations(psiFile, document, editor, offset);
+                CompletableFuture<List<LocationData>> locationsFuture = getLocations(psiFile, document, editor, offset,
+                        whileIndexing);
                 if (!isDoneNormally(locationsFuture)) {
                     // textDocument/(declaration|implementation|references|typeDefinition) has been cancelled, or no
                     // language server has answered it (CancellationSupport has reported their errors), or it has
@@ -148,9 +165,17 @@ public abstract class AbstractLSPGoToAction extends AnAction {
         if (file == null) {
             return false;
         }
-        if (ProjectIndexingManager.canExecuteLSPFeature(file) != ExecuteLSPFeatureStatus.NOW) {
+        var status = ProjectIndexingManager.canExecuteLSPFeature(file);
+        if (status == ExecuteLSPFeatureStatus.NOT) {
             // The file is not associated to a language server
             return false;
+        }
+        if (status == ExecuteLSPFeatureStatus.AFTER_INDEXING) {
+            return LanguageServersWhileIndexing.hasAny(file, clientFeatures -> {
+                var feature = getFeature(clientFeatures);
+                return feature != null && feature.isEnabledWhileIndexing(file)
+                        && canSupportFeature(clientFeatures, file);
+            });
         }
         // Check if the file can support the feature
         return LanguageServiceAccessor.getInstance(project)
@@ -201,6 +226,61 @@ public abstract class AbstractLSPGoToAction extends AnAction {
                                                                           @NotNull Document document,
                                                                           @NotNull Editor editor,
                                                                           int offset);
+
+    /**
+     * Returns the locations, as {@link #getLocations(PsiFile, Document, Editor, int)}, also while the IDE indexes.
+     *
+     * @param psiFile       the Psi file.
+     * @param document      the document.
+     * @param editor        the editor.
+     * @param offset        the offset.
+     * @param whileIndexing true to ask only the language servers which are asked while the IDE indexes.
+     * @return the locations.
+     */
+    @ApiStatus.Internal
+    protected CompletableFuture<List<LocationData>> getLocations(@NotNull PsiFile psiFile,
+                                                                 @NotNull Document document,
+                                                                 @NotNull Editor editor,
+                                                                 int offset,
+                                                                 boolean whileIndexing) {
+        return getLocations(psiFile, document, editor, offset);
+    }
+
+    /**
+     * Returns the feature of the action, which tells whether the action asks a language server while the IDE indexes.
+     *
+     * @param clientFeatures the client features.
+     * @return the feature, or null if the action asks none then.
+     */
+    @ApiStatus.Internal
+    protected @Nullable AbstractLSPGoToFeature getFeature(@NotNull LSPClientFeatures clientFeatures) {
+        return null;
+    }
+
+    /**
+     * Returns true if the given language server is asked for the locations of a request.
+     *
+     * @param clientFeatures the client features of the language server.
+     * @param file           the Psi file.
+     * @param feature        the feature of the request.
+     * @param goToAction     true if an action asks, and is enabled apart from what IntelliJ asks by itself.
+     * @param whileIndexing  true if an action asks while the IDE indexes.
+     * @return true if the given language server is asked.
+     */
+    @ApiStatus.Internal
+    public static boolean isAsked(@NotNull LSPClientFeatures clientFeatures,
+                                  @NotNull PsiFile file,
+                                  @NotNull Function<LSPClientFeatures, ? extends AbstractLSPGoToFeature> feature,
+                                  boolean goToAction,
+                                  boolean whileIndexing) {
+        if (whileIndexing) {
+            return LanguageServersWhileIndexing.isAsked(clientFeatures, file, cf ->
+                    feature.apply(cf).isEnabledWhileIndexing(file) && feature.apply(cf).isGoToActionEnabled(file));
+        }
+        return goToAction
+                ? feature.apply(clientFeatures).isGoToActionEnabled(file)
+                : feature.apply(clientFeatures).isEnabled(file);
+    }
 
     /**
      * Returns true if the action is supported by the client features of the language server and false otherwise.
