@@ -79,6 +79,8 @@ public class DAPUnresolvedParametersSessionTest extends HeavyPlatformTestCase {
                 PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
                         () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
             }
+        } catch (Throwable e) {
+            addSuppressedException(e);
         } finally {
             super.tearDown();
         }

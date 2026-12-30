@@ -127,7 +127,11 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
                 }
             }
             if (dir != null) {
-                NioFiles.deleteRecursively(dir);
+                try {
+                    NioFiles.deleteRecursively(dir);
+                } catch (Throwable e) {
+                    addSuppressedException(e);
+                }
             }
             if (ignoreHeadless != null) {
                 System.setProperty(IGNORE_HEADLESS, ignoreHeadless);

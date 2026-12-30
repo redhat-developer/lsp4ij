@@ -60,6 +60,8 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
                 PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
                         () -> DebugAdapterProcessEnd.isNotified(process), BOUND_SECONDS);
             }
+        } catch (Throwable e) {
+            addSuppressedException(e);
         } finally {
             super.tearDown();
         }
@@ -83,7 +85,10 @@ public class DAPAttachStartsTheDebugAdapterSessionTest extends HeavyPlatformTest
                         .buildAndExecute());
         PlatformTestUtil.waitWithEventsDispatching("the debug adapter gets the request that starts its session", () -> {
             var sessions = XDebuggerManager.getInstance(getProject()).getDebugSessions();
-            session = sessions.length == 1 ? sessions[0] : null;
+            if (sessions.length == 1) {
+                // Kept also once it ends, so that the end of the test waits for its process
+                session = sessions[0];
+            }
             return session != null && holdsALine(record);
         }, BOUND_SECONDS);
 
