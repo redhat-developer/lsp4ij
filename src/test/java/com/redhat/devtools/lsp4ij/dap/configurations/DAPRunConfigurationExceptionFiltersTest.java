@@ -11,7 +11,10 @@
 package com.redhat.devtools.lsp4ij.dap.configurations;
 
 import com.intellij.execution.executors.DefaultDebugExecutor;
+import com.intellij.execution.process.ProcessHandler;
+import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
+import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
@@ -21,6 +24,7 @@ import com.intellij.xdebugger.XDebugSession;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPExceptionBreakpointsPanel;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings;
 import com.redhat.devtools.lsp4ij.dap.settings.UserDefinedDebugAdapterServerSettings.FilterItemSettings;
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter;
@@ -313,6 +317,78 @@ public class DAPRunConfigurationExceptionFiltersTest extends BasePlatformTestCas
         var after = new Element("configuration");
         configuration.writeExternal(after);
         assertEquals(JDOMUtil.write(before), JDOMUtil.write(after));
+    }
+
+    public void testAChoiceInASessionWhoseRunConfigurationUsesAnotherDebugAdapterMeanwhileIsNotOfThatOne()
+            throws Exception {
+        var configuration = createConfigurationOfTheDebugAdapter(NAME);
+        var panel = exceptionBreakpointsOfASession(configuration);
+        panel.refresh(filters());
+        var another = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(), "Another debug adapter",
+                "node another.js", List.of(), List.of());
+        DebugAdapterManager.getInstance().addDebugAdapterServerWithoutNotification(another);
+        try {
+            configuration.setServerId(another.getId());
+
+            // In the session which still runs with the first one
+            panel.setCondition("uncaught", "OfTheFirstOne");
+
+            assertNull(configuration.getOptions().getExceptionFilters());
+            assertNull(exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+            // It is the last choice for the first one
+            configuration.setServerId(debugAdapter.getId());
+            assertEquals("OfTheFirstOne", exceptionBreakpointsOfASession(configuration).getCondition("uncaught"));
+        } finally {
+            DebugAdapterManager.getInstance().removeDebugAdapterServer(another);
+        }
+    }
+
+    public void testADescriptorOfAPluginKeepsThemInTheRunConfigurationToo() {
+        var configuration = createConfigurationOfTheDebugAdapter(NAME);
+        var other = createConfigurationOfTheDebugAdapter(OTHER_NAME);
+
+        descriptorOfAPlugin(configuration).keepExceptionFilterSettings(filterSettings("uncaught", "First"));
+        descriptorOfAPlugin(other).keepExceptionFilterSettings(filterSettings("uncaught", "Second"));
+
+        assertEquals(Map.of("uncaught", "First"), descriptorOfAPlugin(configuration).getExceptionFilterSettings()
+                .getExceptionBreakpointsFilterConditions());
+        assertEquals(Map.of("uncaught", "Second"), descriptorOfAPlugin(other).getExceptionFilterSettings()
+                .getExceptionBreakpointsFilterConditions());
+
+        // A run configuration which doesn't name its debug adapter, also as an older LSP4IJ stored it, uses those which
+        // the settings keep, as before
+        for (String noId : new String[]{null, UserDefinedDebugAdapterServerDefinition.NONE.getId()}) {
+            var unnamed = createConfiguration("unnamed.js");
+            unnamed.setServerId(noId);
+            var kept = descriptorOfAPlugin(unnamed).getExceptionFilterSettings();
+            assertEquals(Map.of("uncaught", "Second"), kept.getExceptionBreakpointsFilterConditions());
+            descriptorOfAPlugin(unnamed).keepExceptionFilterSettings(kept);
+            assertNull(unnamed.getOptions().getExceptionFilters());
+            assertSame(kept, descriptorOfAPlugin(unnamed).getExceptionFilterSettings());
+        }
+    }
+
+    /**
+     * Returns the descriptor of a debug session of the given run configuration, as a plugin can write it: it extends
+     * {@link DebugAdapterDescriptor}, rather than the descriptor which LSP4IJ uses by default.
+     */
+    private @NotNull DebugAdapterDescriptor descriptorOfAPlugin(@NotNull DAPRunConfiguration configuration) {
+        return new DebugAdapterDescriptor(configuration.getOptions(), new ExecutionEnvironment(), debugAdapter) {
+            @Override
+            public ProcessHandler startServer() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public @NotNull Map<String, Object> getDapParameters() {
+                return Map.of();
+            }
+
+            @Override
+            public @Nullable FileType getFileType() {
+                return null;
+            }
+        };
     }
 
     private @NotNull DAPRunConfiguration createConfigurationOfTheDebugAdapter(@NotNull String name) {
