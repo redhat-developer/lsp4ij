@@ -72,6 +72,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
     private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
     // What happens at the end of a check, before the installer goes on, when set
     private volatile @Nullable Runnable afterCheck;
+    // What happens before the installer selects the project of its next check, when set
+    private volatile @Nullable Runnable beforeSelection;
 
     @Override
     protected void setUp() throws Exception {
@@ -551,6 +553,37 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
         answers.get(1).complete(false);
     }
 
+    public void testAStartInAnotherProjectAfterTheCheckStaysInItsProject() throws Exception {
+        var other = installerOfShim(NOT_SET);
+        declined(other);
+        Files.writeString(projectDir.resolve("version-is-set.txt"), "");
+        var otherProject = ProjectManager.getInstance().getDefaultProject();
+        // As a restart of the language server in the other project, just before the installer selects this one
+        var restart = new Thread(() -> {
+            other.askAgainIfDeclined();
+            other.setCommandsProject(otherProject);
+        }, "restart in another project");
+        beforeSelection = () -> {
+            beforeSelection = null;
+            restart.start();
+            while (restart.isAlive() && restart.getState() != Thread.State.BLOCKED) {
+                Thread.onSpinWait();
+            }
+        };
+
+        inBackground(() -> {
+            other.checkAgainAfterVersionSet(getProject());
+            return null;
+        });
+        assertNull("The check passed", beforeSelection);
+        PlatformTestUtil.waitWithEventsDispatching("The restart goes on", () -> !restart.isAlive(), TIMEOUT);
+        other.reset();
+        other.checkInstallation();
+
+        assertSame(otherProject, other.getCommandsProject());
+        other.reset();
+    }
+
     public void testADebugAdapterWhichIsInThatVersionLosesItsQuestion() throws Exception {
         installerOfShim(NOT_SET).checkInstallation();
         waitForQuestions(1);
@@ -801,6 +834,15 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                 var context = super.createInstallerContext(action, indicator);
                 context.setEnvironment(environment());
                 return context;
+            }
+
+            @Override
+            protected void setProjectOfNextCheck(@NotNull Project project) {
+                var before = beforeSelection;
+                if (before != null) {
+                    before.run();
+                }
+                super.setProjectOfNextCheck(project);
             }
 
             @Override
