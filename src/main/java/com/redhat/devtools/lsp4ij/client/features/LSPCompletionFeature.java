@@ -79,6 +79,27 @@ public class LSPCompletionFeature extends AbstractLSPDocumentFeature {
         }
     }
 
+    /**
+     * Returns true if the language server is also asked for its completion items while the IDE indexes, and false
+     * otherwise.
+     * <p>
+     * As for {@link LSPHoverFeature#isEnabledWhileIndexing(PsiFile)}, only a language server which runs already is
+     * asked then, and none is while the plugin of a language server of the file needs the indexes to tell whether its
+     * language server is for the file. Return true for a language server which answers by itself. One which asks the
+     * IDE for its answer, as for the classes of the project, needs the indexes, and must wait for them. What the
+     * plugin overrides for the completion, as {@link #isEnabled(PsiFile)}, which must be true too, the lookup elements
+     * and {@link LSPClientFeatures#isCaseSensitive(PsiFile)}, must need no index either.
+     *
+     * @param file the file.
+     * @return true if the language server is also asked for its completion items while the IDE indexes, and false
+     * otherwise.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        return false;
+    }
+
     @Override
     public boolean isSupported(@NotNull PsiFile file) {
         return isCompletionSupported(file);

@@ -444,6 +444,9 @@ the `ColorChooserService`:
 declared with the
 `completion.contributor` extension point. As this extension point supports `any` language, it works out-of-the-box.
 When a language server returns an incomplete list (`isIncomplete: true`), or no items for a trigger character, typing further asks the language servers again instead of filtering the items they gave.
+While the IDE indexes, only a user-defined language server which runs already is asked, and the one of a plugin which
+turns it on with `isEnabledWhileIndexing` of the [LSP completion feature](./LSPApi.md#lsp-completion-feature), as for
+the [hover](#hover).
 When the token at the caret spans whitespace, such as a comment that a language plugin keeps as one token, or when the
 token doesn't match the item, such as the annotation `---@diag` for the item `diagnostic`, a completion item without a
 `textEdit` is matched against, and replaces, the word before the caret instead of the whole token: after
