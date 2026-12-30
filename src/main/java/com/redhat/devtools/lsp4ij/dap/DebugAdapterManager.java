@@ -497,7 +497,7 @@ public class DebugAdapterManager implements DebuggableFile {
     }
 
     public boolean isDebuggableFile(@NotNull VirtualFile file,
-                                    @Nullable XBreakpointType breakpointType,
+                                    @Nullable XBreakpointType<?, ?> breakpointType,
                                     @NotNull Project project) {
         // Search canDebug inside the server descriptors
         if (findDebugAdapterServerFor(file, breakpointType, project) != null) {
@@ -522,7 +522,7 @@ public class DebugAdapterManager implements DebuggableFile {
      */
     @Nullable
     private DebugAdapterServerDefinition findDebugAdapterServerFor(@NotNull VirtualFile file,
-                                                                   @Nullable XBreakpointType breakpointType,
+                                                                   @Nullable XBreakpointType<?, ?> breakpointType,
                                                                    @NotNull Project project) {
         // A debug adapter which the migration created has the mappings of the one which it copied, and the command of a
         // run configuration of one project. After a restart, the settings load the debug adapters by id, so that it

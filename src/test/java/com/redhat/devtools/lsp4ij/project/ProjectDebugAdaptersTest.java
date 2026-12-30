@@ -49,7 +49,6 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.ListCellRenderer;
 import java.awt.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -588,7 +587,7 @@ public class ProjectDebugAdaptersTest extends ProjectDebugAdaptersTestCase {
                 .map(JLabel::getLabelFor)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No drop-down of the debug adapters"));
-        var renderer = (ListCellRenderer<Object>) combo.getRenderer();
+        var renderer = combo.getRenderer();
         return IntStream.range(0, combo.getItemCount())
                 .mapToObj(i -> textOf(renderer.getListCellRendererComponent(new JBList<>(), combo.getItemAt(i), i,
                         false, false)))

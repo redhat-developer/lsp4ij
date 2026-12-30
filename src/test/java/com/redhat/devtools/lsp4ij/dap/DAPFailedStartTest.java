@@ -256,7 +256,7 @@ public class DAPFailedStartTest extends HeavyPlatformTestCase {
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setServerId(adapter.getId());
         configuration.setDebugMode(DebugMode.LAUNCH);
-        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        configuration.setDapParameters("{\"request\": \"launch\"}");
         return configuration;
     }
 

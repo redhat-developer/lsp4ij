@@ -463,6 +463,7 @@ public class ExecTask extends InstallerTask {
             printPath(processCommandLine.getProcessPath(), context);
             handler.addProcessListener(new ProcessListener() {
                 @Override
+                @SuppressWarnings("rawtypes") // The parameter of the ProcessListener of IntelliJ is raw
                 public void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
                     // The output of the command, which can be long, as that of npm install, is logged line by line at
                     // DEBUG only, its standard error too, where commands also write their warnings; logRun logs it at

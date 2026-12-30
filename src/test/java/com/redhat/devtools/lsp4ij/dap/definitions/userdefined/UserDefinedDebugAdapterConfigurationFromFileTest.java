@@ -249,7 +249,7 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
 
         assertEquals(getFilePath(second), configuration.getFile());
         assertEquals("its own DAP parameters", "{\"request\": \"launch\", \"name\": \"second\"}",
-                configuration.getLaunchConfiguration());
+                configuration.getDapParameters());
     }
 
     public void testDebugInTheEditorReusesASavedRunConfigurationOfTheSameFileOnly() throws Exception {
@@ -280,7 +280,7 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
                 .createConfiguration("test", factory()).getConfiguration();
         assertTrue(DebugAdapterManager.getInstance().prepareConfiguration(configuration, file, getProject()));
         assertEquals("its own DAP parameters", "{\"request\": \"launch\", \"name\": \"first\"}",
-                configuration.getLaunchConfiguration());
+                configuration.getDapParameters());
     }
 
     private @NotNull VirtualFile createFile(@NotNull String name) throws Exception {
@@ -302,7 +302,7 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         var configuration = (DAPRunConfiguration) settings.getConfiguration();
         configuration.setServerId(SERVER_ID);
         configuration.setFile(getFilePath(file));
-        configuration.setLaunchConfiguration(launchConfiguration);
+        configuration.setDapParameters(launchConfiguration);
         runManager.addConfiguration(settings);
         return configuration;
     }

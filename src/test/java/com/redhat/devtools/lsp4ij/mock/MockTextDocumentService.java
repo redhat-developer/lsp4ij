@@ -149,6 +149,7 @@ public class MockTextDocumentService implements TextDocumentService {
         this.documentSymbols = Collections.emptyList();
     }
 
+    @SuppressWarnings("unchecked")
     private <U> CompletableFuture<U> futureFactory(U value) {
         return ((Function<U, CompletableFuture<U>>) this._futureFactory).apply(value);
     }

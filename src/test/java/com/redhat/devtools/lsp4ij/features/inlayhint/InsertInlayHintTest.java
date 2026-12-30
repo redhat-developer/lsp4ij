@@ -241,6 +241,7 @@ public class InsertInlayHintTest extends LSPCodeInsightFixtureTestCase {
     private static @NotNull EditorCustomElementRenderer renderer() {
         return new EditorCustomElementRenderer() {
             @Override
+            @SuppressWarnings("rawtypes") // The parameter of the EditorCustomElementRenderer of IntelliJ is raw
             public int calcWidthInPixels(@NotNull Inlay inlay) {
                 return 40;
             }

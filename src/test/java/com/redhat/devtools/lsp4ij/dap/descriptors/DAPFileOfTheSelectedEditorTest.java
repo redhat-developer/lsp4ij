@@ -222,7 +222,7 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
         var configuration = rdbg("");
         configuration.setDebugMode(DebugMode.ATTACH);
         // As the attach configuration of the ruby-rdbg template, with the port of an rdbg started by hand
-        configuration.setAttachConfiguration("""
+        configuration.setDapParameters("""
                 {"type": "rdbg", "request": "attach", "localfs": true, "port": 12345}""");
 
         // It connects to rdbg, and starts no process
@@ -258,7 +258,7 @@ public class DAPFileOfTheSelectedEditorTest extends BasePlatformTestCase {
     private @NotNull DAPRunConfiguration rdbg(@NotNull String file) {
         var configuration = launch(file);
         configuration.setCommand(RDBG);
-        configuration.setLaunchConfiguration(RDBG_LAUNCH);
+        configuration.setDapParameters(RDBG_LAUNCH);
         return configuration;
     }
 

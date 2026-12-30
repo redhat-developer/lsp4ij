@@ -25,7 +25,7 @@ import org.jetbrains.annotations.Nullable;
 public class LSPTypeHierarchyNodeDescriptor extends LSPHierarchyNodeDescriptor<TypeHierarchyItem> {
 
     protected LSPTypeHierarchyNodeDescriptor(@NotNull Project project,
-                                             @Nullable NodeDescriptor parentDescriptor,
+                                             @Nullable NodeDescriptor<?> parentDescriptor,
                                              @NotNull PsiElement element,
                                              @Nullable TypeHierarchyItem typeHierarchyItem) {
         super(project, parentDescriptor, element, typeHierarchyItem);

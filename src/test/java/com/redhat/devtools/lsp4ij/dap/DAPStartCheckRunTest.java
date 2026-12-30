@@ -340,7 +340,7 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
         configuration.setServerId(debugAdapter.getId());
         configuration.setWorkingDirectory(workingDirectory.toString());
         configuration.setDebugMode(DebugMode.LAUNCH);
-        configuration.setLaunchConfiguration("{\"request\": \"launch\"}");
+        configuration.setDapParameters("{\"request\": \"launch\"}");
         return configuration;
     }
 

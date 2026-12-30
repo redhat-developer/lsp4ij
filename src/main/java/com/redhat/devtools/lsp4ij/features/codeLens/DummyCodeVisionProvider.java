@@ -33,7 +33,7 @@ import java.util.List;
  * here <a href="https://github.com/JetBrains/intellij-community/blob/f18aa7b9d65ab4b03d75a26aaec1e726821dc4d7/platform/lang-impl/src/com/intellij/codeInsight/codeVision/CodeVisionHost.kt#L348">...</a>
  * </p>
  */
-public class DummyCodeVisionProvider implements CodeVisionProvider {
+public class DummyCodeVisionProvider implements CodeVisionProvider<Object> {
 
     private final String id;
     private final List<CodeVisionRelativeOrdering> relativeOrderings;

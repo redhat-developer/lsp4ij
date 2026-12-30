@@ -361,7 +361,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
         var refused = refusalOf(() -> idePage.checkName("Renamed"));
         assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
-                "Renamed"), refused.getMessage());
+                "Renamed"), refused.getLocalizedMessage());
         assertTrue("the name which a template loaded in the New Language Server dialog can't keep",
                 configurable.takenServerNames().contains("Renamed"));
         // Its own page, and the name which the language server of the project has until the page is applied
@@ -386,7 +386,7 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
 
         var refused = refusalOf(() -> configurable.apply());
         assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
-                "Renamed"), refused.getMessage());
+                "Renamed"), refused.getLocalizedMessage());
         assertEquals("Project server", read(projectServer).name());
         assertEquals("Project server", projectServer.getDisplayName());
     }

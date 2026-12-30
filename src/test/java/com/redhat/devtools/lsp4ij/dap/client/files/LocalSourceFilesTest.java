@@ -12,7 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.client.files;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.util.io.FileUtil;
+import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
@@ -46,7 +46,7 @@ public class LocalSourceFilesTest extends LightPlatformTestCase {
     @Override
     protected void tearDown() throws Exception {
         try {
-            FileUtil.delete(root);
+            NioFiles.deleteRecursively(root);
         } finally {
             super.tearDown();
         }

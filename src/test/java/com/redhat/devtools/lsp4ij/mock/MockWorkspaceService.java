@@ -255,6 +255,7 @@ public class MockWorkspaceService implements WorkspaceService {
 	 * @param value the value that will be returned by the future
 	 * @return a future that completes to value, after delay from {@link MockLanguageServer#delay}
 	 */
+	@SuppressWarnings("unchecked")
 	private <U> CompletableFuture<U> futureFactory(U value) {
 		return ((Function<U, CompletableFuture<U>>)this._futureFactory).apply(value);
 	}

@@ -55,7 +55,7 @@ public class LSPTypeHierarchyBrowser extends TypeHierarchyBrowserBase {
 
     @Override
     protected @Nullable PsiElement getElementFromDescriptor(@NotNull HierarchyNodeDescriptor descriptor) {
-        if (descriptor instanceof LSPHierarchyNodeDescriptor lspDescriptor) {
+        if (descriptor instanceof LSPHierarchyNodeDescriptor<?> lspDescriptor) {
             return lspDescriptor.getPsiElement();
         }
         return null;

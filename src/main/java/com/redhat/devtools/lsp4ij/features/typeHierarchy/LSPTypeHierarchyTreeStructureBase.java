@@ -46,14 +46,16 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
     }
 
     @Override
-    protected @NotNull LSPHierarchyNodeDescriptor createHierarchyNodeDescriptor(@NotNull Project project,
-                                                                                @Nullable NodeDescriptor parentDescriptor,
-                                                                                @NotNull PsiElement element,
-                                                                                @Nullable TypeHierarchyItem hierarchyItem) {
+    protected @NotNull LSPHierarchyNodeDescriptor<?> createHierarchyNodeDescriptor(
+            @NotNull Project project,
+            @Nullable NodeDescriptor<?> parentDescriptor,
+            @NotNull PsiElement element,
+            @Nullable TypeHierarchyItem hierarchyItem) {
         return new LSPTypeHierarchyNodeDescriptor(project, parentDescriptor, element, hierarchyItem);
     }
 
     @Override
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected void buildRoot(@NotNull HierarchyNodeDescriptor descriptor,
                              @NotNull PsiFile psiFile,
                              @NotNull Document document,
@@ -72,6 +74,7 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
         fillChildren(descriptor, prepareTypeHierarchyFuture, descriptors);
     }
 
+    @SuppressWarnings("rawtypes") // The list stays raw for the plugins which override or call it
     protected void fillChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                 @Nullable CompletableFuture<List<TypeHierarchyItemData>> typeHierarchyFuture,
                                 @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {

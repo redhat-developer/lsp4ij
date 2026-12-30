@@ -54,7 +54,7 @@ public class DebugAdapterInstallByHandTest extends BasePlatformTestCase {
     public void testARunConfigurationDoesNotRunItsCopyOfTheInstaller() {
         var editor = new DAPFragmentedEditorFixture(getProject(), getTestRootDisposable());
 
-        assertEquals(List.of(), installerLinks((JComponent) editor.getComponent()));
+        assertEquals(List.of(), installerLinks(editor.getComponent()));
     }
 
     public void testTheDialogOfANewDebugAdapterDoesNotRunTheInstaller() {

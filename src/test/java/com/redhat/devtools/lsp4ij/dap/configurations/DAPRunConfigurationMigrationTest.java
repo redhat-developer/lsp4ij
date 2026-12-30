@@ -66,7 +66,6 @@ import javax.swing.JComponent;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JRadioButton;
-import javax.swing.ListCellRenderer;
 import javax.swing.text.BadLocationException;
 import java.awt.Component;
 import java.io.InputStream;
@@ -2755,9 +2754,8 @@ public class DAPRunConfigurationMigrationTest extends BasePlatformTestCase {
                 .orElseThrow(() -> new AssertionError("No field labeled " + label));
     }
 
-    @SuppressWarnings("unchecked")
     private static @NotNull String render(@NotNull JComboBox<Object> combo, @Nullable Object entry) {
-        var renderer = (ListCellRenderer<Object>) combo.getRenderer();
+        var renderer = combo.getRenderer();
         var rendered = renderer.getListCellRendererComponent(new JBList<>(), entry, 0, false, false);
         return DAPRunConfigurationPanelTest.renderedText(rendered);
     }

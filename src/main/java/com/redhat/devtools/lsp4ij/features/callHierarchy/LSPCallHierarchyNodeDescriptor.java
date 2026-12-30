@@ -25,7 +25,7 @@ import org.jetbrains.annotations.Nullable;
 public class LSPCallHierarchyNodeDescriptor extends LSPHierarchyNodeDescriptor<CallHierarchyItem> {
 
     protected LSPCallHierarchyNodeDescriptor(@NotNull Project project,
-                                             @Nullable NodeDescriptor parentDescriptor,
+                                             @Nullable NodeDescriptor<?> parentDescriptor,
                                              @NotNull PsiElement element,
                                              @Nullable CallHierarchyItem callHierarchyItem) {
         super(project, parentDescriptor, element, callHierarchyItem);
