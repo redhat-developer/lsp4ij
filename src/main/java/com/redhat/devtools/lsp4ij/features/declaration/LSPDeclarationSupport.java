@@ -14,7 +14,9 @@ import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
+import com.redhat.devtools.lsp4ij.features.AbstractLSPGoToAction;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.usages.LocationData;
@@ -37,6 +39,9 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
 
     private Integer previousOffset;
     private boolean previousGoToAction;
+    // true if only some of the language servers were asked, while the IDE indexed: their locations are never given
+    // again, as another language server can have started since
+    private boolean previousWhileIndexing;
 
     public LSPDeclarationSupport(@NotNull PsiFile file) {
         super(file, true, true);
@@ -54,11 +59,13 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
         int offset = params.getOffset();
         // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
         if (previousOffset != null
-                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction())) {
+                && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction()
+                || previousWhileIndexing || params.isWhileIndexing())) {
             super.cancel();
         }
         previousOffset = offset;
         previousGoToAction = params.isGoToAction();
+        previousWhileIndexing = params.isWhileIndexing();
         return super.getFeatureData(params);
     }
 
@@ -90,9 +97,8 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
                                                                                   @NotNull LSPDeclarationParams params,
                                                                                   @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> params.isGoToAction()
-                        ? f.getDeclarationFeature().isGoToActionEnabled(file)
-                        : f.getDeclarationFeature().isEnabled(file),
+                f -> AbstractLSPGoToAction.isAsked(f, file, LSPClientFeatures::getDeclarationFeature,
+                        params.isGoToAction(), params.isWhileIndexing()),
                 f -> f.getDeclarationFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
