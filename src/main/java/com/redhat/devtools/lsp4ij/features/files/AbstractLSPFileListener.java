@@ -751,7 +751,17 @@ public abstract class AbstractLSPFileListener implements FileEditorManagerListen
             }
         }
 
+        VirtualFile file = events.stream().map(VFileEvent::getFile).filter(Objects::nonNull)
+                .filter(VirtualFile::isInLocalFileSystem).findFirst().orElse(null);
         return () -> {
+            if (file != null && !(fileCreates.isEmpty() && fileDeletes.isEmpty() && fileRenames.isEmpty()
+                    && fileEvents.isEmpty())) {
+                // Off this thread, which can be the EDT in the write action of the change, and before the notifications
+                languageServerWrapper.sendNotification(ls -> {
+                    PendingFileWrites.await(file, languageServerWrapper.getProject());
+                    return ls;
+                });
+            }
             // The notifications are sent in order, so the last one is sent after the others
             CompletableFuture<?> last = CompletableFuture.completedFuture(null);
             if (!fileCreates.isEmpty()) {

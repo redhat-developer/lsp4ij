@@ -81,8 +81,9 @@ public class MockTextDocumentService implements TextDocumentService {
     public record OpenCloseNotification(boolean open, URI uri) {}
 
     private final List<OpenCloseNotification> openCloseNotifications = new CopyOnWriteArrayList<>();
-    private CompletableFuture<DidSaveTextDocumentParams> didSaveCallback;
     // Set by the test thread, taken by the thread of the language server
+    private final AtomicReference<CompletableFuture<DidSaveTextDocumentParams>> didSaveCallback =
+            new AtomicReference<>();
     private final AtomicReference<CompletableFuture<DidCloseTextDocumentParams>> didCloseCallback = new AtomicReference<>();
     private List<TextEdit> mockWillSaveWaitUntilTextEdits;
     private volatile CompletableFuture<Void> willSaveWaitUntilGate = CompletableFuture.completedFuture(null);
@@ -415,9 +416,10 @@ public class MockTextDocumentService implements TextDocumentService {
     @Override
     public void didSave(DidSaveTextDocumentParams params) {
         MockLanguageServer.INSTANCE.record("didSave");
-        if (didSaveCallback != null) {
-            didSaveCallback.complete(params);
-            didSaveCallback = null;
+        // Taken before it completes: a callback that the test sets then is kept for the next didSave
+        var callback = didSaveCallback.getAndSet(null);
+        if (callback != null) {
+            callback.complete(params);
         }
     }
 
@@ -514,7 +516,7 @@ public class MockTextDocumentService implements TextDocumentService {
     }
 
     public void setDidSaveCallback(CompletableFuture<DidSaveTextDocumentParams> didSaveExpectation) {
-        this.didSaveCallback = didSaveExpectation;
+        this.didSaveCallback.set(didSaveExpectation);
     }
 
     public void setDidCloseCallback(CompletableFuture<DidCloseTextDocumentParams> didCloseExpectation) {
