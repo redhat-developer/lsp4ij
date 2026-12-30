@@ -22,7 +22,6 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.codeStyle.CodeStyleManager;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.redhat.devtools.lsp4ij.DocumentMatcher;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -108,7 +107,7 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
             var service = new LSPFormattingOnlyService();
             assertTrue(service.canFormat(file));
 
-            DumbModeTestUtils.runInDumbModeSynchronously(project, () -> assertFalse(service.canFormat(file)));
+            whileIndexing(() -> assertFalse(service.canFormat(file)));
         } finally {
             LanguageServersRegistry.getInstance().removeServerDefinition(project, definition);
         }
@@ -129,7 +128,7 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
             var service = new LSPFormattingOnlyService();
             assertTrue(service.canFormat(file));
 
-            DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+            whileIndexing(() -> {
                 matcher.formats = Thread.currentThread();
                 assertFalse(service.canFormat(file));
                 matcher.formats = null;
@@ -144,7 +143,7 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
     public void testAFileWithoutALanguageServerIsNot() {
         var file = myFixture.configureByText("test.txt", TEXT);
 
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), () -> {
+        whileIndexing(() -> {
             assertFalse(new LSPFormattingOnlyService().canFormat(file));
             assertFalse(new LSPFormattingAndRangeBothService().canFormat(file));
         });
@@ -179,7 +178,7 @@ public class FormattingWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         var file = myFixture.configureByText(fileName, TEXT);
         assertOneElement(awaitLanguageServers(file));
 
-        DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+        whileIndexing(() -> {
             assertTrue(DumbService.isDumb(project));
             format.accept(file);
         });

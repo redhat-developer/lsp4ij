@@ -14,12 +14,14 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.UsefulTestCase;
 import com.intellij.testFramework.fixtures.IdeaProjectTestFixture;
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory;
 import com.intellij.testFramework.fixtures.TestFixtureBuilder;
+import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -77,6 +79,9 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
         myFixture = LSPTestFixtureFactory.getFixtureFactory().createCodeInsightFixture(projectBuilder.getFixture());
         myFixture.setUp();
         registerServer();
+        // The project of a test indexes as it is set up. A feature which asks about the file of the test meanwhile gets
+        // its answer after the indexing, by a refresh of the editors, which cancels what the test then waits for
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     @Override
@@ -170,6 +175,16 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
         IndexingTestUtil.waitUntilIndexesAreReady(project);
         PlatformTestUtil.waitWithEventsDispatching("the IDE must stop indexing",
                 () -> !ProjectIndexingManager.isIndexingAll(), INDEXING_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Runs the given steps while IntelliJ indexes the project of the test, and waits until LSP4IJ knows that the
+     * indexing has ended: IntelliJ tells it in an event of its own, after the end of the dumb mode.
+     */
+    protected final <E extends Throwable> void whileIndexing(@NotNull ThrowableRunnable<E> steps) throws E {
+        var project = myFixture.getProject();
+        DumbModeTestUtils.runInDumbModeSynchronously(project, steps::run);
+        waitUntilIndexingEnds(project);
     }
 
     private static @NotNull String pathOf(@NotNull PsiFile file) {

@@ -11,7 +11,6 @@ import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
-import com.intellij.testFramework.DumbModeTestUtils;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 
@@ -38,7 +37,7 @@ public class CodeActionsWhileIndexingTest extends LSPCodeActionFixtureTestCase {
         var intention = greetingIntention();
         int requests = codeActionRequests();
 
-        DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), () -> {
+        whileIndexing(() -> {
             // a range which needs a new request
             myFixture.getEditor().getCaretModel().moveToOffset(2);
 
