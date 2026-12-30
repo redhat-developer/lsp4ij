@@ -18,6 +18,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.UserDataHolder;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -49,7 +50,7 @@ import static com.redhat.devtools.lsp4ij.internal.CompletableFutures.awaitUnless
 /**
  * LSP completion contributor.
  */
-public class LSPCompletionContributor extends CompletionContributor {
+public class LSPCompletionContributor extends CompletionContributor implements DumbAware {
     private static final Logger LOGGER = LoggerFactory.getLogger(LSPCompletionContributor.class);
 
     @Override
@@ -60,7 +61,11 @@ public class LSPCompletionContributor extends CompletionContributor {
             return;
         }
 
-        if (ProjectIndexingManager.canExecuteLSPFeature(psiFile) != ExecuteLSPFeatureStatus.NOW) {
+        if (ProjectIndexingManager.canExecuteLSPFeature(psiFile) == ExecuteLSPFeatureStatus.NOT) {
+            return;
+        }
+        if (ProjectIndexingManager.isWaitingForIndexing(psiFile.getProject())
+                && !LSPCompletionSupport.canCompleteWhileIndexing(psiFile)) {
             return;
         }
 
