@@ -10,11 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.launching;
 
+import org.jetbrains.annotations.ApiStatus;
+
 /**
  * Backward-compatible
  *
  * @deprecated use {@link com.redhat.devtools.lsp4ij.templates.ServerMappingSettings}.
  */
 @Deprecated(since = "0.14.0", forRemoval = true)
+@ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
 public class ServerMappingSettings extends com.redhat.devtools.lsp4ij.templates.ServerMappingSettings {
 }

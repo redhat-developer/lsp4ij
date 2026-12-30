@@ -28,6 +28,7 @@ import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -61,6 +62,7 @@ public class LSPInlayHintsProvider extends AbstractLSPDeclarativeInlayHintsProvi
      * @deprecated each language has its own provider id: use {@link #getProviderId(String)}.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public static final String PROVIDER_ID = PROVIDER_ID_PREFIX;
 
     public static @NotNull String getProviderId(@NotNull String languageId) {

@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.eclipse.lsp4j.*;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -58,6 +59,7 @@ public class LSPFormattingSupport extends AbstractLSPDocumentFeatureSupport<LSPF
      * several ranges of a file at once.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     public void format(@NotNull Document document,
                        @NotNull PsiFile file,
                        @Nullable Editor editor,

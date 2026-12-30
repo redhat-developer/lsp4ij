@@ -173,6 +173,7 @@ public abstract class DebugAdapterDescriptor implements DebuggableFile {
      * directory too.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     protected @NotNull GeneralCommandLine createStartServerCommandLine(@Nullable String command,
                                                                        @NotNull Map<String, String> userEnvironmentVariables,
                                                                        boolean includeSystemEnvironmentVariables) throws ExecutionException {

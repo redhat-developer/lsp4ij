@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -44,6 +45,7 @@ public interface WorkspaceFolderStrategy {
      * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.
      */
     @Deprecated(since = "0.31.1", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     // Its type, WorkspaceFolderStrategyProvider, is deprecated for removal with it since 0.31.1, for
     // LSPWorkspaceFolderFeature#createStrategy(), so javac warns of it here until both go (#2752)
     ExtensionPointName<WorkspaceFolderStrategyProvider> EP_NAME = ExtensionPointName.create("com.redhat.devtools.lsp4ij.workspaceFolderStrategy");

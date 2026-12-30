@@ -13,6 +13,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.NlsSafe;
 import com.intellij.util.concurrency.annotations.RequiresReadLock;
 import com.intellij.xml.util.XmlStringUtil;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -28,6 +29,7 @@ import java.util.stream.Collectors;
  * and trim the code first for the same result, as it trims only the line breaks around the code.
  */
 @Deprecated(since = "0.31.0", forRemoval = true)
+@ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
 public class LightQuickDocHighlightingHelper {
 
     @RequiresReadLock

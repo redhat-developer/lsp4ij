@@ -76,6 +76,7 @@ public abstract class BreakpointHandlerBase<B extends XBreakpoint<?>> extends XB
      * {@link #findBreakpointById(IDebugProtocolServer, Integer)}. The key is still set, as for a single session.
      */
     @Deprecated(since = "0.30.0", forRemoval = true)
+    @ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
     protected static final @NotNull Key<Integer> DAP_BREAKPOINT_ID = Key.create("dap.breakpoint.id");
 
     protected final @NotNull XDebugSession debugSession;

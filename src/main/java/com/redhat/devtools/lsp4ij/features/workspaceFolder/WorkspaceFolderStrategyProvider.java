@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.workspaceFolder;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -24,6 +25,7 @@ import org.jetbrains.annotations.NotNull;
  * {@link com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature#createStrategy()}.
  */
 @Deprecated(since = "0.31.1", forRemoval = true)
+@ApiStatus.ScheduledForRemoval(inVersion = "0.32.0")
 public interface WorkspaceFolderStrategyProvider {
 
     /**
