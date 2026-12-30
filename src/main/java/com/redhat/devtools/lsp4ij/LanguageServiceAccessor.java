@@ -23,6 +23,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Disposer;
@@ -726,6 +727,10 @@ public class LanguageServiceAccessor implements Disposable {
                 ProgressManager.checkCanceled();
                 LOGGER.warn("Cannot tell whether the language server '{}' serves {}: {}",
                         server.getServerDefinition().getId(), virtualFile.getUrl(), e.toString());
+            } catch (IndexNotReadyException e) {
+                // Its plugin asks an index, and tells once the IDE has indexed
+                LOGGER.debug("The language server '{}' needs the indexes to tell whether it serves {}",
+                        server.getServerDefinition().getId(), virtualFile.getUrl());
             } catch (Exception | LinkageError e) {
                 LOGGER.warn("Cannot tell whether the language server '{}' serves {}",
                         server.getServerDefinition().getId(), virtualFile.getUrl(), e);

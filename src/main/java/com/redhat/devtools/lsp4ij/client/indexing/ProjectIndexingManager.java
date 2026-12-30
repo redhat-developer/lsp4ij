@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -70,6 +71,18 @@ public class ProjectIndexingManager implements Disposable {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns true if the IDE indexes the given project, or any other open one, so that the LSP features which need
+     * the indexes wait, and false otherwise.
+     *
+     * @param project the project.
+     * @return true if the IDE indexes the given project, or any other open one, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public static boolean isWaitingForIndexing(@NotNull Project project) {
+        return DumbService.isDumb(project) || isIndexingAll();
     }
 
     @Override
