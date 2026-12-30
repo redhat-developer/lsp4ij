@@ -87,7 +87,7 @@ public class LanguageServerNamesTest extends BasePlatformTestCase {
             fail("the page took the name of another language server");
         } catch (ConfigurationException e) {
             assertEquals(LanguageServerBundle.messagePlain("new.language.server.dialog.validation.serverName.taken",
-                    "Names test first"), e.getMessage());
+                    "Names test first"), e.getLocalizedMessage());
         }
         // Its own name, and one which no language server has
         configurable.checkName("Names test second");

@@ -68,7 +68,7 @@ java {
 // IntelliJ 2025.3. The build lists the same warnings as for the rest of the plugin
 tasks.withType<JavaCompile>().configureEach {
     options.release = 21
-    options.compilerArgs.addAll(listOf("-Xlint:deprecation,rawtypes,unchecked,cast", "-Xmaxwarns", "1000"))
+    options.compilerArgs.add("-Xlint:deprecation,rawtypes,unchecked,cast")
 }
 
 intellijPlatform {

@@ -20,15 +20,12 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
-import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.XDebuggerUtil;
 import com.intellij.xdebugger.XExpression;
 import com.intellij.xdebugger.evaluation.EvaluationMode;
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator;
-import com.intellij.xdebugger.frame.XCompositeNode;
-import com.intellij.xdebugger.frame.XDebuggerTreeNodeHyperlink;
 import com.intellij.xdebugger.frame.XValue;
 import com.intellij.xdebugger.frame.XValueChildrenList;
 import com.intellij.xdebugger.frame.XValueContainer;
@@ -36,6 +33,7 @@ import com.intellij.xdebugger.impl.actions.XDebuggerActions;
 import com.intellij.xdebugger.impl.ui.DebuggerUIUtil;
 import com.intellij.xdebugger.impl.ui.tree.XDebuggerTree;
 import com.intellij.xdebugger.impl.ui.tree.nodes.XValueNodeImpl;
+import com.redhat.devtools.lsp4ij.dap.ComputedChildren;
 import com.redhat.devtools.lsp4ij.dap.DAPDebuggerEditorsProvider;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
@@ -65,9 +63,7 @@ import org.eclipse.lsp4j.debug.launch.DSPLauncher;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolClient;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
-import javax.swing.Icon;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -229,42 +225,7 @@ public class DAPSetValueOfEvaluateResultSessionTest extends HeavyPlatformTestCas
     }
 
     private static @NotNull XValueChildrenList children(@NotNull XValueContainer container) {
-        var all = new XValueChildrenList();
-        var done = new CompletableFuture<XValueChildrenList>();
-        container.computeChildren(new XCompositeNode() {
-            @Override
-            public void addChildren(@NotNull XValueChildrenList children, boolean last) {
-                IntStream.range(0, children.size()).forEach(i -> all.add(children.getName(i), children.getValue(i)));
-                children.getTopGroups().forEach(all::addTopGroup);
-                children.getBottomGroups().forEach(all::addBottomGroup);
-                if (last) {
-                    done.complete(all);
-                }
-            }
-
-            @Override
-            public void tooManyChildren(int remaining) {
-            }
-
-            @Override
-            public void setAlreadySorted(boolean alreadySorted) {
-            }
-
-            @Override
-            public void setErrorMessage(@NotNull String errorMessage) {
-                done.completeExceptionally(new AssertionError(errorMessage));
-            }
-
-            @Override
-            public void setErrorMessage(@NotNull String errorMessage, @Nullable XDebuggerTreeNodeHyperlink link) {
-                setErrorMessage(errorMessage);
-            }
-
-            @Override
-            public void setMessage(@NotNull String message, @Nullable Icon icon, @NotNull SimpleTextAttributes attributes,
-                                   @Nullable XDebuggerTreeNodeHyperlink link) {
-            }
-        });
+        var done = ComputedChildren.of(container);
         return PlatformTestUtil.waitForFuture(done, BOUND_SECONDS * 1000L);
     }
 

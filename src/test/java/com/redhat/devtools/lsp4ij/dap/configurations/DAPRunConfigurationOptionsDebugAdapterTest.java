@@ -153,8 +153,8 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals(INSTALLER, options.resolveInstallerConfiguration());
         assertEquals("localhost", options.getAttachAddress());
         assertEquals("$port", options.getAttachPort());
-        assertEquals(LAUNCH.getContent(), options.getLaunchConfiguration());
-        assertEquals(ATTACH.getContent(), options.getAttachConfiguration());
+        assertEquals(LAUNCH.getContent(), options.resolveLaunchConfiguration());
+        assertEquals(ATTACH.getContent(), options.resolveAttachConfiguration());
     }
 
     public void testTheWaitOfADebugAdapterWithAReadyPatternIsItsTrace() {
@@ -199,9 +199,9 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals("{\"name\": \"Changed\"}", options.resolveInstallerConfiguration());
         assertEquals("127.0.0.1", options.getAttachAddress());
         assertEquals("5678", options.getAttachPort());
-        assertEquals(OTHER_LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertEquals(OTHER_LAUNCH.getContent(), options.resolveLaunchConfiguration());
         assertEquals("the default attach configuration stands in for a mode which the debug adapter has none for",
-                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.getAttachConfiguration());
+                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.resolveAttachConfiguration());
         assertFalse("whether an attach starts the debug adapter stays a setting of the run configuration (#2563)",
                 configuration.isAttachStartServer());
         assertEmpty(configuration.getOwnDebugAdapterFields());
@@ -221,7 +221,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         configuration.setInstallerConfiguration("{\"name\": \"Own\"}");
         configuration.setAttachAddress("own-host");
         configuration.setAttachPort("1234");
-        configuration.setLaunchConfiguration("{\"request\": \"launch\", \"own\": true}");
+        configuration.setDapParameters("{\"request\": \"launch\", \"own\": true}");
         configuration.setAttachConfiguration("{\"request\": \"attach\", \"own\": true}");
 
         assertEquals(EnumSet.allOf(DebugAdapterField.class), configuration.getOwnDebugAdapterFields());
@@ -235,8 +235,8 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals("{\"name\": \"Own\"}", options.resolveInstallerConfiguration());
         assertEquals("own-host", options.getAttachAddress());
         assertEquals("1234", options.getAttachPort());
-        assertEquals("{\"request\": \"launch\", \"own\": true}", options.getLaunchConfiguration());
-        assertEquals("{\"request\": \"attach\", \"own\": true}", options.getAttachConfiguration());
+        assertEquals("{\"request\": \"launch\", \"own\": true}", options.resolveLaunchConfiguration());
+        assertEquals("{\"request\": \"attach\", \"own\": true}", options.resolveAttachConfiguration());
 
         configuration.clearOwnDebugAdapterFields();
 
@@ -250,7 +250,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals(INSTALLER, options.resolveInstallerConfiguration());
         assertEquals("the DAP parameters and the attach address and port aren't settings of the debug adapter",
                 "own-host", options.getAttachAddress());
-        assertEquals("{\"request\": \"launch\", \"own\": true}", options.getLaunchConfiguration());
+        assertEquals("{\"request\": \"launch\", \"own\": true}", options.resolveLaunchConfiguration());
     }
 
     public void testARunConfigurationStoresOnlyItsOwnValuesNeverThoseOfItsDebugAdapter() throws Exception {
@@ -267,7 +267,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         configuration.setServerUrl("");
         configuration.setAttachAddress("");
         configuration.setAttachPort(" ");
-        configuration.setLaunchConfiguration("");
+        configuration.setDapParameters("");
         configuration.setAttachConfiguration(null);
 
         String stored = serialize(configuration);
@@ -306,9 +306,9 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertEquals(pluginServer.getMappingSettings(), options.resolveServerMappings());
         assertTrue(options.isDebuggableFile(new LightVirtualFile("main.plugin"), getProject()));
         assertFalse(options.isDebuggableFile(new LightVirtualFile("main.other"), getProject()));
-        assertEquals(LAUNCH.getContent(), options.getLaunchConfiguration());
+        assertEquals(LAUNCH.getContent(), options.resolveLaunchConfiguration());
         assertEquals("the default attach configuration stands in for a mode which the debug adapter has none for",
-                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.getAttachConfiguration());
+                DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(), options.resolveAttachConfiguration());
         // What a plugin's debug adapter doesn't have, as its descriptor starts it
         assertEquals("", options.resolveCommand());
         assertEquals(EnvironmentVariablesData.DEFAULT, configuration.resolveEnvData());
@@ -332,9 +332,9 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
             assertEmpty("for " + serverId, options.resolveServerMappings());
             assertEquals("for " + serverId, "", options.resolveServerName());
             assertEquals("for " + serverId, DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(),
-                    options.getLaunchConfiguration());
+                    options.resolveLaunchConfiguration());
             assertEquals("for " + serverId, DEFAULT_ATTACH_CONFIGURATION_ARRAY[0].getContent(),
-                    options.getAttachConfiguration());
+                    options.resolveAttachConfiguration());
         }
     }
 
@@ -344,7 +344,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         assertTrue(options.hasDebugAdapterId());
         assertNull(options.getDebugAdapterServer());
         assertEquals("", options.resolveCommand());
-        assertEquals(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(), options.getLaunchConfiguration());
+        assertEquals(DEFAULT_LAUNCH_CONFIGURATION_ARRAY[0].getContent(), options.resolveLaunchConfiguration());
     }
 
     public void testTheDapParametersAreThoseOfTheDebugConfigurationOfItsIdAsTheyAreWritten() {
@@ -732,7 +732,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         var configuration = (DAPRunConfiguration) factory.createTemplateConfiguration(getProject());
         configuration.setServerId(SERVER_ID);
         // An id which the debug adapter doesn't have, with DAP parameters which the options of the plugin give
-        configuration.setLaunchConfigurationId("plugin_launch");
+        configuration.setDebugConfigurationId("plugin_launch");
 
         configuration.checkConfiguration();
 
@@ -744,7 +744,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         configuration.setServerId(SERVER_ID);
         // An id which the debug adapter doesn't have, with DAP parameters which the options of the plugin give for
         // the debug mode, as the run reads them
-        configuration.setLaunchConfigurationId("plugin_launch");
+        configuration.setDebugConfigurationId("plugin_launch");
 
         configuration.checkConfiguration();
 
@@ -979,7 +979,7 @@ public class DAPRunConfigurationOptionsDebugAdapterTest extends LightPlatformTes
         var configuration = create(OTHER_IDE_ID);
         configuration.getOptions().setLastKnownServerName(name);
         configuration.getOptions().setServerTemplateId(templateId);
-        configuration.setLaunchConfigurationId(LAUNCH.getId());
+        configuration.setDebugConfigurationId(LAUNCH.getId());
         return configuration;
     }
 
