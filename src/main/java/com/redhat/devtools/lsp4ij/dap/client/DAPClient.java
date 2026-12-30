@@ -917,7 +917,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         int continuedMark = continuedEvents.mark();
         // The Threads tab shows the thread which stopped, or all threads, as stopped. The Frames view of the stop shows
         // no frames for a thread which leaves it after this version, as when it continues alone
-        int threadRunStatesVersion = updateThreadRunStates(states -> states.stopped(args)).getVersion();
+        DAPThreadRunStates threadRunStates = updateThreadRunStates(states -> states.stopped(args));
         // "Run to Cursor" ends at this stop, at its temporary breakpoint or anywhere else
         debugProcess.getRunToCursorBreakpoint().stopped();
         var server = getDebugProtocolServer();
@@ -945,7 +945,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                                 threadId, getCause(error).getMessage());
                         return null;
                     })
-                    .thenAcceptAsync(frames -> suspend(server, args, stopEpoch, threadRunStatesVersion, continued,
+                    .thenAcceptAsync(frames -> suspend(server, args, stopEpoch, threadRunStates, continued,
                             threads, thread, frames)));
         });
     }
@@ -972,7 +972,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * @param server                 the debug adapter.
      * @param args                   the stopped event.
      * @param stopEpoch              the execution epoch of the stop.
-     * @param threadRunStatesVersion the version of the run states of the threads at the stop.
+     * @param threadRunStates        the run states of the threads at the stop.
      * @param continued              returns whether the debug adapter said that the stopped thread continued since it
      *                               stopped.
      * @param threads                the threads the debug adapter reports.
@@ -984,7 +984,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private void suspend(@NotNull IDebugProtocolServer server,
                          @NotNull StoppedEventArguments args,
                          int stopEpoch,
-                         int threadRunStatesVersion,
+                         @NotNull DAPThreadRunStates threadRunStates,
                          @NotNull BooleanSupplier continued,
                          org.eclipse.lsp4j.debug.Thread[] threads,
                          org.eclipse.lsp4j.debug.Thread stoppedThread,
@@ -997,7 +997,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return;
         }
         StackFrame topFrame = frames != null ? frames.frames()[0] : null;
-        DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStatesVersion, threads, stoppedThread, frames);
+        DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStates, threads, stoppedThread, frames);
         var breakpointHandler = debugProcess.getBreakpointHandler();
         List<XBreakpoint<?>> reached = getStopBreakpoints(args, id -> debugProcess.findBreakpointsById(server, id),
                 () -> topFrame != null ? breakpointHandler.findBreakpoints(server, topFrame) : List.of(),
@@ -1228,14 +1228,15 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
      * adapter failed to give them (#2836).
      */
     private @NotNull DAPSuspendContext createSuspendContext(int stopEpoch,
-                                                           int threadRunStatesVersion,
+                                                           @NotNull DAPThreadRunStates threadRunStates,
                                                            org.eclipse.lsp4j.debug.Thread[] threads,
                                                            org.eclipse.lsp4j.debug.Thread stoppedThread,
                                                            DAPExecutionStack.@Nullable StackFramesPage frames) {
-        var context = new DAPSuspendContext(this, stopEpoch, stoppedThread.getId(), threadRunStatesVersion);
+        var context = new DAPSuspendContext(this, stopEpoch, stoppedThread.getId(), threadRunStates.getVersion());
         for (var thread : threads) {
             boolean stopped = thread.equals(stoppedThread);
-            context.addToExecutionStack(thread, stopped ? frames : null, stopped);
+            context.addToExecutionStack(thread, stopped ? frames : null, stopped,
+                    threadRunStates.getStopDescription(thread.getId()));
         }
         return context;
     }
