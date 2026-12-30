@@ -46,6 +46,7 @@ import com.redhat.devtools.lsp4ij.settings.ServerReferenceChoices.Kind;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -110,6 +111,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectLanguageServerSettings.class);
 
     private final @NotNull Project project;
+    private final @NotNull Supplier<CompletableFuture<LoadState>> serversLoaded;
     // Set once IntelliJ has loaded the settings when the project opens: a later load comes from a change of the file
     private volatile boolean initialized;
     // The language servers whose configuration was told to be left out, until it is read again
@@ -181,7 +183,18 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * @param project the project whose path macros, such as {@code $PROJECT_DIR$}, the configuration keeps.
      */
     public ProjectLanguageServerSettings(@NotNull Project project) {
+        this(project, () -> ProjectServersLoader.getInstance(project).whenLoaded());
+    }
+
+    /**
+     * @param serversLoaded returns the load of the language servers of the project, which the settings wait for: a test
+     *                      ends it itself, as the tests share a project, whose load an earlier one may have cancelled.
+     */
+    @VisibleForTesting
+    ProjectLanguageServerSettings(@NotNull Project project,
+                                  @NotNull Supplier<CompletableFuture<LoadState>> serversLoaded) {
         this.project = project;
+        this.serversLoaded = serversLoaded;
     }
 
     public static ProjectLanguageServerSettings getInstance(@NotNull Project project) {
@@ -554,7 +567,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
      * settings, which the project shares, the template and the name of the language server of the IDE (#2588).
      */
     private void rememberLanguageServers(@NotNull MyState state) {
-        CompletableFuture<LoadState> loaded = ProjectServersLoader.getInstance(project).whenLoaded();
+        CompletableFuture<LoadState> loaded = serversLoaded.get();
         if (loaded.isDone()) {
             if (!loaded.isCompletedExceptionally() && loaded.join() != LoadState.NOT_TRUSTED) {
                 rememberLanguageServersNow(state);
