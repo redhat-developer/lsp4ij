@@ -96,14 +96,32 @@ final class LSPQualifiedNames {
                         features -> features.getServerStatus() == ServerStatus.started
                                 && features.getMonikerFeature().isEnabled(file),
                         features -> isSupported(features, file)));
-        if (languageServers == null) {
-            return null;
-        }
+        return languageServers != null ? find(languageServers, position) : null;
+    }
+
+    /**
+     * Returns the qualified name of the symbol at the given position, of the first of the given language servers which
+     * has one, or null if none has.
+     */
+    @Nullable String find(@NotNull List<LanguageServerItem> languageServers, @NotNull Position position) {
         return languageServers.stream()
-                .map(languageServer -> find(languageServer, position))
+                .map(languageServer -> findApart(languageServer, position))
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
+    }
+
+    /**
+     * Finds the name of the given language server, whether or not another one failed before.
+     */
+    private @Nullable String findApart(@NotNull LanguageServerItem languageServer, @NotNull Position position) {
+        boolean otherFailed = failed;
+        failed = false;
+        try {
+            return find(languageServer, position);
+        } finally {
+            failed |= otherFailed;
+        }
     }
 
     private @Nullable String find(@NotNull LanguageServerItem languageServer, @NotNull Position position) {
