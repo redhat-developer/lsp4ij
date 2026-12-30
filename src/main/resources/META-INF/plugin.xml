@@ -48,6 +48,7 @@
       <li>An open page of a language server or of a debug adapter which the project shares in <code>.lsp4ij</code> shows at once a pull which changes only its URL, or only the name of its folder, rather than at its next <code>Apply</code> (#2774).</li>
       <li>When the debug adapter says why the program stopped, as that the condition of a breakpoint cannot be evaluated, the <code>Frames</code> view and the <code>Threads</code> tab show it beside the thread which stopped, whatever the reason of the stop. Before, it was shown only for exceptions and data breakpoints (#2978)</li>
       <li>For plugin developers: the getters of a DAP run configuration which give the value that a run uses, its own one or else the one of its debug adapter, are no longer deprecated, as nothing replaces them: <code>getCommand</code>, <code>getServerName</code>, <code>getServerUrl</code>, <code>getServerMappings</code>, <code>getDebugServerWaitStrategy</code>, <code>getConnectTimeout</code> and <code>getDebugServerReadyPattern</code> of <code>DAPRunConfiguration</code> and <code>DAPRunConfigurationOptions</code>, <code>getEnvData</code> of the first and <code>getCommandLine</code> of the second (#2989)</li>
+      <li>LSP4IJ learns that IntelliJ has indexed a project from IntelliJ's public API, and no longer by reflection from an internal class. While IntelliJ scans the files of an open project again, as after a change of its modules, the language features keep working unless IntelliJ itself is indexing. With several projects open, the end of the indexing of one now also refreshes the editors of the others, whose code lenses, inlay hints and folding waited for it (#683)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 
@@ -319,8 +320,6 @@
                 implementation="com.redhat.devtools.lsp4ij.ui.JetBrainsLanguageServerEditorNotificationProvider"/>
 
         <!-- LSP application services -->
-        <applicationService
-                serviceImplementation="com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingDumbAndScanningStrategy"/>
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.LanguageServersRegistry"/>
         <applicationService
@@ -1081,8 +1080,6 @@
         <listener
                 topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"
                 class="com.redhat.devtools.lsp4ij.WorkspaceEditSnapshot$TextChanges"/>
-        <listener topic="com.intellij.ide.AppLifecycleListener"
-                  class="com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingAppLifecycleListener"/>
     </applicationListeners>
 
     <projectListeners>
@@ -1090,7 +1087,7 @@
                   class="com.redhat.devtools.lsp4ij.ConnectDocumentToLanguageServerSetupParticipant"/>
         <listener topic="com.intellij.codeInsight.lookup.LookupManagerListener"
                   class="com.redhat.devtools.lsp4ij.features.completion.LSPCompletionContributor$LSPLookupManagerListener"/>
-        <listener class="com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingOnlyDumbStrategy"
+        <listener class="com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager$DumbModeListener"
                   topic="com.intellij.openapi.project.DumbService$DumbModeListener"/>
         <listener topic="com.intellij.refactoring.listeners.RefactoringEventListener"
                   class="com.redhat.devtools.lsp4ij.features.files.WillRenameFilesPreparation$RefactoringListener"/>

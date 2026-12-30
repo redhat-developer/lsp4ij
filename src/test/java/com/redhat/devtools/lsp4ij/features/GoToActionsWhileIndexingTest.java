@@ -522,5 +522,6 @@ public class GoToActionsWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
 
     private void whileIndexing(@NotNull Runnable test) {
         DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 }

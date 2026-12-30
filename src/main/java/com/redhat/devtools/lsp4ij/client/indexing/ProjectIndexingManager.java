@@ -11,19 +11,29 @@
 package com.redhat.devtools.lsp4ij.client.indexing;
 
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
+import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
+import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
+import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import org.eclipse.lsp4j.jsonrpc.CompletableFutures;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -35,16 +45,20 @@ import java.util.concurrent.CopyOnWriteArraySet;
  */
 public class ProjectIndexingManager implements Disposable {
 
-    final @NotNull Project project;
-    boolean dumbIndexing;
-    boolean scanning;
-    final Set<VirtualFile> filesToRefresh;
+    private final @NotNull Project project;
+    // From the start of a dumb mode until IntelliJ is smart again and no longer scans the files of the project
+    private volatile boolean indexing;
+    private final Set<VirtualFile> filesToRefresh;
 
     private static CompletableFuture<Void> waitForIndexingAllFuture;
 
     ProjectIndexingManager(@NotNull Project project) {
         this.project = project;
         this.filesToRefresh = new CopyOnWriteArraySet<>();
+        if (DumbService.isDumb(project)) {
+            // As any project which opens: it is dumb from the start, without an event, until its first scan ends
+            onStartedIndexing();
+        }
     }
 
     public static ProjectIndexingManager getInstance(@NotNull Project project) {
@@ -56,7 +70,7 @@ public class ProjectIndexingManager implements Disposable {
     }
 
     public boolean isIndexing() {
-        return scanning || dumbIndexing || DumbService.isDumb(project);
+        return indexing || DumbService.isDumb(project);
     }
 
     /**
@@ -83,6 +97,125 @@ public class ProjectIndexingManager implements Disposable {
     @ApiStatus.Internal
     public static boolean isWaitingForIndexing(@NotNull Project project) {
         return DumbService.isDumb(project) || isIndexingAll();
+    }
+
+    /**
+     * The project is indexing from now on, until IntelliJ is smart and no longer scans the files of the project, which
+     * {@link DumbService#runWhenSmart(Runnable)} waits for.
+     */
+    private void onStartedIndexing() {
+        indexing = true;
+        DumbService.getInstance(project).runWhenSmart(this::onFinishedIndexing);
+    }
+
+    private void onFinishedIndexing() {
+        indexing = false;
+        refreshEditorsIfIndexed();
+    }
+
+    /**
+     * Sets whether the project is indexing, as IntelliJ does while it isn't dumb and still scans the files.
+     *
+     * @param indexing true if the project is indexing, and false once it has finished.
+     */
+    @TestOnly
+    public void setIndexing(boolean indexing) {
+        if (indexing) {
+            this.indexing = true;
+        } else {
+            onFinishedIndexing();
+        }
+    }
+
+    /**
+     * Once no open project is indexing, connects the files which the LSP features asked about during the indexing, and
+     * refreshes their editors: the code vision, the inlay hints, the folding, etc. Those of each open project, as the
+     * features of a project also wait for the indexing of the others.
+     */
+    private static void refreshEditorsIfIndexed() {
+        if (isIndexingAll()) {
+            return;
+        }
+        for (var project : ProjectManager.getInstance().getOpenProjects()) {
+            if (!project.isDisposed()) {
+                getInstance(project).refreshEditors();
+            }
+        }
+    }
+
+    private void refreshEditors() {
+        var asked = Set.copyOf(filesToRefresh);
+        if (asked.isEmpty()) {
+            return;
+        }
+        filesToRefresh.removeAll(asked);
+        // Not on the EDT, on which the indexing ends: the language servers of a file are searched
+        ReadAction.nonBlocking(() -> asked.stream()
+                        // A feature can ask about a file which no editor shows, as Find Usages from the Project view:
+                        // the file has no editor to refresh, and isn't connected for good (#2341)
+                        .filter(file -> isShownInAnEditor(file, project))
+                        .map(file -> LSPIJUtils.getPsiFile(file, project))
+                        .filter(Objects::nonNull)
+                        .toList())
+                .expireWith(this)
+                .submit(AppExecutorUtil.getAppExecutorService())
+                .onSuccess(files -> {
+                    if (isIndexingAll()) {
+                        // Indexes again: the end of that indexing refreshes the files
+                        filesToRefresh.addAll(asked);
+                        return;
+                    }
+                    files.forEach(this::refreshEditorsOf);
+                });
+    }
+
+    private void refreshEditorsOf(@NotNull PsiFile file) {
+        // Sends a textDocument/didOpen notification if the file is associated to a language server
+        LanguageServiceAccessor.getInstance(project)
+                .getLanguageServers(file, null, null)
+                .thenAccept(servers -> {
+                    if (!servers.isEmpty()) {
+                        EditorFeatureManager.getInstance(project)
+                                .refreshEditorFeature(file, EditorFeatureType.ALL, true,
+                                        new PsiFileCancelChecker(file));
+                    }
+                });
+    }
+
+    /**
+     * Returns true if a tab, or an editor outside a tab, as a preview, shows the given file.
+     */
+    private static boolean isShownInAnEditor(@NotNull VirtualFile file, @NotNull Project project) {
+        return file.isValid() && (FileEditorManager.getInstance(project).isFileOpen(file)
+                || LSPIJUtils.editorsForFile(file, project).length > 0);
+    }
+
+    /**
+     * Tells the project that a dumb mode starts, after the first one, which the project opens with, or that it ends.
+     */
+    @ApiStatus.Internal
+    public static class DumbModeListener implements DumbService.DumbModeListener {
+
+        private final @NotNull Project project;
+
+        public DumbModeListener(@NotNull Project project) {
+            this.project = project;
+        }
+
+        @Override
+        public void enteredDumbMode() {
+            getInstance(project).onStartedIndexing();
+        }
+
+        @Override
+        public void exitDumbMode() {
+            var manager = getInstance(project);
+            if (!manager.indexing) {
+                // Nothing asked before whether the project is indexing. The first dumb mode can end before the first
+                // scan, which another dumb mode follows
+                manager.onStartedIndexing();
+            }
+        }
     }
 
     @Override

@@ -22,7 +22,7 @@ import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPCompletionFeature;
-import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingStrategyBase;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
@@ -168,13 +168,12 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         withASecondLanguageServer(false, () -> {
             var file = open("test.foo", 2);
             waitUntilIndexingEnds(myFixture.getProject());
-            var scanning = new Scanning();
 
-            scanning.start(myFixture.getProject());
+            ProjectIndexingManager.getInstance(myFixture.getProject()).setIndexing(true);
             try {
                 assertEquals(1, askedLanguageServers(file));
             } finally {
-                scanning.finish(myFixture.getProject());
+                ProjectIndexingManager.getInstance(myFixture.getProject()).setIndexing(false);
             }
             assertEquals(2, askedLanguageServers(file));
         });
@@ -257,6 +256,7 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
 
     private void whileIndexing(@NotNull Runnable test) {
         DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     /**
@@ -295,17 +295,4 @@ public class CompletionWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         };
     }
 
-    /**
-     * Tells LSP4IJ that IntelliJ scans the files of a project, as IntelliJ does.
-     */
-    private static final class Scanning extends ProjectIndexingStrategyBase {
-
-        private void start(@NotNull Project project) {
-            onStartedScanning(project);
-        }
-
-        private void finish(@NotNull Project project) {
-            onFinishedScanning(project);
-        }
-    }
 }

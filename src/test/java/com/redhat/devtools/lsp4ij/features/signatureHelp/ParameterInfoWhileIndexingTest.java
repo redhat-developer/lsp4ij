@@ -294,5 +294,6 @@ public class ParameterInfoWhileIndexingTest extends LSPCodeInsightFixtureTestCas
 
     private void whileIndexing(@NotNull Runnable test) {
         DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 }

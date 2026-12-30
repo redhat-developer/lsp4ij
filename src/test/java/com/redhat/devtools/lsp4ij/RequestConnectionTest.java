@@ -21,7 +21,6 @@ import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
-import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingStrategyBase;
 import com.redhat.devtools.lsp4ij.features.implementation.LSPImplementationParams;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -132,23 +131,15 @@ public class RequestConnectionTest extends LSPCodeInsightFixtureTestCase {
         var preview = EditorFactory.getInstance().createViewer(
                 Objects.requireNonNull(LSPIJUtils.getDocument(shown.getVirtualFile())), getProject(), EditorKind.PREVIEW);
         try {
+            var shownOpened = new CompletableFuture<DidOpenTextDocumentParams>();
+            MockLanguageServer.INSTANCE.getTextDocumentService().setDidOpenCallback(shownOpened,
+                    params -> params.getTextDocument().getUri().endsWith("/shown.ts"));
             // Features ask about both files while the project indexes, as Find Usages from the Project view about the
-            // one that no editor shows
+            // one that no editor shows. The end of the indexing refreshes the files that the features asked about
             DumbModeTestUtils.runInDumbModeSynchronously(getProject(), () -> {
                 assertEquals(ExecuteLSPFeatureStatus.AFTER_INDEXING, ProjectIndexingManager.canExecuteLSPFeature(shown));
                 assertEquals(ExecuteLSPFeatureStatus.AFTER_INDEXING, ProjectIndexingManager.canExecuteLSPFeature(notShown));
             });
-            var shownOpened = new CompletableFuture<DidOpenTextDocumentParams>();
-            MockLanguageServer.INSTANCE.getTextDocumentService().setDidOpenCallback(shownOpened,
-                    params -> params.getTextDocument().getUri().endsWith("/shown.ts"));
-
-            // The end of the indexing refreshes the files that the features asked about
-            var strategy = new ProjectIndexingStrategyBase() {
-                void indexingEnded() {
-                    onFinishedDumbIndexing(getProject());
-                }
-            };
-            strategy.indexingEnded();
 
             PlatformTestUtil.waitWithEventsDispatching("the end of the indexing must connect the file that the preview shows",
                     shownOpened::isDone, IN_MEMORY_TIMEOUT_SECONDS);

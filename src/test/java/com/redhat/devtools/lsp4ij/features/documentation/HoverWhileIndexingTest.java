@@ -29,7 +29,7 @@ import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPHoverFeature;
-import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingStrategyBase;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.fixtures.LSPHoverFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -141,14 +141,13 @@ public class HoverWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
             open("shown.foo", 2);
             assertHoversOnceIndexed(file, FIRST, SECOND);
             long modificationCount = PsiModificationTracker.getInstance(project).getModificationCount();
-            var scanning = new Scanning(project);
 
-            scanning.start();
+            ProjectIndexingManager.getInstance(project).setIndexing(true);
             try {
                 assertFalse(DumbService.isDumb(project));
                 assertHovers(file, FIRST);
             } finally {
-                scanning.finish();
+                ProjectIndexingManager.getInstance(project).setIndexing(false);
             }
             assertHovers(file, FIRST, SECOND);
             assertEquals("the modification count must not be what ends the hover of the scanning", modificationCount,
@@ -285,6 +284,7 @@ public class HoverWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
 
     private void whileIndexing(@NotNull Runnable test) {
         DumbModeTestUtils.runInDumbModeSynchronously(myFixture.getProject(), test::run);
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     /**
@@ -355,26 +355,6 @@ public class HoverWhileIndexingTest extends LSPCodeInsightFixtureTestCase {
         @Override
         public boolean isEnabled(@NotNull PsiFile file) {
             return settings.enabled.test(file);
-        }
-    }
-
-    /**
-     * Tells LSP4IJ that IntelliJ scans the files of the project, as IntelliJ does.
-     */
-    private static final class Scanning extends ProjectIndexingStrategyBase {
-
-        private final @NotNull Project project;
-
-        private Scanning(@NotNull Project project) {
-            this.project = project;
-        }
-
-        private void start() {
-            onStartedScanning(project);
-        }
-
-        private void finish() {
-            onFinishedScanning(project);
         }
     }
 
