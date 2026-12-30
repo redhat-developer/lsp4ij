@@ -100,12 +100,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the name of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
      * its debug adapter.
+     * <p>
+     * Since 0.31.0, the name belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the name of the debug adapter, or an empty string if there is none.
-     * @deprecated since 0.31.0, the name belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getServerName() {
         return getOptions().resolveServerName();
     }
@@ -117,12 +117,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the URL of the debug adapter: the run configuration's own one, if it has one, and otherwise the one of
      * its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, the URL belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the URL of the debug adapter, or an empty string if there is none.
-     * @deprecated since 0.31.0, the URL belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getServerUrl() {
         return getOptions().resolveServerUrl();
     }
@@ -134,12 +134,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the command which starts the debug adapter: the run configuration's own one, if it has one, and otherwise
      * the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the command which starts the debug adapter, or an empty string if there is none.
-     * @deprecated since 0.31.0, the command belongs to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getCommand() {
         // As the run starts it: through the options, whose getCommand() a plugin may override
         return getOptions().getRunCommand();
@@ -158,13 +158,13 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the environment variables of the process of the debug adapter: the run configuration's own ones, if it
      * has some, and otherwise those of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, the environment variables belong to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      *
      * @return the environment variables of the process of the debug adapter.
-     * @deprecated since 0.31.0, the environment variables belong to the debug adapter which the run configuration
-     * refers to ({@link #getServerId()}): a run configuration has its own ones only to override them.
      */
     @Override
-    @Deprecated(since = "0.31.0")
     public @NotNull EnvironmentVariablesData getEnvData() {
         return resolveEnvData();
     }
@@ -242,12 +242,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Retrieves the current strategy used to wait for the debug server: the run configuration's own one, if it has
      * one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the current {@link DebugServerWaitStrategy} instance.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public DebugServerWaitStrategy getDebugServerWaitStrategy() {
         return getOptions().resolveDebugServerWait().strategy();
     }
@@ -262,12 +262,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise: the run
      * configuration's own one, if it has one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the timeout to use when the DAP client must connect to the DAP server, and 0 otherwise.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public int getConnectTimeout() {
         return getOptions().resolveDebugServerWait().connectTimeout();
     }
@@ -284,12 +284,12 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the pattern of the trace which says that the debug server is ready: the run configuration's own one, if
      * it has one, and otherwise the one of its user-defined debug adapter.
+     * <p>
+     * Since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own one only to override it.
      *
      * @return the debug server ready pattern, or an empty string if there is none.
-     * @deprecated since 0.31.0, how to wait for the debug server belongs to the debug adapter which the run
-     * configuration refers to ({@link #getServerId()}): a run configuration has its own one only to override it.
      */
-    @Deprecated(since = "0.31.0")
     public String getDebugServerReadyPattern() {
         return getOptions().resolveDebugServerWait().readyPattern();
     }
@@ -359,15 +359,15 @@ public class DAPRunConfiguration extends DAPRunConfigurationBase<DAPRunConfigura
     /**
      * Returns the mappings of the files which the debug adapter debugs: the run configuration's own ones, if it has
      * some, and otherwise the ones of its debug adapter.
+     * <p>
+     * Since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
+     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      *
      * @return the run configuration's own mappings as they are stored, which a change changes as before 0.31.0, also
      * when there are none and its debug adapter has none either, or else copies of those of its debug adapter, which
      * can't be changed.
-     * @deprecated since 0.31.0, the mappings belong to the debug adapter which the run configuration refers to
-     * ({@link #getServerId()}): a run configuration has its own ones only to override them.
      */
     @NotNull
-    @Deprecated(since = "0.31.0")
     public List<ServerMappingSettings> getServerMappings() {
         return getOptions().getServerMappings();
     }

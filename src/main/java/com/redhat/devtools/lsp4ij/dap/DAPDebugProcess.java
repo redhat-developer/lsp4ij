@@ -1396,7 +1396,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
      * @deprecated each session of a tree numbers its breakpoints itself, so two sessions can give two breakpoints the
      * same id: use {@link #findBreakpointById(IDebugProtocolServer, Integer)} with the DAP server which names it.
      */
-    @Deprecated
+    @Deprecated(since = "0.30.0", forRemoval = true)
     public @Nullable XBreakpoint<?> findBreakpointById(@Nullable Integer id) {
         XBreakpoint<?> breakpoint = breakpointHandler.findBreakpointById(id);
         if (breakpoint == null) {

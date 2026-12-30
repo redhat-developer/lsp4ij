@@ -131,13 +131,14 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
             }
             PlatformTestUtil.waitWithEventsDispatching("the connection to the debug adapter closes",
                     DAPStartCheckRunTest::isConnectionClosed, BOUND_SECONDS);
-            if (handler != null && !handler.isProcessTerminated()) {
-                if (!handler.isProcessTerminating()) {
+            if (handler != null) {
+                if (!handler.isProcessTerminated() && !handler.isProcessTerminating()) {
                     handler.destroyProcess();
                 }
                 ProcessHandler terminatingHandler = handler;
-                PlatformTestUtil.waitWithEventsDispatching("the debug adapter process terminates",
-                        terminatingHandler::isProcessTerminated, BOUND_SECONDS);
+                // Not only until the process has terminated, see DebugAdapterProcessEnd
+                PlatformTestUtil.waitWithEventsDispatching("the end of the debug adapter's process is notified",
+                        () -> DebugAdapterProcessEnd.isNotified(terminatingHandler), BOUND_SECONDS);
             }
         } catch (Throwable e) {
             addSuppressedException(e);
@@ -303,6 +304,9 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
         first.stop();
         PlatformTestUtil.waitWithEventsDispatching("the connection to the first debug adapter closes",
                 DAPStartCheckRunTest::isConnectionClosed, BOUND_SECONDS);
+        var firstProcess = first.getDebugProcess().getProcessHandler();
+        PlatformTestUtil.waitWithEventsDispatching("the end of the first debug adapter's process is notified",
+                () -> DebugAdapterProcessEnd.isNotified(firstProcess), BOUND_SECONDS);
 
         // The debug adapter no longer checks its start, and has another command, which the run of the same environment,
         // whose user data has the command which the first run checked, as the Rerun button runs it, starts

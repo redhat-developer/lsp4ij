@@ -34,7 +34,7 @@ import java.util.Map;
 
 /**
  * The API of the DAP run configuration which plugins of LSP4IJ 0.30 use keeps working now that a run configuration
- * refers to its debug adapter (#2556): the getters which are deprecated give the values of the debug adapter, what a
+ * refers to its debug adapter (#2556): the getters give the values of the debug adapter, what a
  * preset sets with the setters stays as an override, a subclass which overrides {@code copyTo} still copies, and a
  * subclass which overrides {@code readExternal} and {@code writeExternal} sees the same options. Its calls of the
  * deprecated API are on purpose: they are the API which these plugins call. The getters and setters of a launch and of
@@ -78,7 +78,7 @@ public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCa
         }
     }
 
-    public void testTheDeprecatedGettersGiveTheValuesOfTheDebugAdapter() {
+    public void testTheGettersGiveTheValuesOfTheDebugAdapter() {
         var configuration = new PresetRunConfiguration(getProject(), factory());
         configuration.setServerId(SERVER_ID);
         var options = configuration.getOptions();
@@ -233,7 +233,7 @@ public class DAPRunConfigurationApiCompatibilityTest extends LightPlatformTestCa
 
         configuration.writeExternal(element);
 
-        // The names which an earlier LSP4IJ, and the deprecated getters, read
+        // The names which an earlier LSP4IJ, and the getters of the launch and attach configurations, read
         var read = new PresetRunConfiguration(getProject(), factory());
         read.readExternal(element);
         assertEquals(ATTACH.getId(), read.getAttachConfigurationId());
