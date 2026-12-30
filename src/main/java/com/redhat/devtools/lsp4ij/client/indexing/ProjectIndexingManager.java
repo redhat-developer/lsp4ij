@@ -74,10 +74,11 @@ public class ProjectIndexingManager implements Disposable {
     }
 
     /**
-     * Returns true if the LSP features of the given project wait for the end of an indexing, and false otherwise.
+     * Returns true if the IDE indexes the given project, or any other open one, so that the LSP features which need
+     * the indexes wait, and false otherwise.
      *
      * @param project the project.
-     * @return true if the LSP features of the given project wait for the end of an indexing, and false otherwise.
+     * @return true if the IDE indexes the given project, or any other open one, and false otherwise.
      */
     @ApiStatus.Internal
     public static boolean isWaitingForIndexing(@NotNull Project project) {

@@ -315,9 +315,11 @@ language server, and shows a later reply the next time at the same place. In a p
 custom file type, and a file whose languages register no documentation provider, the popup opens at once and shows the
 reply when it comes.
 
-While the IDE indexes, a user-defined language server which runs already is asked too. The one of a plugin is asked once
-the IDE has indexed, unless the plugin says that it can answer before, with `isEnabledWhileIndexing` of the
-[LSP hover feature](./LSPApi.md#lsp-hover-feature).
+While the IDE indexes, a user-defined language server which runs already is asked too. The one of a plugin isn't, and
+shows its documentation on a hover after the IDE has indexed, unless the plugin says that it can answer before, with
+`isEnabledWhileIndexing` of the [LSP hover feature](./LSPApi.md#lsp-hover-feature). No language server is asked during
+the indexing for a file which a plugin needs the indexes to match with its language server, as Quarkus Tools does for
+Java, YAML, properties and some other files.
 
 Here is an example with the [Qute language server](https://github.com/redhat-developer/quarkus-ls/tree/master/qute.ls) showing documentation while hovering over an `include` section:
 
