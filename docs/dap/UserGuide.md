@@ -970,9 +970,9 @@ when the DAP server supports them (`supportsExceptionFilterOptions`), and kept w
 
 The run configuration keeps the exception breakpoints and the conditions which you choose in its debug sessions: they
 are stored with it, also in a shared file, a copy of it has them, a rename keeps them, and they go when it is deleted.
-A debug session in which you change none of them doesn't change the run configuration. The settings of the IDE also keep
-your last choice for each debug adapter which isn't shared with the project: a run configuration which uses it starts
-from that choice, until you change one of its exception breakpoints. An LSP4IJ before 0.31.0 kept them under the name of the run
+The settings of the IDE also keep your last choice for each debug adapter which isn't shared with the project: a run
+configuration which uses it has that choice, and doesn't change when you debug it, until you change one of its
+exception breakpoints. It uses its own ones only with the debug adapter which you chose them with. An LSP4IJ before 0.31.0 kept them under the name of the run
 configuration, in the settings of the IDE: the run configuration takes a copy of those when it is read without its own.
 
 Take a sample JavaScript file containing an error:

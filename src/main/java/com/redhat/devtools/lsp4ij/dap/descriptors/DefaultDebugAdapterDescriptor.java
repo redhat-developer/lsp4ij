@@ -369,6 +369,10 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
     public @NotNull FilterItemSettings getExceptionFilterSettings() {
         if (options instanceof DAPRunConfigurationOptions dapOptions) {
             var serverDefinition = getServerDefinition();
+            if (serverDefinition == null
+                    || serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition) {
+                dapOptions.dropExceptionFiltersOfAnotherDebugAdapter();
+            }
             if (serverDefinition == null) {
                 // Shared, copied, renamed and deleted with the run configuration, and not shared with a run
                 // configuration of the same name in another project
@@ -379,7 +383,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
                 dapOptions.takeExceptionFiltersOf(serverDefinition.getId());
                 return dapOptions.getOrCreateExceptionFilters();
             }
-            var own = dapOptions.getExceptionFilters();
+            var own = dapOptions.getExceptionFiltersOfDebugAdapter();
             if (own != null) {
                 return own;
             }
@@ -401,7 +405,7 @@ public class DefaultDebugAdapterDescriptor extends DebugAdapterDescriptor {
             if (serverDefinition != null
                     && !(serverDefinition instanceof ProjectUserDefinedDebugAdapterServerDefinition)) {
                 // The filters which the session shows, which it changes in place
-                dapOptions.setExceptionFilters(filters);
+                dapOptions.setExceptionFiltersOfDebugAdapter(filters);
                 UserDefinedDebugAdapterServerSettings.getInstance().setFilterSettings(getId(), filters.copy());
             }
         }

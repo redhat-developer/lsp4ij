@@ -179,6 +179,10 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
      * @param condition the condition, or null to remove it.
      */
     public void setCondition(@NotNull String filterId, @Nullable String condition) {
+        if (Objects.toString(condition, "").trim().equals(Objects.toString(getCondition(filterId), ""))) {
+            // The cell was edited without a change, which is no choice
+            return;
+        }
         var settings = getFilterSettings();
         var conditions = settings.getExceptionBreakpointsFilterConditions() != null ?
                 new TreeMap<>(settings.getExceptionBreakpointsFilterConditions()) : new TreeMap<String, String>();
@@ -236,8 +240,11 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
                 }
             }
         }
-        // Update settings
-        settings.setExceptionBreakpointsFilters(map.values());
+        if (filtersSettings == null || filtersSettings.isEmpty()) {
+            // The first ones: later, only a change of the user is stored, so that a run configuration which has its
+            // own, which a team may share, doesn't change because its debug adapter gives others (#2774)
+            settings.setExceptionBreakpointsFilters(map.values());
+        }
         // Refresh the list of exception breakpoints
         refreshModel(map.values());
         // Returns list of exception breakpoints which are enabled

@@ -250,11 +250,16 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     private final StoredProperty<String> installerConfiguration = string(null)
             .provideDelegate(this, "installerConfiguration");
 
-    // The exception breakpoint filters which the debug sessions of the run configuration chose without a debug adapter,
-    // with their conditions: not a setting of a debug adapter, whose own filters the settings of the IDE keep (#2603)
+    // The exception breakpoint filters which the debug sessions of the run configuration chose, with their conditions:
+    // not a setting of a debug adapter, whose own filters the settings of the IDE keep (#2603)
     private final StoredProperty<FilterItemSettings> exceptionFilters =
             this.<FilterItemSettings>property(null, filters -> filters == null)
                     .provideDelegate(this, "exceptionFilters");
+
+    // The id of the debug adapter of the IDE or of a plugin which these filters were chosen with, as the run
+    // configuration stores it: those of another debug adapter aren't used (#2774)
+    private final StoredProperty<String> exceptionFiltersServerId = string(null)
+            .provideDelegate(this, "exceptionFiltersServerId");
 
     // An LSP4IJ before 0.31.0 stored the run configuration with a copy of its debug adapter, and with the debug
     // configurations of both debug modes
@@ -1494,6 +1499,68 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
     }
 
     /**
+     * Returns the id of the debug adapter of the IDE or of a plugin which the exception breakpoint filters of the run
+     * configuration were chosen with, for the serializer.
+     *
+     * @return the id, or null for filters chosen without a debug adapter, or with one of the project.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getExceptionFiltersServerId() {
+        return exceptionFiltersServerId.getValue(this);
+    }
+
+    /**
+     * Sets the id of the debug adapter which the exception breakpoint filters were chosen with, for the serializer: see
+     * {@link #getExceptionFiltersServerId()}.
+     *
+     * @param exceptionFiltersServerId the id, or null.
+     */
+    @ApiStatus.Internal
+    public void setExceptionFiltersServerId(@Nullable String exceptionFiltersServerId) {
+        this.exceptionFiltersServerId.setValue(this, exceptionFiltersServerId);
+    }
+
+    /**
+     * Returns the exception breakpoint filters which the user chose in a debug session of the run configuration with
+     * the debug adapter of the IDE or of a plugin which it refers to now, or null if there are none: not those which
+     * were chosen with another debug adapter, or without one (#2774).
+     *
+     * @return the exception breakpoint filters, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable FilterItemSettings getExceptionFiltersOfDebugAdapter() {
+        String chosenWith = getExceptionFiltersServerId();
+        return chosenWith != null && chosenWith.equals(getServerId()) ? getExceptionFilters() : null;
+    }
+
+    /**
+     * Keeps the exception breakpoint filters which the user chose with the debug adapter of the IDE or of a plugin
+     * which the run configuration refers to: see {@link #getExceptionFiltersOfDebugAdapter()}.
+     *
+     * @param filters the exception breakpoint filters.
+     */
+    @ApiStatus.Internal
+    public void setExceptionFiltersOfDebugAdapter(@NotNull FilterItemSettings filters) {
+        setExceptionFilters(filters);
+        // As it is stored, which another IDE, where the debug adapter has another id, compares too
+        setExceptionFiltersServerId(getServerId());
+    }
+
+    /**
+     * Drops the exception breakpoint filters which were chosen with a debug adapter of the IDE or of a plugin which the
+     * run configuration no longer refers to, before a debug session without a debug adapter, or with one of the
+     * project, uses its own.
+     */
+    @ApiStatus.Internal
+    public void dropExceptionFiltersOfAnotherDebugAdapter() {
+        String chosenWith = getExceptionFiltersServerId();
+        if (chosenWith != null && !chosenWith.equals(getServerId())) {
+            setExceptionFilters(null);
+            setExceptionFiltersServerId(null);
+        }
+    }
+
+    /**
      * Returns the exception breakpoint filters of the run configuration (see {@link #getExceptionFilters()}), which
      * it gets, without any, when a debug session asks for them first. The Exception Breakpoints tab of the session
      * changes them in place, and the run configuration writes them when the project is saved.
@@ -1701,6 +1768,7 @@ public class DAPRunConfigurationOptions extends DAPRunConfigurationOptionsBase i
         // The exception breakpoint filters, as a copy, which the two run configurations don't share
         FilterItemSettings filters = exceptionFilters.getValue(this);
         target.exceptionFilters.setValue(target, filters != null ? filters.copy() : null);
+        target.exceptionFiltersServerId.setValue(exceptionFiltersServerId);
 
         target.referenceFormat.setValue(referenceFormat);
     }
