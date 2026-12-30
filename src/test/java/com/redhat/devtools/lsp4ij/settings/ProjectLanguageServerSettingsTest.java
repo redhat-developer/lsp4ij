@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -37,6 +38,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
@@ -397,12 +400,12 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
     public void testTheSettingsWhichAnEarlierLsp4ijSavedGetTheTemplateAndTheNameOfTheirLanguageServerAsTheyLoad() {
         var server = addUserDefined("Luau Language Server", "luau-lsp");
         var withoutTemplate = addUserDefined("My server", null);
-        var settings = new ProjectLanguageServerSettings(getProject());
+        var settings = new ProjectLanguageServerSettings(getProject(),
+                () -> CompletableFuture.completedFuture(LoadState.NONE));
 
         // As an LSP4IJ before 0.31.0 saved them, by the id of the language server alone, with those of another IDE
         settings.loadState(state(Map.of(server.getId(), "{\"a\": 1}", withoutTemplate.getId(), "{\"b\": 2}",
                 OTHER_IDE_ID, "{\"c\": 3}")));
-        waitForTheTemplate(settings, server.getId(), "luau-lsp");
 
         var loaded = settings.getState().myState;
         assertEquals("luau-lsp", loaded.get(server.getId()).getServerTemplateId());
@@ -420,8 +423,35 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         // And a later load, as after a pull
         initialize(settings);
         settings.loadState(state(Map.of(server.getId(), "{\"a\": 2}")));
-        waitForTheTemplate(settings, server.getId(), "luau-lsp");
+        assertEquals("luau-lsp", settings.getState().myState.get(server.getId()).getServerTemplateId());
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+    }
+
+    public void testTheSettingsGetTheTemplateOfTheirLanguageServerOnceTheLanguageServersOfTheProjectAreLoaded() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        var load = new CompletableFuture<LoadState>();
+        var settings = new ProjectLanguageServerSettings(getProject(), () -> load);
+
+        settings.loadState(state(Map.of(server.getId(), "{\"a\": 1}")));
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertNull("not before the load ends", settings.getState().myState.get(server.getId()).getServerTemplateId());
+
+        load.complete(LoadState.LOADED);
+        PlatformTestUtil.waitWithEventsDispatching("the settings must get the template of their language server",
+                () -> "luau-lsp".equals(settings.getState().myState.get(server.getId()).getServerTemplateId()), 30);
+    }
+
+    public void testTheSettingsGetNoTemplateFromALoadWhichWasCancelledOrFoundTheProjectUntrusted() {
+        var server = addUserDefined("Luau Language Server", "luau-lsp");
+        for (var load : List.of(CompletableFuture.<LoadState>failedFuture(new CancellationException()),
+                CompletableFuture.completedFuture(LoadState.NOT_TRUSTED))) {
+            var settings = new ProjectLanguageServerSettings(getProject(), () -> load);
+
+            settings.loadState(state(Map.of(server.getId(), "{\"a\": 1}")));
+
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertNull(settings.getState().myState.get(server.getId()).getServerTemplateId());
+        }
     }
 
     public void testSettingsWhichStoreANameKeepItAsTheyLoad() {
@@ -711,19 +741,6 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
 
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         assertEmpty(events);
-    }
-
-    /**
-     * Waits until the given settings have the template of the language server with the given id: they remember the
-     * template and the name of a language server once the language servers of the project are loaded. A load may still
-     * run as the test starts, as that of the project of the tests as it opens, which a slow machine hasn't ended yet,
-     * and the settings remember them later then, a moment after the end of the load.
-     */
-    private static void waitForTheTemplate(@NotNull ProjectLanguageServerSettings settings,
-                                           @NotNull String languageServerId,
-                                           @NotNull String templateId) {
-        PlatformTestUtil.waitWithEventsDispatching("the settings must get the template of their language server",
-                () -> templateId.equals(settings.getState().myState.get(languageServerId).getServerTemplateId()), 30);
     }
 
     /**

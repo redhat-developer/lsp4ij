@@ -99,6 +99,8 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
     private static final int MAIN_CALLER_FRAME = 13;
 
     private RunStateServer server;
+    // The description of the stop which the DAP server sends, or null for none
+    private @Nullable String stopDescription;
     private XDebugSession session;
 
     @Override
@@ -120,6 +122,52 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
 
         assertEquals(List.of("main [stopped]", "worker [stopped]"), getRows());
         assertEquals(List.of(AllIcons.Debugger.ThreadSuspended, AllIcons.Debugger.ThreadSuspended), getIcons());
+    }
+
+    public void testTheViewsShowWhyTheThreadStopped() throws Exception {
+        stopDescription = "The condition cannot be evaluated: x is unknown";
+        debug();
+
+        assertEquals(List.of("main [stopped: " + stopDescription + "]", "worker [stopped]"), getRows());
+        assertEquals("The threads in the Frames view", List.of("main: " + stopDescription, "worker"),
+                getStackNames());
+
+        session.resume();
+        assertNotNull("The DAP server receives 'continue'", server.continues.poll(BOUND_SECONDS, TimeUnit.SECONDS));
+        server.waitUntilHandled();
+        assertEquals(List.of("main [running]", "worker [running]"), getRows());
+    }
+
+    public void testAThreadWhichContinuedAloneNoLongerShowsWhyItStopped() throws Exception {
+        stopDescription = "Paused at A";
+        debug();
+        // The worker stops for a reason of its own, and then 'main' again, where the session is suspended
+        server.stopped(WORKER, "Paused at B");
+        waitForStacks("main: Paused at A", "worker: Paused at B");
+        server.stopped(MAIN, "Paused at C");
+        waitForStacks("main: Paused at C", "worker: Paused at B");
+
+        server.continued(WORKER, false);
+        server.waitUntilHandled();
+
+        waitForStacks("main: Paused at C", "worker");
+        assertEquals(List.of("main [stopped: Paused at C]", "worker [running]"), getRows());
+        assertEquals("Frames not available: the thread is running", framesOf(getStack("worker")).error());
+        assertTrue("The session stays suspended where 'main' stopped", session.isSuspended());
+    }
+
+    private void waitForStacks(@NotNull String... names) {
+        PlatformTestUtil.waitWithEventsDispatching(() -> "The Frames view shows " + getStackNames(),
+                () -> getStackNames().equals(List.of(names)), BOUND_SECONDS);
+    }
+
+    /**
+     * Returns the names of the threads as the Frames view shows them, or none while the session isn't suspended.
+     */
+    private @NotNull List<String> getStackNames() {
+        var context = session.getSuspendContext();
+        return context == null ? List.of() :
+                Arrays.stream(context.getExecutionStacks()).map(XExecutionStack::getDisplayName).toList();
     }
 
     public void testAThreadWhichContinuedAloneRunsAndShowsNoFramesOfItsStop() throws Exception {
@@ -254,7 +302,7 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
      * 'main' stopped, and for the Threads tab to show the threads.
      */
     private void debug() throws Exception {
-        server = new RunStateServer();
+        server = new RunStateServer(stopDescription);
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var settings = RunManager.getInstance(getProject()).createConfiguration("run states", type.getConfigurationFactories()[0]);
@@ -398,6 +446,7 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
     private static class RunStateServer implements IDebugProtocolServer {
 
         private final ServerSocket serverSocket;
+        private final @Nullable String stopDescription;
         // The threads which exited, which the answers to 'threads' no longer list
         private final Set<Integer> exitedThreads = ConcurrentHashMap.newKeySet();
         // The 'continue' requests which the server received
@@ -410,7 +459,8 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
         private volatile IDebugProtocolClient client;
         private volatile RemoteEndpoint endpoint;
 
-        RunStateServer() throws IOException {
+        RunStateServer(@Nullable String stopDescription) throws IOException {
+            this.stopDescription = stopDescription;
             this.serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
             var accept = new java.lang.Thread(() -> {
                 try {
@@ -444,6 +494,17 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
             continued.setThreadId(threadId);
             continued.setAllThreadsContinued(allThreadsContinued);
             client.continued(continued);
+        }
+
+        /**
+         * Sends that the given thread stopped, alone, for the given reason.
+         */
+        void stopped(int threadId, @NotNull String description) {
+            var stopped = new StoppedEventArguments();
+            stopped.setReason(StoppedEventArgumentsReason.BREAKPOINT);
+            stopped.setThreadId(threadId);
+            stopped.setDescription(description);
+            client.stopped(stopped);
         }
 
         /**
@@ -497,6 +558,7 @@ public class DAPThreadRunStateSessionTest extends HeavyPlatformTestCase {
                 stopped.setReason(StoppedEventArgumentsReason.BREAKPOINT);
                 stopped.setThreadId(MAIN);
                 stopped.setAllThreadsStopped(true);
+                stopped.setDescription(stopDescription);
                 client.stopped(stopped);
             });
         }

@@ -80,11 +80,13 @@ public class DAPSuspendContext extends XSuspendContext {
      * @param stackFrames the first frames of the thread, or null if none are known: they are loaded when shown.
      * @param active      true if the stack is the active one, as that of the thread which stopped, even when the debug
      *                    adapter failed to give its frames (#2836).
+     * @param stopDescription why the thread stopped, as the debug adapter says, or null (#2978).
      */
     void addToExecutionStack(@NotNull Thread thread,
                              @Nullable DAPExecutionStack.StackFramesPage stackFrames,
-                             boolean active) {
-        DAPExecutionStack stack = new DAPExecutionStack(client, this, thread, stackFrames);
+                             boolean active,
+                             @Nullable String stopDescription) {
+        DAPExecutionStack stack = new DAPExecutionStack(client, this, thread, stackFrames, stopDescription);
         myExecutionStacks.add(stack);
         if (active) {
             setActiveExecutionStack(stack);
@@ -104,7 +106,7 @@ public class DAPSuspendContext extends XSuspendContext {
     @NotNull
     @Override
     public XExecutionStack @NotNull [] getExecutionStacks() {
-        return myExecutionStacks.toArray(new DAPExecutionStack[0]);
+        return myExecutionStacks.stream().map(DAPExecutionStack::getShownStack).toArray(DAPExecutionStack[]::new);
     }
 
     /**
