@@ -2172,8 +2172,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         String serverId = UUID.randomUUID().toString();
         writeLanguageServer(dir, "server", serverId, "Shared server", "server");
         TrustedProjects.setProjectTrusted(dir, false);
-        // Without its post-startup activities, which load its language servers
-        Project project = open(dir, false, false);
+        Project project = openListening(dir);
         var loader = ProjectServersLoader.getInstance(project);
         loader.setTestHook(step -> {
             if (ProjectServersLoader.UNTRUSTED_STEP.equals(step)) {
@@ -2181,12 +2180,74 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
             }
         });
 
-        ApplicationManager.getApplication().executeOnPooledThread(loader::load);
+        load(project);
 
         PlatformTestUtil.waitWithEventsDispatching("the servers must load, as the project is trusted",
-                () -> serverOf(project, serverId) != null, 30);
+                () -> serverOf(project, serverId) != null, IN_MEMORY_TIMEOUT_SECONDS);
         assertEquals(LoadState.LOADED, waitLoaded(project));
         assertFalse(loader.isWaitingForTrust());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(notifications);
+    }
+
+    public void testAProjectTrustedAsItsServersAreCountedIsNotToldAsUntrusted() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openListening(dir);
+        ProjectServersLoader.getInstance(project).setTestHook(step -> {
+            if (ProjectServersLoader.COUNTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+            }
+        });
+
+        // Until the load which found it untrusted would have told it
+        load(project);
+
+        PlatformTestUtil.waitWithEventsDispatching("the servers must load, as the project is trusted",
+                () -> serverOf(project, serverId) != null, IN_MEMORY_TIMEOUT_SECONDS);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEmpty(notifications);
+    }
+
+    public void testALoadWhichFailsOnceTheProjectIsTrustedStaysToldAsTheOneBeforeItEnds() throws Exception {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openListening(dir);
+        var loader = ProjectServersLoader.getInstance(project);
+        var failureTold = new CompletableFuture<Void>();
+        project.getMessageBus().connect().subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                failureTold.complete(null);
+            }
+        });
+        recordErrors();
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.LOAD_STEP.equals(step) && TrustedProjects.isProjectTrusted(project)) {
+                throw new IllegalStateException("The load failed");
+            }
+            if (ProjectServersLoader.COUNTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+                // The load which found the project untrusted goes on once the next one failed
+                failureTold.orTimeout(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+            }
+        });
+
+        load(project);
+
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        var notification = waitForNotification("the load which failed must be told");
+        assertLoadFailed("The load failed", notification);
+
+        loader.setTestHook(null);
+        fire(notification, LanguageServerBundle.message("language.server.project.load.failed.retry"));
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertNotNull(serverOf(project, serverId));
+        assertTrue(notification.isExpired());
     }
 
     public void testAProjectOfTheTrustedLocationsLoadsItsServersTheNextTimeItOpens() throws IOException {
@@ -2196,8 +2257,9 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         TrustedProjects.setProjectTrusted(dir, false);
         Project project = openAndListen(dir);
         assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        waitForNotification("the servers which aren't loaded must be told");
 
-        // By its path, which names no project to the listeners, as the trusted locations tell none
+        // By its path, which names no project to the listeners, as the trusted locations do
         TrustedProjects.setProjectTrusted(dir, true);
         NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
@@ -2551,7 +2613,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
                 server.getCommandLine());
     }
 
-    public void testALoadOfChangesWhichFailsIsToldBeforeTheChangesWhichCameMeanwhileLoad() throws Exception {
+    public void testALoadOfChangesWhichFailsIsNoLongerToldOnceTheChangesWhichCameMeanwhileLoad() throws Exception {
         Path dir = newProjectDir();
         String serverId = UUID.randomUUID().toString();
         writeLanguageServer(dir, "server", serverId, "Shared server", "server");
@@ -2563,7 +2625,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         var reloads = new AtomicInteger();
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        var toldBeforeTheNextLoad = new AtomicReference<Boolean>();
         loader.setTestHook(step -> {
             if (!ProjectServersLoader.RELOAD_STEP.equals(step)) {
                 return;
@@ -2577,8 +2638,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
                 }
                 throw new IllegalStateException("The load failed");
             }
-            // The load of the changes which came during the one which failed
-            toldBeforeTheNextLoad.compareAndSet(null, !notifications.isEmpty());
+            // Then the load of the changes which came during the one which failed
         });
         // Before the project closes, which waits for the load
         Disposer.register(projectsLifetime, release::countDown);
@@ -2598,13 +2658,11 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the change which came during the load must load",
                 () -> first.isDone() && "server --second".equals(server.getCommandLine())
                         && loader.whenLoaded().isDone(), IN_MEMORY_TIMEOUT_SECONDS);
-        assertEquals("the failure must be told before the next load, which expires it once it succeeds",
-                Boolean.TRUE, toldBeforeTheNextLoad.get());
         assertEquals(LoadState.LOADED, loader.whenLoaded().join());
-        assertEquals(1, notifications.size());
-        assertEquals(LanguageServerBundle.message("language.server.project.reload.failed", "The load failed"),
-                notifications.get(0).getContent());
-        assertTrue("the failure must expire once the load after it succeeded", notifications.get(0).isExpired());
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        // It is told only if the load after it hasn't succeeded yet
+        assertTrue("the failure must expire once the load after it succeeded",
+                notifications.stream().allMatch(Notification::isExpired));
     }
 
     public void testALoadOfChangesWhichAnErrorEndsKeepsTheProblemsOfTheFoldersWhichItDidNotReach() throws IOException {

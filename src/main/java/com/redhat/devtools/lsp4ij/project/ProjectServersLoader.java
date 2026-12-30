@@ -82,6 +82,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -103,9 +104,9 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_
  * closes it, tells so once the project opens, with the trust dialog of the IDE, after which they load if the user
  * trusted the project; if that load fails, a notification which stays as well tells why, with an action which tries
  * again. A project trusted in the banner of its editors, or in another dialog of the IDE, loads them then too
- * ({@link ProjectTrustListener}). One trusted in the trusted locations of the settings, which tell no listener, loads
- * them the next time it opens, or once the user clicks the action of that notification, which then loads them without
- * the dialog.
+ * ({@link ProjectTrustListener}). One trusted in the trusted locations of the settings, which name no project to it,
+ * loads them the next time it opens, or once the user clicks the action of that notification, which then loads them
+ * without the dialog.
  * Those which loaded stay until the project closes, also if the user no longer trusts it.
  * <p>
  * A folder which can't be loaded, as one with a file which a merge left with its conflict markers, or one which needs a
@@ -183,6 +184,9 @@ public final class ProjectServersLoader implements Disposable {
     static final String UNREGISTER_STEP = "/unregister";
     // The step of a load, for the hook of a test, which found the project untrusted, before the load is done
     static final String UNTRUSTED_STEP = "untrusted";
+    // The step after a load which found the project untrusted, for the hook of a test, once the servers which aren't
+    // loaded are counted, before the user is told
+    static final String COUNTED_STEP = "counted";
 
     /**
      * What a load of the language servers and debug adapters of a project did.
@@ -394,7 +398,7 @@ public final class ProjectServersLoader implements Disposable {
      *
      * @param afterTrust true for the load which the user started from a notification, as by trusting the project, which
      *                   expired that notification: one which finds the project untrusted tells it again, with the trust
-     *                   dialog, as nothing else would load the servers before the project opens again.
+     *                   dialog, as the servers wait until the user trusts the project.
      * @param reload     for a load of the changes of {@code .lsp4ij}, which the VFS has already, what the load before
      *                   it did, which the project keeps if it is no longer trusted: nothing is refreshed, whose events
      *                   would start another one, and {@code .lsp4ij} may be gone. Null for the load as the project
@@ -487,7 +491,7 @@ public final class ProjectServersLoader implements Disposable {
             // then, as once a checkout deleted it and created it again, or be gone, which unregisters what loaded
             ReadAction.nonBlocking(() -> scan(folder))
                     .expireWith(this)
-                    .finishOnUiThread(modality, scan -> register(loadGeneration, scan, afterTrust, reload))
+                    .finishOnUiThread(modality, scan -> register(loadGeneration, scan, afterTrust, reload, modality))
                     .submit(AppExecutorUtil.getAppExecutorService())
                     .onError(error -> failed(loadGeneration, error, reload));
         } catch (Throwable e) {
@@ -558,7 +562,7 @@ public final class ProjectServersLoader implements Disposable {
             unwatched = false;
             loadGeneration = nextGeneration();
         }
-        // Or the one which came meanwhile: one which comes later finds that the project no longer waits
+        // Or the one which came meanwhile: one which comes later finds that the project no longer waits (notifyLoad)
         var latest = loadNotification;
         if (latest != null) {
             latest.expire();
@@ -964,8 +968,8 @@ public final class ProjectServersLoader implements Disposable {
      * opens, as the one which the user started from a notification, as by trusting the project, which expired it, is
      * the only one before the project opens again. A load of changes which fails is told so, once for each reason,
      * unless it was cancelled, which isn't told: its changes are loaded again, as the watcher loads those which it
-     * puts back. The notification comes before the load ends, as what waits for it, as the load of the changes which
-     * came meanwhile, starts another load, whose success expires it.
+     * puts back. The notification is kept before the load ends, as what waits for it, as the load of the changes which
+     * came meanwhile, starts another load, whose success expires it, also before the user saw it.
      */
     private void failed(int loadGeneration, @NotNull Throwable error, @Nullable Reload reload) {
         CompletableFuture<LoadState> future;
@@ -1514,8 +1518,10 @@ public final class ProjectServersLoader implements Disposable {
      *                   project is no longer trusted.
      * @param reload     for a load of changes, what the load before it did, which a project no longer trusted keeps,
      *                   or null.
+     * @param modality   the modality of the load, for the one after it if the user trusts the project again meanwhile.
      */
-    private void register(int loadGeneration, @NotNull Scan scan, boolean afterTrust, @Nullable Reload reload) {
+    private void register(int loadGeneration, @NotNull Scan scan, boolean afterTrust, @Nullable Reload reload,
+                          @NotNull ModalityState modality) {
         ThreadingAssertions.assertEventDispatchThread();
         if (!isCurrent(loadGeneration) || project.isDisposed()) {
             return;
@@ -1533,14 +1539,14 @@ public final class ProjectServersLoader implements Disposable {
             LOGGER.info("The project '{}' is no longer trusted: the servers of {} which it read aren't registered",
                     project.getName(), FOLDER_NAME);
             complete(loadGeneration, LoadState.NOT_TRUSTED);
-            if (loadIfTrustedMeanwhile(loadGeneration, ModalityState.nonModal())) {
+            if (loadIfTrustedMeanwhile(loadGeneration, modality)) {
                 return;
             }
             Path folder = afterTrust ? getFolder(project) : null;
             if (folder != null) {
-                // A load which the user started from a notification expired it: it is told again, as nothing else
-                // would load them before the project opens again. As the project opens, the user who just revoked the
-                // trust which it opened with isn't told. The folders are counted off the event dispatch thread
+                // A load which the user started from a notification expired it: it is told again, as they wait
+                // until the user trusts the project. As the project opens, the user who just revoked the trust which it
+                // opened with isn't told. The folders are counted off the event dispatch thread
                 ApplicationManager.getApplication().executeOnPooledThread(() -> notifyNotTrusted(folder, true));
             }
             return;
@@ -1768,11 +1774,12 @@ public final class ProjectServersLoader implements Disposable {
     /**
      * Sets what runs at each step of a load, which a test makes fail, or stops at: {@link #LOAD_STEP}, or
      * {@link #RELOAD_STEP} for a load of changes, {@link #ABSENT_STEP} once the load of a project found no
-     * {@code .lsp4ij}, {@link #SUBMIT_STEP} before the read is submitted, {@link #SCAN_STEP} as it begins, the path of
-     * each folder in {@code .lsp4ij} with {@link #READ_STEP}, as {@code lsp/foo/read}, before it is read, that path, as
-     * {@code lsp/foo}, before it is registered or updated, that path with {@link #DUPLICATE_STEP} before the
-     * notification that it loaded with the id of its name, and that path with {@link #UNREGISTER_STEP} before its
-     * server is unregistered, as the folder is gone.
+     * {@code .lsp4ij}, {@link #SUBMIT_STEP} before the read is submitted, {@link #SCAN_STEP} as it begins,
+     * {@link #UNTRUSTED_STEP} before the load of an untrusted project is done, {@link #COUNTED_STEP} before the user is
+     * told so, the path of each folder in {@code .lsp4ij} with {@link #READ_STEP}, as {@code lsp/foo/read}, before it
+     * is read, that path, as {@code lsp/foo}, before it is registered or updated, that path with
+     * {@link #DUPLICATE_STEP} before the notification that it loaded with the id of its name, and that path with
+     * {@link #UNREGISTER_STEP} before its server is unregistered, as the folder is gone.
      *
      * @param testHook the hook, or null for none.
      */
@@ -1786,8 +1793,8 @@ public final class ProjectServersLoader implements Disposable {
      * the project isn't trusted, if it has any, or may have, as a folder {@code lsp} or {@code dap} whose files can't be
      * listed, which is told without a count, with the trust dialog of the IDE: once per open, and again for a load
      * which the user started from a notification, which expired it, and which found the project untrusted, as before
-     * or after it read the folders. It stays until the user closes it, as nothing else in LSP4IJ
-     * loads them outside of its settings.
+     * or after it read the folders. It stays until the user closes it, or trusts the project, and isn't told if
+     * the user trusted the project while the servers were counted.
      *
      * @param again true to tell it again, for a load which the user started from a notification.
      */
@@ -1796,11 +1803,12 @@ public final class ProjectServersLoader implements Disposable {
             return;
         }
         // Those of a kind which couldn't be listed, which the count logged, may be some: they are told without a count,
-        // as the action of the notification is the only one which would load them before the project opens again
+        // as they wait until the user trusts the project
         OptionalInt languageServers = countCandidates(folder, LANGUAGE_SERVERS_FOLDER);
         OptionalInt debugAdapters = countCandidates(folder, DEBUG_ADAPTERS_FOLDER);
         LOGGER.info("The project '{}' isn't trusted: {} language servers and {} debug adapters of {} aren't loaded",
                 project.getName(), countText(languageServers), countText(debugAdapters), FOLDER_NAME);
+        runTestHook(COUNTED_STEP);
         boolean hasLanguageServers = languageServers.orElse(1) > 0;
         boolean hasDebugAdapters = debugAdapters.orElse(1) > 0;
         if (!(hasLanguageServers || hasDebugAdapters) || !(toldNotTrusted.compareAndSet(false, true) || again)) {
@@ -1834,11 +1842,7 @@ public final class ProjectServersLoader implements Disposable {
         notification.addAction(NotificationAction.createSimple(
                 LanguageServerBundle.message("language.server.project.not.trusted.settings"),
                 () -> showSettings(hasLanguageServers)));
-        notifyLoad(notification);
-        if (!isWaitingForTrust()) {
-            // Trusted while its folders were counted
-            notification.expire();
-        }
+        notifyLoad(notification, this::isWaitingForTrust);
     }
 
     /**
@@ -1874,7 +1878,7 @@ public final class ProjectServersLoader implements Disposable {
             }
             failedNotification = notification;
         }
-        notifyLoad(notification);
+        notifyLoad(notification, () -> true);
     }
 
     /**
@@ -1892,15 +1896,35 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
-     * Shows the given notification, whose action loads the servers, in place of the one before it.
+     * Shows the given notification, whose action loads the servers, in place of the one before it, unless it expired
+     * or no longer applies.
+     * <p>
+     * On the event dispatch thread, so that it is one step for the other notifications: from another thread, the IDE
+     * would add it to its Notifications tool window later, also when it expired meanwhile, where it would stay.
+     *
+     * @param applies whether what it tells is still true.
      */
-    private void notifyLoad(@NotNull Notification notification) {
+    private void notifyLoad(@NotNull Notification notification, @NotNull BooleanSupplier applies) {
+        var application = ApplicationManager.getApplication();
+        if (!application.isDispatchThread()) {
+            application.invokeLater(() -> notifyLoad(notification, applies), ModalityState.defaultModalityState(),
+                    project.getDisposed());
+            return;
+        }
+        // Before the one which it would replace expires, as that of a later load which failed
+        if (notification.isExpired() || !applies.getAsBoolean()) {
+            return;
+        }
         var previous = loadNotification;
         if (previous != null) {
             previous.expire();
         }
         loadNotification = notification;
         notification.notify(project);
+        if (!applies.getAsBoolean()) {
+            // As another thread started a load since, before it could find this one
+            notification.expire();
+        }
     }
 
     /**

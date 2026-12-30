@@ -126,7 +126,7 @@ public final class ServerStoreChoice {
             return LanguageServerBundle.message("new.server.dialog.store.in.project.untrusted");
         }
         if (ProjectServersLoader.getInstance(project).isWaitingForTrust()) {
-            // Trusted in the trusted locations of the IDE, which tell no listener, so that nothing loaded
+            // Trusted in the trusted locations of the IDE, which name no project to the listeners: nothing loaded
             return LanguageServerBundle.message("new.server.dialog.store.in.project.not.loaded");
         }
         return null;

@@ -20,7 +20,7 @@ import org.jetbrains.annotations.NotNull;
 /**
  * Loads the language servers and the debug adapters which a project shares once the user trusts it in the banner of
  * its editors, or in a dialog of the IDE, rather than only from LSP4IJ (#2774). The trusted locations of the settings
- * tell no listener.
+ * name no project to the listeners, if they tell them at all.
  * <p>
  * {@link TrustedProjectsListener} is experimental: an exception to the rule that LSP4IJ uses no experimental API, as
  * nothing else of the IDE tells it. It stays alone in this class, which only {@code plugin.xml} refers to: in an IDE
