@@ -19,7 +19,10 @@ import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.ConnectDocumentToLanguageServerSetupParticipant;
+import com.redhat.devtools.lsp4ij.DocumentConnectionScope;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
+import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
@@ -40,6 +43,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
@@ -56,6 +60,8 @@ public class ProjectIndexingManager implements Disposable {
     private volatile boolean indexing;
     // Whether an indexing of the project was followed from its start or in its course
     private volatile boolean followed;
+    // Connects the files which editors show, once they are found
+    private volatile @NotNull Executor connector = AppExecutorUtil.getAppExecutorService();
     private final Set<VirtualFile> filesToRefresh;
 
     private static CompletableFuture<Void> waitForIndexingAllFuture;
@@ -128,6 +134,11 @@ public class ProjectIndexingManager implements Disposable {
      * @param indexing true if the project is indexing, and false once it has finished.
      */
     @TestOnly
+    public void setConnector(@NotNull Executor connector) {
+        this.connector = connector;
+    }
+
+    @TestOnly
     public void setIndexing(boolean indexing) {
         if (indexing) {
             this.indexing = true;
@@ -163,17 +174,30 @@ public class ProjectIndexingManager implements Disposable {
         ReadAction.nonBlocking(() -> asked.stream()
                         // A feature can ask about a file which no editor shows, as Find Usages from the Project view:
                         // the file has no editor to refresh, and isn't connected for good (#2341)
-                        .filter(file -> isShownInAnEditor(file, project))
-                        .map(file -> LSPIJUtils.getPsiFile(file, project))
+                        .map(file -> findShownFile(file, project))
                         .filter(Objects::nonNull)
                         .toList())
                 .expireWith(this)
                 .submit(AppExecutorUtil.getAppExecutorService())
                 // Not in the read action of the search, which a write action cancels: the files would be lost
-                .onSuccess(files -> AppExecutorUtil.getAppExecutorService().execute(() -> connect(files, asked)));
+                .onSuccess(files -> connector.execute(() -> connect(files, asked)));
     }
 
-    private void connect(@NotNull List<PsiFile> files, @NotNull Set<VirtualFile> asked) {
+    /**
+     * A file which an editor shows, and how many times its last editor had closed before that was checked.
+     */
+    private record ShownFile(@NotNull PsiFile file, int editorCloses) {
+    }
+
+    private static @Nullable ShownFile findShownFile(@NotNull VirtualFile file, @NotNull Project project) {
+        // Before the check of its editors: a close after it is counted, and the connection then leaves the file
+        // disconnected, rather than connecting it after the close (#2717)
+        int editorCloses = ConnectDocumentToLanguageServerSetupParticipant.getEditorCloses(file, project);
+        var psiFile = isShownInAnEditor(file, project) ? LSPIJUtils.getPsiFile(file, project) : null;
+        return psiFile != null ? new ShownFile(psiFile, editorCloses) : null;
+    }
+
+    private void connect(@NotNull List<ShownFile> files, @NotNull Set<VirtualFile> asked) {
         if (project.isDisposed()) {
             return;
         }
@@ -193,22 +217,30 @@ public class ProjectIndexingManager implements Disposable {
                 // The project closes, or the file is gone. ProcessCanceledException is one too
             } catch (RuntimeException e) {
                 // The other files are still refreshed
-                LOGGER.warn("Error while refreshing the editors of '{}' after the indexing", file.getName(), e);
+                LOGGER.warn("Error while refreshing the editors of '{}' after the indexing", file.file().getName(), e);
             }
         }
     }
 
-    private void refreshEditorsOf(@NotNull PsiFile file) {
-        // Sends a textDocument/didOpen notification if the file is associated to a language server
-        LanguageServiceAccessor.getInstance(project)
-                .getLanguageServers(file, null, null)
-                .thenAccept(servers -> {
-                    if (!servers.isEmpty()) {
-                        EditorFeatureManager.getInstance(project)
-                                .refreshEditorFeature(file, EditorFeatureType.ALL, true,
-                                        new PsiFileCancelChecker(file));
-                    }
-                });
+    private void refreshEditorsOf(@NotNull ShownFile shownFile) {
+        var file = shownFile.file();
+        // The editor which shows the file keeps it connected once the scope is closed
+        var connection = DocumentConnectionScope.forEditor(shownFile.editorCloses());
+        CompletableFuture<List<LanguageServerItem>> connected;
+        try {
+            // Sends a textDocument/didOpen notification if the file is associated to a language server
+            connected = LanguageServiceAccessor.getInstance(project)
+                    .getLanguageServersForScope(file, null, null, connection);
+        } catch (RuntimeException e) {
+            connection.close();
+            throw e;
+        }
+        connected.thenAccept(servers -> {
+            if (!servers.isEmpty()) {
+                EditorFeatureManager.getInstance(project)
+                        .refreshEditorFeature(file, EditorFeatureType.ALL, true, new PsiFileCancelChecker(file));
+            }
+        }).whenComplete((unused, error) -> connection.close());
     }
 
     /**

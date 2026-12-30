@@ -25,6 +25,7 @@ import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Collections;
@@ -61,7 +62,8 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
      * file from the language servers of the project, so a connection asked for before a close must not connect the file
      * to one of them after it. A close in another project, which may still show the file, doesn't count.
      */
-    static int getEditorCloses(@NotNull VirtualFile file, @NotNull Project project) {
+    @ApiStatus.Internal
+    public static int getEditorCloses(@NotNull VirtualFile file, @NotNull Project project) {
         var closes = file.getUserData(EDITOR_CLOSES);
         var count = closes != null ? closes.get(project) : null;
         return count != null ? count.get() : 0;

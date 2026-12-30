@@ -7,6 +7,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij;
 
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,7 +47,8 @@ public final class DocumentConnectionScope implements AutoCloseable {
      *                     {@link ConnectDocumentToLanguageServerSetupParticipant#getEditorCloses} gives it.
      * @return the scope.
      */
-    static @NotNull DocumentConnectionScope forEditor(int editorCloses) {
+    @ApiStatus.Internal
+    public static @NotNull DocumentConnectionScope forEditor(int editorCloses) {
         return new DocumentConnectionScope(editorCloses);
     }
 

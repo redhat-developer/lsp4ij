@@ -20,6 +20,7 @@ import com.intellij.openapi.project.UnindexedFilesScannerExecutor;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.indexing.CancelledScanning;
 import com.intellij.util.indexing.ScanningParameters;
 import com.intellij.util.indexing.UnindexedFilesScanner;
@@ -98,6 +99,53 @@ public class ProjectsIndexingTest extends LSPCodeInsightFixtureTestCase {
 
     public void testTheCloseOfAProjectWhichIndexesConnectsTheFilesWhichWaitedForIt() throws Exception {
         assertTheFilesWhichWaitedForAnotherProjectAreConnected(PlatformTestUtil::forceCloseProjectWithoutSaving);
+    }
+
+    public void testAFileWhoseEditorClosesAsTheIndexingEndsStaysDisconnected() throws Exception {
+        var project = myFixture.getProject();
+        var manager = ProjectIndexingManager.getInstance(project);
+        var closed = myFixture.addFileToProject("closed.ts", "const closed=1;");
+        var document = Objects.requireNonNull(LSPIJUtils.getDocument(closed.getVirtualFile()));
+        var editor = EditorFactory.getInstance().createViewer(document, project, EditorKind.PREVIEW);
+        var connector = AppExecutorUtil.getAppExecutorService();
+        var attempted = new CompletableFuture<Void>();
+        // The server runs, so a connection of the closed file would reach it at once
+        try (var connection = new DocumentConnectionScope()) {
+            connect("running.ts", connection);
+            // The editor closes once it was found to show the file, and before the file is connected
+            manager.setConnector(command -> CompletableFuture.runAsync(() -> {
+                ConnectDocumentToLanguageServerSetupParticipant.countEditorClose(closed.getVirtualFile(), project);
+                ApplicationManager.getApplication().invokeAndWait(
+                        () -> EditorFactory.getInstance().releaseEditor(editor), ModalityState.any());
+                command.run();
+            }, connector).whenComplete((unused, error) -> attempted.complete(null)));
+            manager.setIndexing(true);
+            assertEquals(ExecuteLSPFeatureStatus.AFTER_INDEXING, ProjectIndexingManager.canExecuteLSPFeature(closed));
+
+            manager.setIndexing(false);
+
+            PlatformTestUtil.waitWithEventsDispatching("the connection must be tried", attempted::isDone,
+                    TIMEOUT_SECONDS);
+            assertTrue(editor.isDisposed());
+            // It would have sent its didOpen before that of a later connection
+            connect("later.ts", connection);
+            assertFalse("the closed file must stay disconnected",
+                    MockLanguageServer.INSTANCE.getNotifications().contains("didOpen:closed.ts"));
+        } finally {
+            manager.setConnector(connector);
+            manager.setIndexing(false);
+            if (!editor.isDisposed()) {
+                EditorFactory.getInstance().releaseEditor(editor);
+            }
+        }
+    }
+
+    private void connect(@NotNull String fileName, @NotNull DocumentConnectionScope connection) {
+        var file = myFixture.addFileToProject(fileName, "const value=1;");
+        LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getLanguageServersForScope(file, null, null, connection);
+        PlatformTestUtil.waitWithEventsDispatching(fileName + " must be connected",
+                () -> MockLanguageServer.INSTANCE.getNotifications().contains("didOpen:" + fileName), TIMEOUT_SECONDS);
     }
 
     private void assertTheFilesWhichWaitedForAnotherProjectAreConnected(@NotNull Consumer<Project> end)
