@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -33,6 +34,8 @@ public class MockWorkspaceService implements WorkspaceService {
 	// Added on the thread of LSP4J which reads the notification, while a test reads them on the EDT
 	private final List<DidChangeWorkspaceFoldersParams> workspaceFoldersEvents = new CopyOnWriteArrayList<>();
 	private final List<FileEvent> watchedFileEvents = new CopyOnWriteArrayList<>();
+	private volatile Consumer<List<FileEvent>> watchedFilesHandler = events -> {
+	};
 	private final List<DidChangeConfigurationParams> configurationChanges = new CopyOnWriteArrayList<>();
     private WorkspaceEdit willRename;
     private WorkspaceEdit willCreate;
@@ -278,8 +281,17 @@ public class MockWorkspaceService implements WorkspaceService {
 		return configurationChanges;
 	}
 
+	/**
+	 * Sets what this server does with the file events of a workspace/didChangeWatchedFiles notification as it receives
+	 * them, on its own thread, as reading the files.
+	 */
+	public void setWatchedFilesHandler(Consumer<List<FileEvent>> watchedFilesHandler) {
+		this.watchedFilesHandler = watchedFilesHandler;
+	}
+
 	@Override
 	public void didChangeWatchedFiles(DidChangeWatchedFilesParams params) {
+		watchedFilesHandler.accept(params.getChanges());
 		watchedFileEvents.addAll(params.getChanges());
 		MockLanguageServer.INSTANCE.record("didChangeWatchedFiles");
 	}

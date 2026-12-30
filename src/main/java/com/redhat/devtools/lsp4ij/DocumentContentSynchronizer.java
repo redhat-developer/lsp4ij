@@ -24,6 +24,7 @@ import com.intellij.psi.PsiDocumentManager;
 import com.intellij.util.Alarm;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.features.files.PendingFileWrites;
 import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
 import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSynchronization;
 import org.eclipse.lsp4j.*;
@@ -658,6 +659,8 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             var saveOptions = syncOptions.getSave();
             boolean includedText = saveOptions.isRight() && saveOptions.getRight().getIncludeText() != null && saveOptions.getRight().getIncludeText();
             DidSaveTextDocumentParams params = new DidSaveTextDocumentParams(identifier, includedText ? document.getText() : null);
+            // A language server can read the saved file from disk, as one which runs a compiler does
+            PendingFileWrites.await(file, languageServerWrapper.getProject());
             ls.getTextDocumentService().didSave(params);
             return ls;
         });
@@ -923,6 +926,7 @@ public class DocumentContentSynchronizer implements DocumentListener, Disposable
             }
             var params = synchronization.save();
             languageServerWrapper.sendNotification(didOpenNotification, ls -> {
+                PendingFileWrites.await(file, languageServerWrapper.getProject());
                 ls.getNotebookDocumentService().didSave(params);
                 return ls;
             });
