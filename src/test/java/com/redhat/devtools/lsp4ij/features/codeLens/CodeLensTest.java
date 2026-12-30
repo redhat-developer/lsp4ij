@@ -21,6 +21,9 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.LSPFileSupport;
+import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPCodeLensFeature;
@@ -37,9 +40,11 @@ import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.ServerCapabilities;
+import org.eclipse.lsp4j.TextDocumentIdentifier;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
+import org.eclipse.lsp4j.services.TextDocumentService;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -49,7 +54,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -174,7 +182,8 @@ public class CodeLensTest extends LSPCodeInsightFixtureTestCase {
         var shown = compute();
 
         assertInstanceOf(shown.get(0).getSecond(), ClickableTextCodeVisionEntry.class);
-        assertInstanceOf(shown.get(1).getSecond(), TextCodeVisionEntry.class);
+        // A clickable entry is a TextCodeVisionEntry too
+        assertFalse(shown.get(1).getSecond() instanceof ClickableTextCodeVisionEntry);
     }
 
     public void testAClickRunsTheCommandOnTheLanguageServer() {
@@ -203,6 +212,51 @@ public class CodeLensTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(List.of("resolved top", "ready", "resolved bottom"), texts(compute()));
         assertEquals(List.of("top", "bottom"), resolved);
         assertEquals("the code lenses themselves are kept", 1, requests.get());
+    }
+
+    public void testACodeLensWhichTwoThreadsResolveAtOnceIsResolvedOnce() throws Exception {
+        // Nothing to resolve for the Code Vision of the editor, which would ask the language server too
+        open(lens(0, "ready"));
+        var languageServer = LSPFileSupport.getSupport(myFixture.getFile()).getCodeLensSupport()
+                .getCodeLenses(new CodeLensParams(new TextDocumentIdentifier()))
+                .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .getCodeLensData().get(0).getLanguageServer();
+        var asked = new AtomicInteger();
+        var firstAsks = new CountDownLatch(1);
+        var second = new AtomicReference<Thread>();
+        // The first thread sends its request once the second one waits for it, or asks too
+        var slow = new LanguageServerItem(languageServer.getServer(), languageServer.getServerWrapper()) {
+            @Override
+            public TextDocumentService getTextDocumentService() {
+                if (asked.incrementAndGet() == 1) {
+                    firstAsks.countDown();
+                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(SERVER_START_TIMEOUT_SECONDS);
+                    while (asked.get() == 1 && !isBlocked(second.get()) && System.nanoTime() < end) {
+                        Thread.onSpinWait();
+                    }
+                }
+                return super.getTextDocumentService();
+            }
+        };
+        var codeLens = new CodeLensData(unresolved(0, "top"), slow, true);
+        var result = new CodeLensDataResult(List.of(codeLens));
+
+        var first = CompletableFuture.supplyAsync(codeLens::resolveCodeLens, AppExecutorUtil.getAppExecutorService());
+        assertTrue(firstAsks.await(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        var other = new Thread(codeLens::resolveCodeLens, "second");
+        second.set(other);
+        other.start();
+        other.join(TimeUnit.SECONDS.toMillis(SERVER_START_TIMEOUT_SECONDS));
+
+        assertNotNull(first.get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .get(SERVER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        assertEquals(1, asked.get());
+        assertEquals(List.of("top"), resolved);
+        assertFalse("it counts once as resolved", result.hasToResolve());
+    }
+
+    private static boolean isBlocked(@Nullable Thread thread) {
+        return thread != null && thread.getState() == Thread.State.BLOCKED;
     }
 
     public void testACodeLensWhichCannotBeResolvedLeavesTheOthers() {
