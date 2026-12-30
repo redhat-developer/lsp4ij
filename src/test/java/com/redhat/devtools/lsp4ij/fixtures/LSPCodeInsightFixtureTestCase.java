@@ -79,6 +79,9 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
         myFixture = LSPTestFixtureFactory.getFixtureFactory().createCodeInsightFixture(projectBuilder.getFixture());
         myFixture.setUp();
         registerServer();
+        // The project of a test indexes as it is set up. A feature which asks about the file of the test meanwhile gets
+        // its answer after the indexing, by a refresh of the editors, which cancels what the test then waits for
+        waitUntilIndexingEnds(myFixture.getProject());
     }
 
     @Override

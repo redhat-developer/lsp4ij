@@ -51,12 +51,6 @@ public class ProjectsIndexingTest extends LSPCodeInsightFixtureTestCase {
         super("*.ts");
     }
 
-    @Override
-    protected void setUp() throws Exception {
-        super.setUp();
-        waitUntilIndexingEnds(myFixture.getProject());
-    }
-
     public void testAProjectIndexesUntilTheScanWhichOutlastsItsDumbModeEnds() {
         var project = myFixture.getProject();
         var scan = new HeldScan(project);
