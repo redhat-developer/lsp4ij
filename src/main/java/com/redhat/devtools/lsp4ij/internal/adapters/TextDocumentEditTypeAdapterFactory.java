@@ -75,6 +75,7 @@ public class TextDocumentEditTypeAdapterFactory implements TypeAdapterFactory {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T> TypeAdapter<T> create(Gson gson, TypeToken<T> type) {
         if (type.getRawType() != TextDocumentEdit.class) {
             return null;

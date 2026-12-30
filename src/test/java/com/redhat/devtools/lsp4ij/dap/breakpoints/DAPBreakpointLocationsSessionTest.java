@@ -139,7 +139,7 @@ public class DAPBreakpointLocationsSessionTest extends HeavyPlatformTestCase {
         var bar = variants.get(2);
 
         var breakpoint = WriteAction.compute(() -> XDebuggerManager.getInstance(getProject()).getBreakpointManager()
-                .addLineBreakpoint(type, file.getUrl(), 0, (DAPBreakpointProperties) bar.createProperties()));
+                .addLineBreakpoint(type, file.getUrl(), 0, bar.createProperties()));
 
         PlatformTestUtil.waitWithEventsDispatching("the DAP server gets the breakpoint on its column",
                 () -> server.sentBreakpoints().contains("1:11"), BOUND_SECONDS);

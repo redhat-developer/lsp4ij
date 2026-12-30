@@ -391,10 +391,10 @@ public class DAPRefusedResumeSessionTest extends HeavyPlatformTestCase {
         server.held.add("continue");
         server.stopAlone(MAIN);
         assertEquals("The client resumes the program where the main thread stopped", MAIN,
-                (int) ((ContinueArguments) request()).getThreadId());
+                ((ContinueArguments) request()).getThreadId());
         server.stopAlone(WORKER);
         assertEquals("The client resumes the program where the worker stopped", WORKER,
-                (int) ((ContinueArguments) request()).getThreadId());
+                ((ContinueArguments) request()).getThreadId());
     }
 
     /**

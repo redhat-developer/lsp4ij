@@ -302,7 +302,7 @@ public class ProjectLanguageServersReloadTest extends ProjectLanguageServersTest
         Files.writeString(folderPath.resolve(TEMPLATE_FILE_NAME), template.toString());
         refreshItsFolder(getProject());
         loadTheChanges(getProject());
-        var projectServer = (ProjectUserDefinedLanguageServerDefinition) servers.getServerDefinition(serverId);
+        var projectServer = servers.getServerDefinition(serverId);
         assertNotNull(projectServer);
         VirtualFile folder = LocalFileSystem.getInstance().findFileByNioFile(folderPath);
         assertNotNull(folder);

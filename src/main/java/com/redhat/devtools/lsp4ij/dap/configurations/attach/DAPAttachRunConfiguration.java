@@ -67,6 +67,7 @@ public class DAPAttachRunConfiguration<T extends DAPAttachRunConfigurationOption
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     protected @NotNull T getOptions() {
         return (T) super.getOptions();
     }

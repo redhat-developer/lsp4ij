@@ -44,7 +44,7 @@ public class LSPTypeHierarchySubtypesTreeStructure extends LSPTypeHierarchyTreeS
     protected void buildChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                  @NotNull PsiFile psiFile,
                                  @Nullable TypeHierarchyItem hierarchyItem,
-                                 @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                                 @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         LSPTypeHierarchySubtypesSupport typeHierarchySubtypesSupport = LSPFileSupport.getSupport(psiFile).getTypeHierarchySubtypesSupport();
         typeHierarchySubtypesSupport.cancel();
         var params = new TypeHierarchySubtypesParams(hierarchyItem);

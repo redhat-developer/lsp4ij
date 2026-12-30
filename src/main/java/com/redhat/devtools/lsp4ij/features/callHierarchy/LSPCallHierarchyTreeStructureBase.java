@@ -47,10 +47,11 @@ public abstract class LSPCallHierarchyTreeStructureBase extends LSPHierarchyTree
     }
 
     @Override
-    protected @NotNull LSPHierarchyNodeDescriptor createHierarchyNodeDescriptor(@NotNull Project project,
-                                                                                @Nullable NodeDescriptor parentDescriptor,
-                                                                                @NotNull PsiElement element,
-                                                                                @Nullable CallHierarchyItem hierarchyItem) {
+    protected @NotNull LSPHierarchyNodeDescriptor<?> createHierarchyNodeDescriptor(
+            @NotNull Project project,
+            @Nullable NodeDescriptor<?> parentDescriptor,
+            @NotNull PsiElement element,
+            @Nullable CallHierarchyItem hierarchyItem) {
         return new LSPCallHierarchyNodeDescriptor(project, parentDescriptor, element, hierarchyItem);
     }
 
@@ -59,7 +60,7 @@ public abstract class LSPCallHierarchyTreeStructureBase extends LSPHierarchyTree
                              @NotNull PsiFile psiFile,
                              @NotNull Document document,
                              int offset,
-                             @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                             @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         // Consume LSP 'textDocument/prepareCallHierarchy' request
         LSPPrepareCallHierarchySupport prepareCallHierarchySupport = LSPFileSupport.getSupport(psiFile).getPrepareCallHierarchySupport();
         var params = new LSPCallHierarchyPrepareParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
@@ -80,7 +81,7 @@ public abstract class LSPCallHierarchyTreeStructureBase extends LSPHierarchyTree
 
     protected void fillChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                 @Nullable CompletableFuture<List<CallHierarchyItemData>> callHierarchyFuture,
-                                @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                                @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         if (isDoneNormally(callHierarchyFuture)) {
             List<CallHierarchyItemData> items = callHierarchyFuture.getNow(null);
             if (items != null) {

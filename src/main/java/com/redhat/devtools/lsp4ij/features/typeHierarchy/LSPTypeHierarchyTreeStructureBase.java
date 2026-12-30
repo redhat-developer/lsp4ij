@@ -46,10 +46,11 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
     }
 
     @Override
-    protected @NotNull LSPHierarchyNodeDescriptor createHierarchyNodeDescriptor(@NotNull Project project,
-                                                                                @Nullable NodeDescriptor parentDescriptor,
-                                                                                @NotNull PsiElement element,
-                                                                                @Nullable TypeHierarchyItem hierarchyItem) {
+    protected @NotNull LSPHierarchyNodeDescriptor<?> createHierarchyNodeDescriptor(
+            @NotNull Project project,
+            @Nullable NodeDescriptor<?> parentDescriptor,
+            @NotNull PsiElement element,
+            @Nullable TypeHierarchyItem hierarchyItem) {
         return new LSPTypeHierarchyNodeDescriptor(project, parentDescriptor, element, hierarchyItem);
     }
 
@@ -58,7 +59,7 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
                              @NotNull PsiFile psiFile,
                              @NotNull Document document,
                              int offset,
-                             @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                             @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         // Consume LSP 'textDocument/prepareTypeHierarchy' request
         LSPPrepareTypeHierarchySupport prepareTypeHierarchySupport = LSPFileSupport.getSupport(psiFile).getPrepareTypeHierarchySupport();
         var params = new LSPTypeHierarchyPrepareParams(new TextDocumentIdentifier(), LSPIJUtils.toPosition(offset, document), offset);
@@ -74,7 +75,7 @@ public abstract class LSPTypeHierarchyTreeStructureBase extends LSPHierarchyTree
 
     protected void fillChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                 @Nullable CompletableFuture<List<TypeHierarchyItemData>> typeHierarchyFuture,
-                                @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                                @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         if (isDoneNormally(typeHierarchyFuture)) {
             List<TypeHierarchyItemData> items = typeHierarchyFuture.getNow(null);
             if (items != null) {

@@ -79,6 +79,7 @@ public class DAPProcessTerminatedListenerTest extends LightPlatformTestCase {
         var output = new StringBuilder();
         adapter.addProcessListener(new ProcessListener() {
             @Override
+            @SuppressWarnings("rawtypes") // The parameter of the ProcessListener of IntelliJ is raw
             public void onTextAvailable(@NotNull ProcessEvent event, @NotNull Key outputType) {
                 output.append(event.getText());
             }

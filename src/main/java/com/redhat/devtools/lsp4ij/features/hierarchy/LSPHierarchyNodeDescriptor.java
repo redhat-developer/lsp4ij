@@ -39,7 +39,7 @@ public abstract class LSPHierarchyNodeDescriptor<T> extends HierarchyNodeDescrip
     private final @Nullable T hierarchyItem;
 
     protected LSPHierarchyNodeDescriptor(@NotNull Project project,
-                                         @Nullable NodeDescriptor parentDescriptor,
+                                         @Nullable NodeDescriptor<?> parentDescriptor,
                                          @NotNull PsiElement element,
                                          @Nullable T hierarchyItem) {
         super(project, parentDescriptor, element, hierarchyItem == null);

@@ -44,7 +44,7 @@ public class LSPCallHierarchyOutgoingCallsTreeStructure extends LSPCallHierarchy
     protected void buildChildren(@NotNull HierarchyNodeDescriptor descriptor,
                                  @NotNull PsiFile psiFile,
                                  @Nullable CallHierarchyItem hierarchyItem,
-                                 @NotNull List<LSPHierarchyNodeDescriptor> descriptors) {
+                                 @NotNull List<LSPHierarchyNodeDescriptor<?>> descriptors) {
         LSPCallHierarchyOutgoingCallsSupport callHierarchyOutgoingCallsSupport = LSPFileSupport.getSupport(psiFile).getCallHierarchyOutgoingCallsSupport();
         callHierarchyOutgoingCallsSupport.cancel();
         var params = new CallHierarchyOutgoingCallsParams(hierarchyItem);

@@ -98,7 +98,8 @@ public class ProjectIndexingDumbAndScanningStrategy extends ProjectIndexingStrat
             Object companionInstance = companionField.get(null);
             Method getTopicMethod = companionInstance.getClass().getMethod("getTOPIC");
             getTopicMethod.setAccessible(true);
-            Topic topicInstance = (Topic) getTopicMethod.invoke(companionInstance);
+            @SuppressWarnings("unchecked")
+            Topic<Object> topicInstance = (Topic<Object>) getTopicMethod.invoke(companionInstance);
 
             // Subscribe the proxyInstance with the topicInstance.
             ApplicationManager.getApplication().getMessageBus().connect(this).subscribe(topicInstance, proxyInstance);
