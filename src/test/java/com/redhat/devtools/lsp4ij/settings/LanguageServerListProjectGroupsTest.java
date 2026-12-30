@@ -1288,7 +1288,8 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
     public void testTheBannerFollowsTheLoadWhichFoundTheProjectUntrustedRatherThanItsTrustNow() throws Exception {
         Files.createDirectories(folder(getProject(), "waiting server"));
         try (var ignored = ProjectServerTestSupport.distrustAndLoad(getProject())) {
-            // Trusted from the banner of the IDE, which LSP4IJ doesn't hear of: its language servers still wait
+            // Trusted by its path, as by the trusted locations, which name no project to the listeners: its
+            // language servers still wait
             TrustedProjects.setProjectTrusted(Path.of(getProject().getBasePath()), true);
             assertTrue(TrustedProjects.isProjectTrusted(getProject()));
             var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");

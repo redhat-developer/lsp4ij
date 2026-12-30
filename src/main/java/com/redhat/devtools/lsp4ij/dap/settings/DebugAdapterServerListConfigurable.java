@@ -738,8 +738,7 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
     }
 
     /**
-     * Returns true if the debug adapters of the project wait for its trust: the last load found it untrusted, also
-     * once the IDE trusts it in another way, which loads nothing until the user trusts it from LSP4IJ.
+     * Returns true if the debug adapters of the project wait for its trust: the last load found it untrusted.
      */
     private boolean isWaitingForTrust() {
         return !project.isDisposed() && !project.isDefault()
@@ -755,7 +754,8 @@ public class DebugAdapterServerListConfigurable extends MasterDetailsComponent i
 
     /**
      * Shows the banner of a project which isn't trusted, whose debug adapters wait for its trust, or hides it: as the
-     * list is shown, and once the user acted, as the IDE tells no change of the trust which LSP4IJ may listen to.
+     * list is shown, and once the user acted, or the list changed, as once
+     * the project is trusted elsewhere in the IDE.
      */
     private void updateUntrustedBanner() {
         var waiting = isWaitingForTrust() ? ProjectServersLoader.getServerFolderNames(project, false) : List.<String>of();

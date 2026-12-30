@@ -1349,8 +1349,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
     }
 
     /**
-     * Returns true if the language servers of the project wait for its trust: the last load found it untrusted, also
-     * once the IDE trusts it in another way, which loads nothing until the user trusts it from LSP4IJ.
+     * Returns true if the language servers of the project wait for its trust: the last load found it untrusted.
      */
     private boolean isWaitingForTrust() {
         return !project.isDisposed() && !project.isDefault()
@@ -1366,7 +1365,8 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     /**
      * Shows the banner of a project which isn't trusted, whose language servers wait for its trust, or hides it: as
-     * the list is shown, and once the user acted, as the IDE tells no change of the trust which LSP4IJ may listen to.
+     * the list is shown, and once the user acted, or the list changed, as once
+     * the project is trusted elsewhere in the IDE.
      */
     private void updateUntrustedBanner() {
         var waiting = isWaitingForTrust() ? ProjectServersLoader.getServerFolderNames(project, true) : List.<String>of();
