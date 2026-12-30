@@ -1,0 +1,72 @@
+{
+  "id": "tinymist",
+  "name": "Tinymist",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "fileExists": {
+      "name": "Check if tinymist is installed",
+      "file": {
+        "windows": "${serverDist}/tinymist.exe",
+        "default": "${serverDist}/tinymist"
+      }
+    }
+  },
+  "run": {
+    "download": {
+      "name": "Download tinymist",
+      "github": {
+        "owner": "Myriad-Dreamin",
+        "repository": "tinymist",
+        "prerelease": false,
+        "asset": {
+          "windows": {
+            "x86_64": "tinymist-x86_64-pc-windows-msvc.zip",
+            "arm64": "tinymist-aarch64-pc-windows-msvc.zip"
+          },
+          "unix": {
+            "x86_64": "tinymist-x86_64-unknown-linux-gnu.tar.gz",
+            "arm64": "tinymist-aarch64-unknown-linux-gnu.tar.gz"
+          },
+          "mac": {
+            "x86_64": "tinymist-x86_64-apple-darwin.tar.gz",
+            "arm64": "tinymist-aarch64-apple-darwin.tar.gz"
+          }
+        }
+      },
+      "url": {
+        "windows": {
+          "x86_64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-x86_64-pc-windows-msvc.zip",
+          "arm64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-aarch64-pc-windows-msvc.zip"
+        },
+        "unix": {
+          "x86_64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-x86_64-unknown-linux-gnu.tar.gz",
+          "arm64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "mac": {
+          "x86_64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-x86_64-apple-darwin.tar.gz",
+          "arm64": "https://github.com/Myriad-Dreamin/tinymist/releases/download/v0.15.14/tinymist-aarch64-apple-darwin.tar.gz"
+        }
+      },
+      "output": {
+        "dir": "${serverDist}",
+        "stripRootFolder": true,
+        "file": {
+          "name": {
+            "windows": "tinymist.exe",
+            "unix": "tinymist",
+            "mac": "tinymist"
+          },
+          "executable": true
+        }
+      },
+      "onSuccess": {
+        "configureServer": {
+          "name": "Configure tinymist command",
+          "command": "\"${output.dir}/${output.file.name}\" lsp",
+          "update": true
+        }
+      }
+    }
+  }
+}

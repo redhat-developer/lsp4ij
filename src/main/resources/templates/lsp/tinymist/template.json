@@ -1,0 +1,33 @@
+{
+  "id": "tinymist",
+  "name": "Tinymist",
+  "language": "Typst",
+  "type": "Tinymist",
+  "description": "A language server for Typst, a markup language for typesetting documents",
+  "lastChanged": "0.31.3",
+  "programArgs": {
+    "default": "\"$USER_HOME$/.lsp4ij/lsp/tinymist/tinymist\" lsp",
+    "windows": "\"$USER_HOME$/.lsp4ij/lsp/tinymist/tinymist.exe\" lsp"
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "Typst",
+        "patterns": [
+          "*.typ"
+        ]
+      },
+      "languageId": "typst"
+    },
+    {
+      "fileType": {
+        "name": "Typst (Code Mode)",
+        "patterns": [
+          "*.typc"
+        ]
+      },
+      "languageId": "typst-code"
+    }
+  ]
+}
