@@ -789,7 +789,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
     public void testTheErrorNotificationOfAnInstanceNamesIt() {
         var notification = CancellationSupport.showNotificationError(second, "Test", new Exception("Error of the second"));
         try {
-            assertEquals(definition.getDisplayName() + " (b)", notification.getTitle());
+            assertEquals(definition.getDisplayName() + " (language server, b)", notification.getTitle());
         } finally {
             notification.expire();
         }
