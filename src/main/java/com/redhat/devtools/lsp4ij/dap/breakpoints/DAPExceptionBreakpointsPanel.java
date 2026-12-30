@@ -39,7 +39,6 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
 
     public static final @NotNull @NonNls String ID = "dap-breakpoints-panel";
 
-    static final EnabledColumnInfo ENABLED_COLUMN = new EnabledColumnInfo();
     static final NameColumnInfo NAME_COLUMN = new NameColumnInfo();
     private static final int CONDITION_COLUMN_INDEX = 2;
 
@@ -51,7 +50,8 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
         this.breakpointHandler = breakpointHandler;
 
         // Create Table view
-        this.myModel = new ListTableModel<>(new ColumnInfo<?, ?>[]{ENABLED_COLUMN, NAME_COLUMN, new ConditionColumnInfo()});
+        this.myModel = new ListTableModel<>(new ColumnInfo<?, ?>[]{
+                new EnabledColumnInfo(), NAME_COLUMN, new ConditionColumnInfo()});
         this.myModel.setSortable(true);
         this.myTable = new TableView<>(this.myModel);
         this.addToCenter(ScrollPaneFactory.createScrollPane(this.myTable));
@@ -72,7 +72,7 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
         });
     }
 
-    private static class EnabledColumnInfo extends ColumnInfo<ExceptionBreakpointsFilter, Boolean> {
+    private class EnabledColumnInfo extends ColumnInfo<ExceptionBreakpointsFilter, Boolean> {
         EnabledColumnInfo() {
             super("");
         }
@@ -91,6 +91,7 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
 
         public void setValue(ExceptionBreakpointsFilter item, Boolean value) {
             item.setDefault_(value);
+            keepChoice();
         }
     }
 
@@ -178,6 +179,10 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
      * @param condition the condition, or null to remove it.
      */
     public void setCondition(@NotNull String filterId, @Nullable String condition) {
+        if (Objects.toString(condition, "").trim().equals(Objects.toString(getCondition(filterId), ""))) {
+            // The cell was edited without a change, which is no choice
+            return;
+        }
         var settings = getFilterSettings();
         var conditions = settings.getExceptionBreakpointsFilterConditions() != null ?
                 new TreeMap<>(settings.getExceptionBreakpointsFilterConditions()) : new TreeMap<String, String>();
@@ -187,6 +192,20 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
             conditions.put(filterId, condition.trim());
         }
         settings.setExceptionBreakpointsFilterConditions(conditions);
+        keepChoice();
+    }
+
+    /**
+     * Keeps the filters which the tab shows, once the user changed one of them, or its condition: those of the table,
+     * as the debug session of another run configuration of the same debug adapter, which shares its filters until then,
+     * may have replaced them in the settings by its own since.
+     */
+    private void keepChoice() {
+        var settings = getFilterSettings();
+        if (!myModel.getItems().isEmpty()) {
+            settings.setExceptionBreakpointsFilters(new ArrayList<>(myModel.getItems()));
+        }
+        breakpointHandler.getDebugAdapterDescriptor().keepExceptionFilterSettings(settings);
     }
 
     private static boolean supportsCondition(@NotNull ExceptionBreakpointsFilter filter) {
@@ -221,8 +240,11 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
                 }
             }
         }
-        // Update settings
-        settings.setExceptionBreakpointsFilters(map.values());
+        if (filtersSettings == null || filtersSettings.isEmpty()) {
+            // The first ones: later, only a change of the user is stored, so that a run configuration which has its
+            // own, which a team may share, doesn't change because its debug adapter gives others (#2774)
+            settings.setExceptionBreakpointsFilters(map.values());
+        }
         // Refresh the list of exception breakpoints
         refreshModel(map.values());
         // Returns list of exception breakpoints which are enabled
@@ -234,7 +256,7 @@ public class DAPExceptionBreakpointsPanel extends BorderLayoutPanel implements D
     }
 
     private UserDefinedDebugAdapterServerSettings.@NotNull FilterItemSettings getFilterSettings() {
-        // Those of the debug adapter, or those of the run configuration without one (#2603)
+        // Those of the run configuration, or those of its debug adapter until it has its own (#2603, #2774)
         return breakpointHandler.getDebugAdapterDescriptor().getExceptionFilterSettings();
     }
 
