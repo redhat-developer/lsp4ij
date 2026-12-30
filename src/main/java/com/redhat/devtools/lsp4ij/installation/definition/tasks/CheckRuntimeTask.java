@@ -461,14 +461,14 @@ public class CheckRuntimeTask extends InstallerTask {
      * @param tool       the name of the tool for the version manager.
      * @param projectDir the directory of the project.
      */
-    private record Shim(@NotNull Path program,
+    record Shim(@NotNull Path program,
                         @NotNull RuntimeVersionManager manager,
                         @NotNull Path executable,
                         @NotNull String tool,
                         @NotNull Path projectDir) {
     }
 
-    private @Nullable Shim findShim(@NotNull String program,
+    @Nullable Shim findShim(@NotNull String program,
                                     @Nullable Path directory,
                                     @NotNull Project project,
                                     @NotNull Map<String, String> environment) {
@@ -553,8 +553,11 @@ public class CheckRuntimeTask extends InstallerTask {
                     public void run(@NotNull ProgressIndicator indicator) {
                         if (unsetProgram != null) {
                             setUnsetVersion(fix, runtimeName, unsetProgram, () -> startAgain, project, null);
-                        } else if (setVersion(fix, runtimeName, () -> startAgain, project)) {
-                            checkServersOfTheTool(fix, project, null);
+                        } else {
+                            var before = findLanguageServers(fix, project);
+                            if (setVersion(fix, runtimeName, () -> startAgain, project)) {
+                                checkServersOfTheTool(fix, runtimeName, project, null, before);
+                            }
                         }
                     }
                 }.queue());
@@ -575,6 +578,8 @@ public class CheckRuntimeTask extends InstallerTask {
                          @NotNull Supplier<@Nullable Runnable> whenSet,
                          @NotNull Project project,
                          @Nullable ServerInstallerBase asker) {
+        // Before the check, as it runs the version manager for each server: a version set meanwhile stays
+        var before = findLanguageServers(fix, project);
         switch (setsNoVersion(program, project, fix.environment())) {
             case YES -> {
                 var next = new AtomicReference<@Nullable Runnable>();
@@ -582,7 +587,7 @@ public class CheckRuntimeTask extends InstallerTask {
                     next.set(whenSet.get());
                     return next.get();
                 }, project)) {
-                    checkServersOfTheTool(fix, project, next.get() != null ? asker : null);
+                    checkServersOfTheTool(fix, runtimeName, project, next.get() != null ? asker : null, before);
                 }
             }
             case NO -> goOn(whenSet);
@@ -610,14 +615,28 @@ public class CheckRuntimeTask extends InstallerTask {
     }
 
     /**
+     * Returns the language servers of the project whose runtime is the tool of the given fix, before it is set.
+     */
+    private @NotNull LanguageServersOfTool findLanguageServers(@NotNull VersionFix fix, @NotNull Project project) {
+        String manager = fix.manager().getId();
+        String tool = versionManagers.get(manager);
+        return LanguageServersOfTool.find(this, fix.manager(), project,
+                installer -> tool != null && usesTool(installer.getDeclaredInstaller(), manager, tool));
+    }
+
+    /**
      * Checks the servers of the project again whose runtime is the tool of which the given version was set, as another
-     * runtime applies to them from then on, with other packages (#2968). It runs their checks, so not on the EDT.
+     * runtime applies to them from then on, with other packages (#2968), and restarts the language servers which run
+     * already, if that version has another program of them (#2973). It runs their checks, so not on the EDT.
      *
      * @param except an installer which goes on by itself, or null for none.
+     * @param before the language servers of the tool from before the version was set.
      */
     private void checkServersOfTheTool(@NotNull VersionFix fix,
+                                       @NotNull String runtimeName,
                                        @NotNull Project project,
-                                       @Nullable ServerInstallerBase except) {
+                                       @Nullable ServerInstallerBase except,
+                                       @NotNull LanguageServersOfTool before) {
         String manager = fix.manager().getId();
         String tool = versionManagers.get(manager);
         if (tool == null || project.isDisposed()) {
@@ -631,7 +650,14 @@ public class CheckRuntimeTask extends InstallerTask {
                 .filter(ServerInstallerBase.class::isInstance)
                 .map(ServerInstallerBase.class::cast)
                 .filter(installer -> installer != except && usesTool(installer.getDeclaredInstaller(), manager, tool))
-                .forEach(installer -> installer.checkAgainAfterVersionSet(project));
+                .forEach(installer -> {
+                    if (installer.checkAgainAfterVersionSet(project)) {
+                        // What it says is from before the version, as "Cannot start server" after Not now
+                        before.notInstalled().stream().filter(server -> server.installer() == installer)
+                                .forEach(server -> server.message().expire());
+                    }
+                });
+        before.restartRunning(fix, runtimeName, project);
     }
 
     private static boolean usesTool(@Nullable ServerInstallerDescriptor descriptor,

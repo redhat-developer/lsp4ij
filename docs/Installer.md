@@ -362,7 +362,11 @@ and offers to set the newest version which is installed first (since LSP4IJ 0.31
 
 Once an action sets a version, LSP4IJ also checks the other servers of the project again whose `checkRuntime` names the
 same tool: a server which is in that version loses its question, and a language server starts, also after *Not now*. A
-server which is still missing after *Not now* doesn't ask again (since LSP4IJ 0.31.3).
+server which is still missing after *Not now* doesn't ask again, and its *Cannot start server* notification from before
+goes. A language server which runs already, and whose command starts a shim, is restarted if it is in that version.
+Otherwise it keeps running with the runtime from before, and a notification says so. One which starts in a directory
+with a version of its own keeps running too. A language server of another plugin, which starts it with its own code,
+isn't restarted (since LSP4IJ 0.31.3).
 
 A debug run doesn't wait for the answer: it ends as LSP4IJ asks, and its console says *Ruby Debug isn't installed, so
 the debug session doesn't start.*, with the link *Install and debug again*, which installs the debug adapter as
