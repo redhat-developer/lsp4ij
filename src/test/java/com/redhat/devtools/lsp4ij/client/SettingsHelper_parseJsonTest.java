@@ -133,6 +133,14 @@ public class SettingsHelper_parseJsonTest {
     }
 
     @Test
+    void testParseJsonWithExpandKeepsTheFilePathsOfNestedSettings() {
+        // The configFile of Tailwind CSS, whose keys are file paths: no name at the top level has a dot
+        String json = "{\"tailwindCSS\": {\"experimental\": {\"configFile\": {\"src/app.css\": \"src/**\"}}}}";
+
+        assertEquals(JsonParser.parseString(json), SettingsHelper.parseJson(json, true));
+    }
+
+    @Test
     void testParseJsonEmptyObject() {
         String json = "{}";
         JsonElement result = SettingsHelper.parseJson(json, true);

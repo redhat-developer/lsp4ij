@@ -81,6 +81,7 @@ it up. Most templates install their language server the first time it starts.
 | [Stylelint Language Server](./user-defined-ls/stylelint-lsp.md)                                | style sheets, with Stylelint                               |
 | [Svelte Language Server](./user-defined-ls/svelte-language-server.md)                          | Svelte                                                     |
 | [SysML v2 Language Server](./user-defined-ls/sysml-lsp.md)                                     | SysML v2 and KerML                                         |
+| [Tailwind CSS Language Server](./user-defined-ls/tailwindcss-language-server.md)               | Tailwind CSS, in HTML, CSS, JavaScript, TypeScript and template files |
 | [Terraform Language Server](./user-defined-ls/terraform-ls.md)                                 | Terraform                                                  |
 | [Tinymist](./user-defined-ls/tinymist.md)                                                      | Typst                                                      |
 | [TypeScript Language Server](./user-defined-ls/typescript-language-server.md)                  | TypeScript and JavaScript                                  |

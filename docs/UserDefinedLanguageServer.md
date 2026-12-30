@@ -635,6 +635,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [Stylelint Language Server](./user-defined-ls/stylelint-lsp.md)
 * [Svelte Language Server](./user-defined-ls/svelte-language-server.md) 
 * [SysML v2 Language Server](./user-defined-ls/sysml-lsp.md)
+* [Tailwind CSS Language Server](./user-defined-ls/tailwindcss-language-server.md)
 * [Terraform Language Server](./user-defined-ls/terraform-ls.md)
 * [Tinymist](./user-defined-ls/tinymist.md)
 * [TypeScript Language Server](./user-defined-ls/typescript-language-server.md)
