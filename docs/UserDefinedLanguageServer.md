@@ -520,7 +520,7 @@ The environment variables and the values of the inputs go along on this machine,
 the local history keeps, for everybody who uses the project once the change is committed.
 
 When the project isn't trusted, the list says how many language servers of the project wait for its trust, with a link
-which trusts it.
+which trusts it. They load as soon as the project is trusted, also from the banner of the IDE.
 
 Once the project is trusted, LSP4IJ asks nothing more: the language servers which a pull brings, or the new command of
 one, start as the folder has them, as a trusted project runs the build scripts which a pull brings with Gradle or Maven.

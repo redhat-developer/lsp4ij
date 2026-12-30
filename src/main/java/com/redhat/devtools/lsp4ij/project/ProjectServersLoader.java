@@ -214,6 +214,10 @@ public final class ProjectServersLoader implements Disposable {
     private int generation;
     private boolean started;
     private boolean disposed;
+    // True once a load found the project untrusted and without .lsp4ij, which isn't watched then until it is trusted
+    private boolean unwatched;
+    // True while the dialog which trusts the project shows, whose caller loads the servers in its modality
+    private volatile boolean askingTrust;
     // Watches .lsp4ij once a load found the project trusted, also before .lsp4ij exists, until the project closes
     private @Nullable ProjectServersWatcher watcher;
     // The changes of .lsp4ij which came during a load, which one load after it loads
@@ -323,8 +327,8 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Returns true if the last load found the project untrusted, and loaded nothing of {@code .lsp4ij}: its servers
-     * wait until the user trusts the project from its notification, or from the settings ({@link #trust()}), also once
-     * the IDE trusts it in another way, as from its own banner, which LSP4IJ doesn't hear of.
+     * wait until the user trusts the project, from its notification, from the settings ({@link #trust()}), or in
+     * another way, as from the banner of the IDE ({@link ProjectTrustListener}).
      *
      * @return true if the servers of the project wait for its trust.
      */
@@ -429,6 +433,9 @@ public final class ProjectServersLoader implements Disposable {
                     } else {
                         LOGGER.info("The project '{}' isn't trusted: its {} isn't watched", project.getName(),
                                 FOLDER_NAME);
+                        synchronized (lock) {
+                            unwatched = true;
+                        }
                     }
                     // Unless it was created since, as by a pull, which the listing found, and no event will tell
                     found = trusted && Files.isDirectory(folder);
@@ -436,6 +443,9 @@ public final class ProjectServersLoader implements Disposable {
                     // the same: what loaded before is unregistered then, as by a load of the changes
                     if (!found && !(trusted && afterTrust)) {
                         complete(loadGeneration, LoadState.NONE);
+                        if (!trusted) {
+                            loadIfTrustedMeanwhile(loadGeneration, modality);
+                        }
                         return;
                     }
                 }
@@ -448,6 +458,9 @@ public final class ProjectServersLoader implements Disposable {
                         LOGGER.info("The project '{}' isn't trusted: its {} isn't watched", project.getName(),
                                 FOLDER_NAME);
                         complete(loadGeneration, LoadState.NOT_TRUSTED);
+                        if (loadIfTrustedMeanwhile(loadGeneration, modality)) {
+                            return;
+                        }
                         // Once the state is NOT_TRUSTED, which the action of the notification loads from
                         notifyNotTrusted(folder, afterTrust);
                         return;
@@ -483,6 +496,39 @@ public final class ProjectServersLoader implements Disposable {
     }
 
     /**
+     * Loads the language servers and the debug adapters of the project, or watches its {@code .lsp4ij} if it has none
+     * yet, once the user trusted it anywhere in the IDE, as in the banner of its editors
+     * ({@link ProjectTrustListener}), if the last load found it untrusted: in the background, from any thread.
+     */
+    void projectTrusted() {
+        if (askingTrust || project.isDisposed()) {
+            return;
+        }
+        synchronized (lock) {
+            if (state != LoadState.NOT_TRUSTED && !unwatched) {
+                // Loaded already, loading, or not opened yet
+                return;
+            }
+        }
+        LOGGER.info("The project '{}' is trusted now: its {} is loaded", project.getName(), FOLDER_NAME);
+        loadTrusted(ModalityState.nonModal());
+    }
+
+    /**
+     * Loads the project if the user trusted it since the given load, which is done, found it untrusted: the listener of
+     * the trust was told before the load was done, which it left alone.
+     *
+     * @return true if it is trusted now.
+     */
+    private boolean loadIfTrustedMeanwhile(int loadGeneration, @NotNull ModalityState modality) {
+        if (!isCurrent(loadGeneration) || !TrustedProjects.isProjectTrusted(project)) {
+            return false;
+        }
+        loadTrusted(modality);
+        return true;
+    }
+
+    /**
      * Loads the language servers and the debug adapters of the project, which the user just trusted from its
      * notification, if the load as it opened found it untrusted, or tries again a load which failed, as a load of the
      * changes of {@code .lsp4ij}: the notification whose action started it expires. It loads all of {@code .lsp4ij},
@@ -496,10 +542,11 @@ public final class ProjectServersLoader implements Disposable {
         }
         int loadGeneration;
         synchronized (lock) {
-            if (disposed || state != LoadState.NOT_TRUSTED && !failed) {
+            if (disposed || state != LoadState.NOT_TRUSTED && !failed && !(unwatched && state == LoadState.NONE)) {
                 // Loaded already, or loading
                 return;
             }
+            unwatched = false;
             loadGeneration = nextGeneration();
         }
         try {
@@ -1886,7 +1933,12 @@ public final class ProjectServersLoader implements Disposable {
         }
         var event = AnActionEvent.createEvent(action, SimpleDataContext.getProjectContext(project), null,
                 ActionPlaces.NOTIFICATION, ActionUiKind.NONE, null);
-        ActionUtil.performAction(action, event);
+        askingTrust = true;
+        try {
+            ActionUtil.performAction(action, event);
+        } finally {
+            askingTrust = false;
+        }
         if (!project.isDisposed() && TrustedProjects.isProjectTrusted(project)) {
             loadTrusted(modality);
         }

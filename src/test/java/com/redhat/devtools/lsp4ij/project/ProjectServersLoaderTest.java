@@ -2125,7 +2125,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertFalse("the notification must stay, for another try", notification.isExpired());
     }
 
-    public void testTrustProjectInAProjectTrustedAnotherWayLoadsItsServersWithoutTheDialog() throws IOException {
+    public void testAProjectTrustedAnotherWayLoadsItsServersWithoutTheDialog() throws IOException {
         Path dir = newProjectDir();
         String serverId = UUID.randomUUID().toString();
         writeLanguageServer(dir, "server", serverId, "Shared server", "server");
@@ -2133,17 +2133,38 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         Project project = openAndListen(dir);
         assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
         var notification = waitForNotification("the servers which aren't loaded must be told");
-        // As in the banner of its editors, whose trust LSP4IJ doesn't listen to
-        TrustedProjects.setProjectTrusted(project, true);
         List<String> performed = listenToActions();
 
-        clickWithoutTheTrustDialog(notification);
+        // As in the banner of its editors
+        TrustedProjects.setProjectTrusted(project, true);
 
         assertEquals(LoadState.LOADED, waitLoaded(project));
         assertNotNull(serverOf(project, serverId));
         assertTrue(notification.isExpired());
-        assertEquals("the action of the IDE, which would tell the listeners of the trust again, doesn't run",
-                List.of(), performed);
+        assertEquals("no dialog asks for the trust again", List.of(), performed);
+        assertFalse(ProjectServersLoader.getInstance(project).isWaitingForTrust());
+        // The trust told again loads nothing again
+        var server = serverOf(project, serverId);
+        TrustedProjects.setProjectTrusted(project, true);
+        assertEquals(LoadState.LOADED, waitLoaded(project));
+        assertSame(server, serverOf(project, serverId));
+    }
+
+    public void testAProjectWithoutTheFolderTrustedAnotherWayLoadsTheFolderWhichAPullBrings() throws IOException {
+        Path dir = newProjectDir();
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NONE, waitLoaded(project));
+        assertFalse(ProjectServersLoader.getInstance(project).flushChanges());
+
+        TrustedProjects.setProjectTrusted(project, true);
+        waitLoaded(project);
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Pulled server", "server");
+        refreshItsFolder(project);
+
+        assertEquals("the project must be watched once it is trusted", LoadState.LOADED, loadTheChanges(project));
+        assertNotNull(serverOf(project, serverId));
     }
 
     public void testALoadWhichFailsOnceTheUserTrustedTheProjectTellsWhyWithAnotherTry() throws IOException {
@@ -2896,30 +2917,6 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         assertEquals("by design, nothing is told then: the project loads them the next time it opens", List.of(),
                 notifications);
-    }
-
-    // By design: LSP4IJ doesn't listen to the trust, whose listener is experimental in IntelliJ 2025.3
-    public void testAProjectTrustedAnotherWayLoadsItsServersTheNextTimeItOpens() throws IOException {
-        Path dir = newProjectDir();
-        String serverId = UUID.randomUUID().toString();
-        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
-        TrustedProjects.setProjectTrusted(dir, false);
-        Project project = openAndListen(dir);
-        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
-
-        // As in the trusted locations of the settings, whose change LSP4IJ doesn't listen to
-        TrustedProjects.setProjectTrusted(project, true);
-        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
-        assertEquals("the trust takes effect the next time the project opens", LoadState.NOT_TRUSTED,
-                waitLoaded(project));
-        assertNull(serverOf(project, serverId));
-
-        close(project);
-        Project reopened = openAndListen(dir);
-
-        assertEquals(LoadState.LOADED, waitLoaded(reopened));
-        assertNotNull(serverOf(reopened, serverId));
     }
 
     public void testTheDebugAdapterOfTheProjectIsTheOneOfItsRunConfiguration() throws Exception {

@@ -37,6 +37,7 @@
       <li>Debugging (DAP): a Python program which starts other Python processes, as with <code>subprocess</code> or <code>multiprocessing</code>, no longer hangs with debugpy, and a breakpoint in such a process stops it. A session which a debug adapter starts sends <code>attach</code> when the debug adapter asks for it, rather than always the request of the first session, and connects to the address which the debug adapter names (#2947)</li>
       <li>Once an action such as <code>Set Ruby 4.0.9 for This Project</code> sets a version of a runtime with mise or asdf, a language server which runs already is restarted, if it is in that version, so that it uses the same runtime as the debug adapter. Otherwise it keeps running as before, and a notification says so. The older <code>Cannot start server</code> of a language server which isn't installed goes (#2973)</li>
       <li>A language server which reads a file when it hears that the file changed or was saved, with <code>workspace/didChangeWatchedFiles</code> or <code>textDocument/didSave</code>, gets the new text. Since 2026.2, IntelliJ writes a saved file to disk in the background, and LSP4IJ could tell the language server before that, which then kept the old text, as of the other files which a rename or its undo changes. LSP4IJ now waits for the write (#2975)</li>
+      <li>The language servers and debug adapters which a project shares in <code>.lsp4ij</code> load as soon as you trust the project anywhere in the IDE, as in the banner of its editors, rather than only from the notification or the settings of LSP4IJ, or once the project opens again (#2774).</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 
@@ -1051,6 +1052,10 @@
 
     <!-- LSP application listeners -->
     <applicationListeners>
+        <!-- Loads the servers of a project once the user trusts it. The listener is experimental in IntelliJ -->
+        <listener
+                topic="com.intellij.ide.trustedProjects.TrustedProjectsListener"
+                class="com.redhat.devtools.lsp4ij.project.ProjectTrustListener"/>
         <listener
                 topic="com.intellij.openapi.project.ProjectManagerListener"
                 class="com.redhat.devtools.lsp4ij.ConnectDocumentToLanguageServerSetupParticipant$ProjectClosingListener"/>

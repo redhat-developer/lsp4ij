@@ -642,7 +642,7 @@ The environment variables go along on this machine, as the folder doesn't have t
 project once the change is committed.
 
 When the project isn't trusted, the page says how many debug adapters of the project wait for its trust, with a link
-which trusts it.
+which trusts it. They load as soon as the project is trusted, also from the banner of the IDE.
 
 Once the project is trusted, LSP4IJ asks nothing more: the debug adapters which a pull brings, or the new command of
 one, run as the folder has them, as a trusted project runs the build scripts which a pull brings with Gradle or Maven.
