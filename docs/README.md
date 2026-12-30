@@ -82,6 +82,7 @@ it up. Most templates install their language server the first time it starts.
 | [Svelte Language Server](./user-defined-ls/svelte-language-server.md)                          | Svelte                                                     |
 | [SysML v2 Language Server](./user-defined-ls/sysml-lsp.md)                                     | SysML v2 and KerML                                         |
 | [Terraform Language Server](./user-defined-ls/terraform-ls.md)                                 | Terraform                                                  |
+| [Tinymist](./user-defined-ls/tinymist.md)                                                      | Typst                                                      |
 | [TypeScript Language Server](./user-defined-ls/typescript-language-server.md)                  | TypeScript and JavaScript                                  |
 | [Vue.js Language Server](./user-defined-ls/vue-js-language-server.md)                          | Vue.js                                                     |
 | [WGSL Analyzer](./user-defined-ls/wgsl-analyzer.md)                                            | WGSL, the WebGPU shading language                          |
