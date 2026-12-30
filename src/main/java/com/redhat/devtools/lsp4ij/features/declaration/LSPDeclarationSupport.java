@@ -39,6 +39,8 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
 
     private Integer previousOffset;
     private boolean previousGoToAction;
+    // true if only some of the language servers were asked, while the IDE indexed: their locations are never given
+    // again, as another language server can have started since
     private boolean previousWhileIndexing;
 
     public LSPDeclarationSupport(@NotNull PsiFile file) {
@@ -58,7 +60,7 @@ public class LSPDeclarationSupport extends AbstractLSPDocumentFeatureSupport<LSP
         // The action of the Go To menu can ask other language servers than IntelliJ by itself (#1617)
         if (previousOffset != null
                 && (!previousOffset.equals(offset) || previousGoToAction != params.isGoToAction()
-                || previousWhileIndexing != params.isWhileIndexing())) {
+                || previousWhileIndexing || params.isWhileIndexing())) {
             super.cancel();
         }
         previousOffset = offset;

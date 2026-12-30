@@ -126,8 +126,10 @@ public abstract class AbstractLSPGoToAction extends AnAction implements DumbAwar
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 // A cancelled progress throws ProcessCanceledException, which shows nothing
-                CompletableFuture<List<LocationData>> locationsFuture = getLocations(psiFile, document, editor, offset,
-                        whileIndexing);
+                CompletableFuture<List<LocationData>> locationsFuture = whileIndexing
+                        ? getLocations(psiFile, document, editor, offset, true)
+                        // Which the action of a plugin can override
+                        : getLocations(psiFile, document, editor, offset);
                 if (!isDoneNormally(locationsFuture)) {
                     // textDocument/(declaration|implementation|references|typeDefinition) has been cancelled, or no
                     // language server has answered it (CancellationSupport has reported their errors), or it has

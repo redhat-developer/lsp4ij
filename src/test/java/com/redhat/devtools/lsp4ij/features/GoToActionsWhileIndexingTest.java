@@ -11,6 +11,10 @@
 package com.redhat.devtools.lsp4ij.features;
 
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
@@ -33,6 +37,7 @@ import com.redhat.devtools.lsp4ij.client.features.LSPReferencesFeature;
 import com.redhat.devtools.lsp4ij.client.features.LSPTypeDefinitionFeature;
 import com.redhat.devtools.lsp4ij.features.declaration.LSPDeclarationParams;
 import com.redhat.devtools.lsp4ij.features.implementation.LSPImplementationParams;
+import com.redhat.devtools.lsp4ij.features.references.LSPGoToReferenceAction;
 import com.redhat.devtools.lsp4ij.features.references.LSPReferenceParams;
 import com.redhat.devtools.lsp4ij.features.typeDefinition.LSPTypeDefinitionParams;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -42,6 +47,8 @@ import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.mock.MockTextDocumentService;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import com.redhat.devtools.lsp4ij.usages.LSPUsageType;
+import com.redhat.devtools.lsp4ij.usages.LSPUsagesManager;
 import com.redhat.devtools.lsp4ij.usages.LocationData;
 import org.eclipse.lsp4j.DeclarationParams;
 import org.eclipse.lsp4j.ImplementationParams;
@@ -60,11 +67,13 @@ import javax.swing.JList;
 import javax.swing.KeyStroke;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
@@ -255,10 +264,62 @@ public class GoToActionsWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
                 await(request.apply(true));
                 assertEquals(List.of("second"), List.copyOf(asked));
                 asked.clear();
+                // Another language server can have started since
+                await(request.apply(true));
+                assertEquals(List.of("second"), List.copyOf(asked));
+                asked.clear();
                 await(request.apply(false));
                 assertSameElements(asked, "first", "second");
             }
         });
+    }
+
+    /**
+     * As a command of a language server shows them, from a click in an editor which doesn't show any more.
+     */
+    public void testLocationsOfACommandShowInAListAlsoOnceTheirEditorIsHidden() {
+        open("test.foo", 1);
+        var editor = myFixture.getEditor();
+        var click = new MouseEvent(editor.getContentComponent(), MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false);
+        var server = LanguageServiceAccessor.getInstance(myFixture.getProject())
+                .getStartedLanguageServers(myFixture.getFile(), null).get(0);
+        var locations = Stream.of(FOO, BAR).map(range -> new LocationData(new Location(uri, range), server)).toList();
+        var shown = new AtomicBoolean();
+        whileIndexing(() -> {
+            UiInterceptors.register(new UiInterceptors.UiInterceptor<>(AbstractPopup.class) {
+                @Override
+                protected void doIntercept(@NotNull AbstractPopup popup) {
+                    shown.set(true);
+                }
+            });
+            LSPUsagesManager.getInstance(myFixture.getProject()).findShowUsagesInPopup(locations,
+                    LSPUsageType.References, SimpleDataContext.builder()
+                            .add(CommonDataKeys.PROJECT, myFixture.getProject())
+                            .add(CommonDataKeys.EDITOR, editor)
+                            .build(), click);
+            PlatformTestUtil.waitWithEventsDispatching("the list shows", shown::get, BOUND_SECONDS);
+        });
+    }
+
+    public void testAnActionOfAPluginStillGivesItsOwnLocations() {
+        var file = open("test.foo", 1);
+        var editor = myFixture.getEditor();
+        var asksThePlugin = new AtomicBoolean();
+        var action = new LSPGoToReferenceAction() {
+            @Override
+            protected CompletableFuture<List<LocationData>> getLocations(@NotNull PsiFile psiFile,
+                                                                         @NotNull Document document,
+                                                                         @NotNull Editor editor,
+                                                                         int offset) {
+                asksThePlugin.set(true);
+                return super.getLocations(psiFile, document, editor, offset);
+            }
+        };
+
+        action.goTo(myFixture.getProject(), file, editor.getDocument(), editor, CARET,
+                SimpleDataContext.getProjectContext(myFixture.getProject()));
+
+        PlatformTestUtil.waitWithEventsDispatching("the plugin is asked", asksThePlugin::get, BOUND_SECONDS);
     }
 
     private static void await(@NotNull CompletableFuture<?> future) {

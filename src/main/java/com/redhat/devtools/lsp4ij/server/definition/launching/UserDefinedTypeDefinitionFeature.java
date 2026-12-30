@@ -16,7 +16,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * User-defined signature help feature.
+ * User-defined type definition feature.
  */
 @ApiStatus.Internal
 public class UserDefinedTypeDefinitionFeature extends LSPTypeDefinitionFeature {

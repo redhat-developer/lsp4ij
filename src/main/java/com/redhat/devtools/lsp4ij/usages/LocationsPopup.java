@@ -28,6 +28,7 @@ import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.awt.Component;
 import java.awt.event.MouseEvent;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,13 +83,20 @@ final class LocationsPopup {
                             .setNamerForFiltering(Item::text)
                             .setItemChosenCallback(item -> open.accept(item.location()))
                             .createPopup();
-                    if (event != null) {
+                    if (event != null && isShowing(event.getComponent())) {
                         popup.show(new RelativePoint(event));
-                    } else {
+                    } else if (isShowing(editor.getContentComponent())) {
                         popup.showInBestPositionFor(editor);
+                    } else {
+                        // The user has chosen another tab since, or a command has opened another file
+                        popup.showCenteredInCurrentWindow(project);
                     }
                 })
                 .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    private static boolean isShowing(@Nullable Component component) {
+        return component != null && component.isShowing();
     }
 
     /**
