@@ -15,6 +15,7 @@ import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.DumbModeTestUtils;
+import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.UsefulTestCase;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 /**
@@ -173,8 +175,24 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
      */
     protected static void waitUntilIndexingEnds(@NotNull Project project) {
         IndexingTestUtil.waitUntilIndexesAreReady(project);
-        PlatformTestUtil.waitWithEventsDispatching("the IDE must stop indexing",
-                () -> !ProjectIndexingManager.isIndexingAll(), INDEXING_TIMEOUT_SECONDS);
+        dispatchEventsUntil("the IDE must stop indexing", () -> !ProjectIndexingManager.isIndexingAll(),
+                INDEXING_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Dispatches the events of the EDT until the condition is true. It can be called on any thread, as the set up of a
+     * test may run on another one, such as that of CompletionWhileTypingTest:
+     * {@link PlatformTestUtil#waitWithEventsDispatching} alone fails there, and only when the condition isn't true at
+     * once.
+     *
+     * @param message        the message of the failure when the condition doesn't get true in time.
+     * @param condition      the condition, which is checked on the EDT.
+     * @param timeoutSeconds the bound of the wait, in seconds.
+     */
+    protected static void dispatchEventsUntil(@NotNull String message, @NotNull BooleanSupplier condition,
+                                              int timeoutSeconds) {
+        EdtTestUtil.runInEdtAndWait(
+                () -> PlatformTestUtil.waitWithEventsDispatching(message, condition, timeoutSeconds));
     }
 
     /**
