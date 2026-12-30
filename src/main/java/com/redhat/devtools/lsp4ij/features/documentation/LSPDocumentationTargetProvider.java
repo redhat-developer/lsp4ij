@@ -14,7 +14,6 @@ import com.intellij.lang.LanguageDocumentation;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.util.ProgressIndicatorUtils;
-import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -110,10 +109,13 @@ public class LSPDocumentationTargetProvider implements DocumentationTargetProvid
 
     private static @Nullable HoverRequest requestHover(@NotNull PsiFile psiFile, int offset) {
         Project project = psiFile.getProject();
-        if (project.isDisposed() || DumbService.isDumb(project)) {
+        if (project.isDisposed()) {
             return null;
         }
-        if (ProjectIndexingManager.canExecuteLSPFeature(psiFile) != ExecuteLSPFeatureStatus.NOW) {
+        if (ProjectIndexingManager.canExecuteLSPFeature(psiFile) == ExecuteLSPFeatureStatus.NOT) {
+            return null;
+        }
+        if (ProjectIndexingManager.isWaitingForIndexing(project) && !LSPHoverSupport.canHoverWhileIndexing(psiFile)) {
             return null;
         }
         VirtualFile file = LSPIJUtils.getFile(psiFile);

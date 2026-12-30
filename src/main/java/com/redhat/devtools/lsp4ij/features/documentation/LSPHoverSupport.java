@@ -10,10 +10,14 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.features.documentation;
 
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.psi.PsiFile;
 import com.redhat.devtools.lsp4ij.LSPRequestConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.ServerStatus;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.features.AbstractLSPDocumentFeatureSupport;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
 import org.eclipse.lsp4j.HoverParams;
@@ -50,6 +54,10 @@ public class LSPHoverSupport extends AbstractLSPDocumentFeatureSupport<HoverPara
     // added, removed, started or stopped since may answer, or no longer, so the hover loaded before isn't given again
     private long serversModificationCount = -1;
 
+    // true if the hover was loaded while the IDE indexed, from only some of the language servers of the file, so that
+    // it isn't given again once the IDE has indexed
+    private boolean loadedWhileIndexing;
+
     public LSPHoverSupport(@NotNull PsiFile file) {
         super(file, true, true);
     }
@@ -66,7 +74,8 @@ public class LSPHoverSupport extends AbstractLSPDocumentFeatureSupport<HoverPara
 
     @Override
     protected boolean checkValid() {
-        return super.checkValid() && serversModificationCount == getServersModificationCount();
+        return super.checkValid() && serversModificationCount == getServersModificationCount()
+                && loadedWhileIndexing == ProjectIndexingManager.isWaitingForIndexing(getFile().getProject());
     }
 
     private long getServersModificationCount() {
@@ -85,14 +94,17 @@ public class LSPHoverSupport extends AbstractLSPDocumentFeatureSupport<HoverPara
     @Override
     protected CompletableFuture<List<HoverData>> doLoad(HoverParams params, CancellationSupport cancellationSupport) {
         PsiFile file = super.getFile();
-        return getHover(file, params, cancellationSupport);
+        // Read once, for the language servers which are asked and for the hover which is kept
+        loadedWhileIndexing = ProjectIndexingManager.isWaitingForIndexing(file.getProject());
+        return getHover(file, params, loadedWhileIndexing, cancellationSupport);
     }
 
     private static @NotNull CompletableFuture<List<HoverData>> getHover(@NotNull PsiFile file,
                                                                         @NotNull HoverParams params,
+                                                                        boolean whileIndexing,
                                                                         @NotNull CancellationSupport cancellationSupport) {
         return getLanguageServers(file,
-                f -> f.getHoverFeature().isEnabled(file),
+                f -> whileIndexing ? isAskedWhileIndexing(f, file) : f.getHoverFeature().isEnabled(file),
                 f -> f.getHoverFeature().isSupported(file))
                 .thenComposeAsync(languageServers -> {
                     // Here languageServers is the list of language servers which matches the given file
@@ -111,6 +123,33 @@ public class LSPHoverSupport extends AbstractLSPDocumentFeatureSupport<HoverPara
                     // Merge list of textDocument/hover future in one future which return the list of highlights
                     return mergeInOneFuture(hoverPerServerFutures, cancellationSupport);
                 });
+    }
+
+    /**
+     * Returns true if a language server of the given file which runs already gives its hover while the IDE indexes.
+     *
+     * @param file the file.
+     * @return true if a language server of the given file which runs already gives its hover while the IDE indexes.
+     */
+    static boolean canHoverWhileIndexing(@NotNull PsiFile file) {
+        var accessor = LanguageServiceAccessor.getInstance(file.getProject());
+        if (accessor.isMatchedAsynchronously(file)) {
+            // The hover would wait until the IDE has indexed
+            return false;
+        }
+        try {
+            return accessor.hasAny(file, ls -> isAskedWhileIndexing(ls.getClientFeatures(), file));
+        } catch (IndexNotReadyException e) {
+            // The plugin of a language server asks an index whether its language server gives a hover for the file
+            return false;
+        }
+    }
+
+    private static boolean isAskedWhileIndexing(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file) {
+        // One which doesn't run isn't started before the IDE has indexed
+        return clientFeatures.getServerStatus() == ServerStatus.started
+                && clientFeatures.getHoverFeature().isEnabledWhileIndexing(file)
+                && clientFeatures.getHoverFeature().isEnabled(file);
     }
 
     public static @NotNull CompletableFuture<List<HoverData>> mergeInOneFuture(@NotNull List<CompletableFuture<HoverData>> futures,

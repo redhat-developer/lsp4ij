@@ -43,6 +43,22 @@ public class LSPHoverFeature extends AbstractLSPDocumentFeature {
         return getHoverCapabilityRegistry().isHoverSupported(file);
     }
 
+    /**
+     * Returns true if the language server is also asked for its hover while the IDE indexes, and false otherwise.
+     * <p>
+     * Only a language server which runs already is asked then: none is started before the IDE has indexed. Return true
+     * for a language server which answers a hover by itself. One which asks the IDE for its answer, as for the classes
+     * of the project, needs the indexes, and must wait for them.
+     *
+     * @param file the file.
+     * @return true if the language server is also asked for its hover while the IDE indexes, and false otherwise.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public boolean isEnabledWhileIndexing(@NotNull PsiFile file) {
+        return false;
+    }
+
     @ApiStatus.Internal
     public HoverCapabilityRegistry getHoverCapabilityRegistry() {
         if (hoverCapabilityRegistry == null) {
