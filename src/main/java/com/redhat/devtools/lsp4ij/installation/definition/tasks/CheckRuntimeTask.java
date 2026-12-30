@@ -218,7 +218,7 @@ public class CheckRuntimeTask extends InstallerTask {
         }
         String runtimeName = runtime != null ? runtime : program;
         fail(context, LanguageServerBundle.message("server.installer.version.not.set.title",
-                        getServerInstallerDeclaration().getName(), project.getName()),
+                        getServerInstallerDeclaration().getNameWithKind(), project.getName()),
                 getUnsetVersionContent(program, runtimeName, fix),
                 List.of(createSetVersionAction(fix, runtimeName, context.getStartAgain(), project, program)), false);
         return false;

@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -170,7 +171,8 @@ record LanguageServersOfTool(@NotNull List<Running> running, @NotNull List<NotIn
                                    @NotNull Project project) {
         Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
                 StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.title",
-                        serverName, runtimeName, fix.version())),
+                        ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER.describe(serverName, null), runtimeName,
+                        fix.version())),
                 StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.kept.content",
                         serverName, runtimeName, fix.version())),
                 NotificationType.INFORMATION), project);

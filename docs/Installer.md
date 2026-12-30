@@ -327,7 +327,7 @@ installer says so with `"scope": "global"`:
 
 Since LSP4IJ 0.30.3, before an installer with `"scope": "global"` installs its server by itself, once its `check` found
 the server not installed, LSP4IJ asks, with a notification which names the commands of the `exec` tasks of its `run`,
-such as *Install Ruby LSP?*, with *Its installer runs `gem install ruby-lsp`, which installs it outside LSP4IJ, into
+such as *Install Ruby LSP (language server)?*, with *Its installer runs `gem install ruby-lsp`, which installs it outside LSP4IJ, into
 your own environment.*:
 
 * *Install* runs the `run`, as without the question.
@@ -357,7 +357,7 @@ LSP4IJ 0.31.3).
 
 The server can also be in no version yet, while the program which installs it, the one of the first `exec` of the `run`,
 as `gem`, is a shim, and the project sets no version. mise then runs the `gem` of the system, if there is one, and the
-server would be installed for another Ruby than the one which you set later. The question, *Install Ruby LSP?*, says so,
+server would be installed for another Ruby than the one which you set later. The question, *Install Ruby LSP (language server)?*, says so,
 and offers to set the newest version which is installed first (since LSP4IJ 0.31.3).
 
 Once an action sets a version, LSP4IJ also checks the other servers of the project again whose `checkRuntime` names the

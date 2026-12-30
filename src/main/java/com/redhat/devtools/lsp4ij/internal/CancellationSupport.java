@@ -29,6 +29,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.actions.DisableLanguageServerErrorAction;
@@ -281,7 +282,7 @@ public class CancellationSupport implements CancelChecker {
                 }
                 case in_log -> {
                     // As a warning: IntelliJ shows an error in the log as an IDE error
-                    LOGGER.warn("Cannot start language server '" + getLanguageServerName(languageServer) + "'", error);
+                    LOGGER.warn("Cannot start '" + getLanguageServerName(languageServer) + "'", error);
                     return null;
                 }
                 default -> {
@@ -365,12 +366,12 @@ public class CancellationSupport implements CancelChecker {
     }
 
     /**
-     * Returns the name of the given language server, with the label of its instance, which says which one it is.
+     * Returns the name of the given language server, with the label of its instance, which says which one it is, and
+     * that it is a language server, unless its name says so (#2974).
      */
     private static @NotNull String getLanguageServerName(@NotNull LanguageServerWrapper languageServer) {
-        String displayName = languageServer.getServerDefinition().getDisplayName();
-        String instanceLabel = languageServer.getInstanceLabel();
-        return instanceLabel != null ? displayName + " (" + instanceLabel + ")" : displayName;
+        return ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER.describe(
+                languageServer.getServerDefinition().getDisplayName(), languageServer.getInstanceLabel());
     }
 
     /**

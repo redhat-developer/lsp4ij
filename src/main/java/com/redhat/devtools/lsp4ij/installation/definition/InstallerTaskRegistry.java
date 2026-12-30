@@ -117,6 +117,7 @@ public class InstallerTaskRegistry {
         String name = JSONUtils.getString(json, INSTALLER_NAME_JSON_PROPERTY);
         boolean executeOnStartServer = JSONUtils.getBoolean(json, INSTALLER_EXECUTE_ON_START_SERVER_JSON_PROPERTY);
         ServerInstallerDescriptor serverInstallerDescriptor = new ServerInstallerDescriptor(name != null ? name : "Untitled", executeOnStartServer,this);
+        serverInstallerDescriptor.setServerKind(kind);
         // The minimum version of LSP4IJ, which an older LSP4IJ refuses the installer for (#2090)
         serverInstallerDescriptor.setMinLsp4ijVersion(MinLsp4ijVersion.read(json));
         // Whether the installer installs into the user's environment outside LSP4IJ, which LSP4IJ asks before (#1958). A
