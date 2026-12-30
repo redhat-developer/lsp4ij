@@ -997,7 +997,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             return;
         }
         StackFrame topFrame = frames != null ? frames.frames()[0] : null;
-        DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStatesVersion, threads, stoppedThread, frames);
+        DAPSuspendContext context = createSuspendContext(stopEpoch, threadRunStatesVersion, threads, stoppedThread,
+                DAPThreadRunStates.getStopDescription(args), frames);
         var breakpointHandler = debugProcess.getBreakpointHandler();
         List<XBreakpoint<?>> reached = getStopBreakpoints(args, id -> debugProcess.findBreakpointsById(server, id),
                 () -> topFrame != null ? breakpointHandler.findBreakpoints(server, topFrame) : List.of(),
@@ -1231,11 +1232,12 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                                                            int threadRunStatesVersion,
                                                            org.eclipse.lsp4j.debug.Thread[] threads,
                                                            org.eclipse.lsp4j.debug.Thread stoppedThread,
+                                                           @Nullable String stopDescription,
                                                            DAPExecutionStack.@Nullable StackFramesPage frames) {
         var context = new DAPSuspendContext(this, stopEpoch, stoppedThread.getId(), threadRunStatesVersion);
         for (var thread : threads) {
             boolean stopped = thread.equals(stoppedThread);
-            context.addToExecutionStack(thread, stopped ? frames : null, stopped);
+            context.addToExecutionStack(thread, stopped ? frames : null, stopped, stopped ? stopDescription : null);
         }
         return context;
     }

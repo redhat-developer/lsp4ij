@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client;
 
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.ContinuedEventArguments;
 import org.eclipse.lsp4j.debug.StoppedEventArguments;
 import org.eclipse.lsp4j.debug.ThreadEventArguments;
@@ -56,14 +57,16 @@ public final class DAPThreadRunStates {
      * The run states of a DAP session whose debug adapter hasn't said anything of its threads yet: all of them run.
      */
     public static final @NotNull DAPThreadRunStates INITIAL =
-            new DAPThreadRunStates(0, new Entry(DAPThreadRunState.RUNNING, 0, false), Map.of(), Map.of());
+            new DAPThreadRunStates(0, new Entry(DAPThreadRunState.RUNNING, 0, false, null), Map.of(), Map.of());
 
     /**
      * The run state of a thread, the version of the run states which gave it, and whether a request of the session
      * which resumes the program gave it ({@link #resumed(int, boolean)}), rather than an event of the debug adapter:
-     * the version is then that of the request, which a refusal undoes.
+     * the version is then that of the request, which a refusal undoes. For a thread which stopped, also why, if the
+     * debug adapter says so ({@link #getStopDescription(StoppedEventArguments)}).
      */
-    private record Entry(@NotNull DAPThreadRunState state, int version, boolean resumed) {
+    private record Entry(@NotNull DAPThreadRunState state, int version, boolean resumed,
+                         @Nullable String stopDescription) {
     }
 
     private final int version;
@@ -94,6 +97,32 @@ public final class DAPThreadRunStates {
      */
     public @NotNull DAPThreadRunState getState(int threadId) {
         return getEntry(threadId).state();
+    }
+
+    /**
+     * Returns why the given thread is stopped, as the debug adapter said when it stopped (#2978).
+     *
+     * @param threadId the DAP thread.
+     * @return why the given thread is stopped, or null if it isn't, or the debug adapter didn't say why, as for the
+     * other threads of a stop with {@code allThreadsStopped}.
+     */
+    public @Nullable String getStopDescription(int threadId) {
+        return getEntry(threadId).stopDescription();
+    }
+
+    /**
+     * Returns why the program stopped, in the words of the debug adapter, on one line: the {@code description} of the
+     * 'stopped' event, which DAP says is shown as is, or its {@code text} without one.
+     *
+     * @param args the 'stopped' event.
+     * @return why the program stopped, or null if the debug adapter gives only the reason.
+     */
+    static @Nullable String getStopDescription(@NotNull StoppedEventArguments args) {
+        return Stream.of(args.getDescription(), args.getText())
+                .filter(text -> !StringUtils.isBlank(text))
+                .map(text -> text.strip().replaceAll("\\s+", " "))
+                .findFirst()
+                .orElse(null);
     }
 
     /**
@@ -128,11 +157,14 @@ public final class DAPThreadRunStates {
      * @return the new run states.
      */
     @NotNull DAPThreadRunStates stopped(@NotNull StoppedEventArguments args) {
-        if (Boolean.TRUE.equals(args.getAllThreadsStopped())) {
-            return withAllThreads(DAPThreadRunState.STOPPED, false);
-        }
         Integer threadId = args.getThreadId();
-        return threadId != null ? withThread(threadId, DAPThreadRunState.STOPPED, false) : this;
+        String description = getStopDescription(args);
+        if (Boolean.TRUE.equals(args.getAllThreadsStopped())) {
+            var stopped = withAllThreads(DAPThreadRunState.STOPPED, false);
+            // Only the thread of the event stopped for the reason which it gives
+            return threadId != null && description != null ? stopped.withStoppedThread(threadId, description) : stopped;
+        }
+        return threadId != null ? withStoppedThread(threadId, description) : this;
     }
 
     /**
@@ -299,10 +331,21 @@ public final class DAPThreadRunStates {
                 .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
+    private @NotNull DAPThreadRunStates withStoppedThread(int threadId, @Nullable String description) {
+        return withThread(threadId, DAPThreadRunState.STOPPED, false, description);
+    }
+
     private @NotNull DAPThreadRunStates withThread(int threadId, @NotNull DAPThreadRunState state, boolean resumed) {
+        return withThread(threadId, state, resumed, null);
+    }
+
+    private @NotNull DAPThreadRunStates withThread(int threadId,
+                                                   @NotNull DAPThreadRunState state,
+                                                   boolean resumed,
+                                                   @Nullable String stopDescription) {
         int next = version + 1;
         Map<Integer, Entry> changed = new HashMap<>(threads);
-        changed.put(threadId, new Entry(state, next, resumed));
+        changed.put(threadId, new Entry(state, next, resumed, stopDescription));
         return new DAPThreadRunStates(next, allThreads, changed, refused);
     }
 
@@ -312,6 +355,6 @@ public final class DAPThreadRunStates {
         Map<Integer, Entry> exited = threads.entrySet().stream()
                 .filter(thread -> thread.getValue().state() == DAPThreadRunState.EXITED)
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
-        return new DAPThreadRunStates(next, new Entry(state, next, resumed), exited, refused);
+        return new DAPThreadRunStates(next, new Entry(state, next, resumed, null), exited, refused);
     }
 }
