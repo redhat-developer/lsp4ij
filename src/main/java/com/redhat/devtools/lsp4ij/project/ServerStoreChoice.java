@@ -43,8 +43,8 @@ import java.util.Set;
  * which shares it in {@code .lsp4ij} with everybody who uses the project. The project is offered only if it can share
  * servers ({@link ProjectServersLoader#getFolder}) and is trusted, as LSP4IJ starts no server of an untrusted project,
  * and its servers are loaded, which a project whose servers wait for the trust from LSP4IJ doesn't have yet, also once
- * the IDE trusts it in another way: a new server could take the id of one which waits. The dialog asks {@link #whyNotIn}
- * again as it validates its fields, and as it creates the server, as the trust may have changed meanwhile.
+ * the trusted locations of the IDE have it: a new server could take the id of one which waits. The dialog asks {@link
+ * #whyNotIn} again as it validates its fields, and as it creates the server, as the trust may have changed meanwhile.
  */
 @ApiStatus.Internal
 public final class ServerStoreChoice {
@@ -126,7 +126,7 @@ public final class ServerStoreChoice {
             return LanguageServerBundle.message("new.server.dialog.store.in.project.untrusted");
         }
         if (ProjectServersLoader.getInstance(project).isWaitingForTrust()) {
-            // Trusted in another way than from LSP4IJ, as the banner of the IDE, which loaded nothing
+            // Trusted in the trusted locations of the IDE, which tell no listener, so that nothing loaded
             return LanguageServerBundle.message("new.server.dialog.store.in.project.not.loaded");
         }
         return null;

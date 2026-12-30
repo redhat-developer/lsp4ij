@@ -23,6 +23,7 @@ import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder;
 import com.intellij.ide.trustedProjects.TrustedProjects;
+import com.intellij.ide.trustedProjects.TrustedProjectsListener;
 import com.intellij.lang.Language;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationDisplayType;
@@ -1965,7 +1966,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         waitForNotifications(3);
         var again = notifications.get(2);
         assertTrue(failed.isExpired());
-        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertFalse("its action loads them", again.isExpired());
         assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
         assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
                         LanguageServerBundle.message("language.server.project.not.trusted.settings")),
@@ -1996,7 +1997,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertTrue(notification.isExpired());
         waitForNotifications(2);
         var again = notifications.get(1);
-        assertFalse("its action is the only one which loads them", again.isExpired());
+        assertFalse("its action loads them", again.isExpired());
         assertEquals(LanguageServerBundle.message("language.server.project.not.trusted.lsp", 1), again.getContent());
 
         // Trust Project... again
@@ -2078,7 +2079,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(List.of(LanguageServerBundle.message("language.server.project.not.trusted.trust"),
                         LanguageServerBundle.message("language.server.project.not.trusted.settings")),
                 notification.getActions().stream().map(AnAction::getTemplateText).toList());
-        assertEquals("it stays until the user closes it, as its action is the only one which loads them",
+        assertEquals("it stays until the user closes it, as its action loads them",
                 NotificationDisplayType.STICKY_BALLOON, NotificationGroupManager.getInstance()
                         .getNotificationGroup(notification.getGroupId()).getDisplayType());
         LanguageServiceAccessor.getInstance(project);
@@ -2143,11 +2144,75 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         assertTrue(notification.isExpired());
         assertEquals("no dialog asks for the trust again", List.of(), performed);
         assertFalse(ProjectServersLoader.getInstance(project).isWaitingForTrust());
-        // The trust told again loads nothing again
-        var server = serverOf(project, serverId);
-        TrustedProjects.setProjectTrusted(project, true);
+        // The trust told again, as the action of the IDE does, loads nothing again
+        int generation = ProjectServersLoader.getInstance(project).getLoadGeneration();
+        tellTheTrust(project);
+        assertEquals(generation, ProjectServersLoader.getInstance(project).getLoadGeneration());
+    }
+
+    public void testTheTrustOfADirectoryOutsideOfTheProjectLoadsNothing() throws IOException {
+        Path dir = newProjectDir();
+        writeLanguageServer(dir, "server", UUID.randomUUID().toString(), "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+        var notification = waitForNotification("the servers which aren't loaded must be told");
+        int generation = ProjectServersLoader.getInstance(project).getLoadGeneration();
+
+        // As the IDE tells once the user trusts the directory of a build which is linked to the project
+        tellTheTrust(project);
+
+        assertEquals(generation, ProjectServersLoader.getInstance(project).getLoadGeneration());
+        assertFalse(notification.isExpired());
+        assertTrue(ProjectServersLoader.getInstance(project).isWaitingForTrust());
+    }
+
+    public void testAProjectTrustedAsItsLoadFoundItUntrustedLoadsItsServers() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        // Without its post-startup activities, which load its language servers
+        Project project = open(dir, false, false);
+        var loader = ProjectServersLoader.getInstance(project);
+        loader.setTestHook(step -> {
+            if (ProjectServersLoader.UNTRUSTED_STEP.equals(step)) {
+                TrustedProjects.setProjectTrusted(project, true);
+            }
+        });
+
+        ApplicationManager.getApplication().executeOnPooledThread(loader::load);
+
+        PlatformTestUtil.waitWithEventsDispatching("the servers must load, as the project is trusted",
+                () -> serverOf(project, serverId) != null, 30);
         assertEquals(LoadState.LOADED, waitLoaded(project));
-        assertSame(server, serverOf(project, serverId));
+        assertFalse(loader.isWaitingForTrust());
+    }
+
+    public void testAProjectOfTheTrustedLocationsLoadsItsServersTheNextTimeItOpens() throws IOException {
+        Path dir = newProjectDir();
+        String serverId = UUID.randomUUID().toString();
+        writeLanguageServer(dir, "server", serverId, "Shared server", "server");
+        TrustedProjects.setProjectTrusted(dir, false);
+        Project project = openAndListen(dir);
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+
+        // By its path, which names no project to the listeners, as the trusted locations tell none
+        TrustedProjects.setProjectTrusted(dir, true);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(LoadState.NOT_TRUSTED, waitLoaded(project));
+
+        close(project);
+        Project reopened = openAndListen(dir);
+
+        assertEquals(LoadState.LOADED, waitLoaded(reopened));
+        assertNotNull(serverOf(reopened, serverId));
+    }
+
+    private static void tellTheTrust(@NotNull Project project) {
+        ApplicationManager.getApplication().getMessageBus().syncPublisher(TrustedProjectsListener.TOPIC)
+                .onProjectTrusted(project);
     }
 
     public void testAProjectWithoutTheFolderTrustedAnotherWayLoadsTheFolderWhichAPullBrings() throws IOException {

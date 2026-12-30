@@ -102,9 +102,10 @@ import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_
  * trusted, nothing of {@code .lsp4ij} is read, registered or started, and a notification, which stays until the user
  * closes it, tells so once the project opens, with the trust dialog of the IDE, after which they load if the user
  * trusted the project; if that load fails, a notification which stays as well tells why, with an action which tries
- * again. A project trusted in another way, as in the trusted locations of the settings or in the banner of its editors,
- * loads them the next time it opens, or once the user clicks the action of that notification, which then loads them
- * without the dialog: LSP4IJ listens to no change of the trust, whose listener is experimental in IntelliJ 2025.3.
+ * again. A project trusted in the banner of its editors, or in another dialog of the IDE, loads them then too
+ * ({@link ProjectTrustListener}). One trusted in the trusted locations of the settings, which tell no listener, loads
+ * them the next time it opens, or once the user clicks the action of that notification, which then loads them without
+ * the dialog.
  * Those which loaded stay until the project closes, also if the user no longer trusts it.
  * <p>
  * A folder which can't be loaded, as one with a file which a merge left with its conflict markers, or one which needs a
@@ -180,6 +181,8 @@ public final class ProjectServersLoader implements Disposable {
     // The step of a load, for the hook of a test, after the path of a folder in .lsp4ij, as lsp/foo/unregister, before
     // its server is unregistered, as the folder is gone
     static final String UNREGISTER_STEP = "/unregister";
+    // The step of a load, for the hook of a test, which found the project untrusted, before the load is done
+    static final String UNTRUSTED_STEP = "untrusted";
 
     /**
      * What a load of the language servers and debug adapters of a project did.
@@ -236,9 +239,9 @@ public final class ProjectServersLoader implements Disposable {
     // paths in .lsp4ij, as lsp/foo; on the event dispatch thread
     private final Map<String, ToldDuplicate> toldDuplicates = new HashMap<>();
     // Runs at each step of a load which a test makes fail, or stops at: LOAD_STEP, or RELOAD_STEP, ABSENT_STEP,
-    // SUBMIT_STEP, SCAN_STEP, the path of a folder in .lsp4ij with READ_STEP, as lsp/foo/read, before it is read, that
-    // path, as lsp/foo, before it is registered or updated, that path with DUPLICATE_STEP, and that path with
-    // UNREGISTER_STEP
+    // SUBMIT_STEP, SCAN_STEP, UNTRUSTED_STEP, the path of a folder in .lsp4ij with READ_STEP, as lsp/foo/read, before
+    // it is read, that path, as lsp/foo, before it is registered or updated, that path with DUPLICATE_STEP, and that
+    // path with UNREGISTER_STEP
     private volatile @Nullable Consumer<String> testHook;
 
     public ProjectServersLoader(@NotNull Project project) {
@@ -340,8 +343,8 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Returns what the current load of the language servers and the debug adapters of the project did, once it is done:
-     * that of the project as it opened, until the user trusts the project from its notification, whose load is then the
-     * current one. A test waits for it, and so may a reader which needs them.
+     * that of the project as it opened, until the user trusts the project, whose load is then the current one. A
+     * test waits for it, and so may a reader which needs them.
      *
      * @return the current load, as a copy, which a caller can't complete: once the project is closed, or the load is
      * cancelled, it completes exceptionally, with a {@link CompletionException} whose cause is a
@@ -457,6 +460,7 @@ public final class ProjectServersLoader implements Disposable {
                     if (!TrustedProjects.isProjectTrusted(project)) {
                         LOGGER.info("The project '{}' isn't trusted: its {} isn't watched", project.getName(),
                                 FOLDER_NAME);
+                        runTestHook(UNTRUSTED_STEP);
                         complete(loadGeneration, LoadState.NOT_TRUSTED);
                         if (loadIfTrustedMeanwhile(loadGeneration, modality)) {
                             return;
@@ -497,11 +501,12 @@ public final class ProjectServersLoader implements Disposable {
 
     /**
      * Loads the language servers and the debug adapters of the project, or watches its {@code .lsp4ij} if it has none
-     * yet, once the user trusted it anywhere in the IDE, as in the banner of its editors
+     * yet, once the user trusted it in the IDE, as in the banner of its editors
      * ({@link ProjectTrustListener}), if the last load found it untrusted: in the background, from any thread.
      */
     void projectTrusted() {
-        if (askingTrust || project.isDisposed()) {
+        if (askingTrust || project.isDisposed() || !TrustedProjects.isProjectTrusted(project)) {
+            // The last one as a directory outside of the project is trusted, as that of a build which is linked to it
             return;
         }
         synchronized (lock) {
@@ -518,10 +523,14 @@ public final class ProjectServersLoader implements Disposable {
      * Loads the project if the user trusted it since the given load, which is done, found it untrusted: the listener of
      * the trust was told before the load was done, which it left alone.
      *
-     * @return true if it is trusted now.
+     * @return true if another load started, or starts now, which tells the user what is to tell.
      */
     private boolean loadIfTrustedMeanwhile(int loadGeneration, @NotNull ModalityState modality) {
-        if (!isCurrent(loadGeneration) || !TrustedProjects.isProjectTrusted(project)) {
+        if (!isCurrent(loadGeneration)) {
+            // As the listener was told once the load was done
+            return true;
+        }
+        if (!TrustedProjects.isProjectTrusted(project)) {
             return false;
         }
         loadTrusted(modality);
@@ -548,6 +557,11 @@ public final class ProjectServersLoader implements Disposable {
             }
             unwatched = false;
             loadGeneration = nextGeneration();
+        }
+        // Or the one which came meanwhile: one which comes later finds that the project no longer waits
+        var latest = loadNotification;
+        if (latest != null) {
+            latest.expire();
         }
         try {
             // The folders are refreshed in the VFS first, which a synchronous refresh does outside of a read action, and
@@ -1519,6 +1533,9 @@ public final class ProjectServersLoader implements Disposable {
             LOGGER.info("The project '{}' is no longer trusted: the servers of {} which it read aren't registered",
                     project.getName(), FOLDER_NAME);
             complete(loadGeneration, LoadState.NOT_TRUSTED);
+            if (loadIfTrustedMeanwhile(loadGeneration, ModalityState.nonModal())) {
+                return;
+            }
             Path folder = afterTrust ? getFolder(project) : null;
             if (folder != null) {
                 // A load which the user started from a notification expired it: it is told again, as nothing else
@@ -1769,8 +1786,8 @@ public final class ProjectServersLoader implements Disposable {
      * the project isn't trusted, if it has any, or may have, as a folder {@code lsp} or {@code dap} whose files can't be
      * listed, which is told without a count, with the trust dialog of the IDE: once per open, and again for a load
      * which the user started from a notification, which expired it, and which found the project untrusted, as before
-     * or after it read the folders. It stays until the user closes it, as its action is the only one which loads them
-     * before the project opens again.
+     * or after it read the folders. It stays until the user closes it, as nothing else in LSP4IJ
+     * loads them outside of its settings.
      *
      * @param again true to tell it again, for a load which the user started from a notification.
      */
@@ -1818,6 +1835,10 @@ public final class ProjectServersLoader implements Disposable {
                 LanguageServerBundle.message("language.server.project.not.trusted.settings"),
                 () -> showSettings(hasLanguageServers)));
         notifyLoad(notification);
+        if (!isWaitingForTrust()) {
+            // Trusted while its folders were counted
+            notification.expire();
+        }
     }
 
     /**
