@@ -11,6 +11,7 @@
 package com.redhat.devtools.lsp4ij.dap.client;
 
 import com.intellij.openapi.util.NlsContexts;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.xdebugger.frame.XExecutionStack;
 import com.intellij.xdebugger.frame.XStackFrame;
@@ -43,9 +44,14 @@ public class DAPExecutionStack extends XExecutionStack {
      */
     static final int PAGE_SIZE = 20;
 
+    private static final int STOP_DESCRIPTION_MAX_LENGTH = 150;
+
     private final @NotNull DAPClient client;
     private final @NotNull DAPSuspendContext suspendContext;
     private final int threadId;
+    // This stack without why its thread stopped, for once the thread left the stop, as the name of a stack is final, or
+    // null if the name of this stack doesn't say why
+    private final @Nullable DAPExecutionStack withoutStopDescription;
     // The first frames of this stack, or null if none are loaded
     private @Nullable List<DAPStackFrame> stackFrames;
     // Whether the frames are all the frames of the stack, rather than its first pages
@@ -62,7 +68,8 @@ public class DAPExecutionStack extends XExecutionStack {
                              @NotNull DAPSuspendContext suspendContext,
                              @NotNull Thread thread,
                              @Nullable StackFrame[] stackFrames) {
-        this(client, suspendContext, thread, stackFrames != null ? new StackFramesPage(stackFrames, true) : null);
+        this(client, suspendContext, thread, stackFrames != null ? new StackFramesPage(stackFrames, true) : null,
+                null);
     }
 
     /**
@@ -71,17 +78,38 @@ public class DAPExecutionStack extends XExecutionStack {
      * @param thread         the DAP thread.
      * @param stackFrames    the first frames of the thread, or null if none are known, as for a thread which didn't
      *                       stop, or when the debug adapter failed to give them: they are then loaded when shown.
+     * @param stopDescription why the thread stopped, as the debug adapter says, which the Frames view shows after its
+     *                        name, or null (#2978).
      */
     DAPExecutionStack(@NotNull DAPClient client,
                       @NotNull DAPSuspendContext suspendContext,
                       @NotNull Thread thread,
-                      @Nullable StackFramesPage stackFrames) {
-        super(getThreadName(thread));
+                      @Nullable StackFramesPage stackFrames,
+                      @Nullable String stopDescription) {
+        super(getDisplayName(thread, stopDescription));
         this.threadId = thread.getId();
         this.client = client;
         this.suspendContext = suspendContext;
+        this.withoutStopDescription = stopDescription != null ?
+                new DAPExecutionStack(client, suspendContext, thread, null, null) : null;
         this.stackFrames = stackFrames != null ? toDAPStackFrames(stackFrames.frames()) : null;
         this.allFramesLoaded = stackFrames != null && stackFrames.last();
+    }
+
+    /**
+     * Returns the stack which the Frames view shows for the thread: this one, or one with only the name of the thread
+     * once the thread left the stop, as when it continued alone. Neither has frames to show then.
+     */
+    @NotNull DAPExecutionStack getShownStack() {
+        return withoutStopDescription != null && getLeftStopMessage() != null ? withoutStopDescription : this;
+    }
+
+    private static @NlsContexts.ListItem String getDisplayName(@NotNull Thread thread,
+                                                               @Nullable String stopDescription) {
+        String name = getThreadName(thread);
+        // Shortened, as the list of the threads is as wide as its longest name. The Threads tab shows all of it
+        return stopDescription == null ? name : DAPBundle.message("dap.frames.thread.stopped", name,
+                StringUtil.shortenTextWithEllipsis(stopDescription, STOP_DESCRIPTION_MAX_LENGTH, 0));
     }
 
     private static @NlsContexts.ListItem String getThreadName(@NotNull Thread thread) {

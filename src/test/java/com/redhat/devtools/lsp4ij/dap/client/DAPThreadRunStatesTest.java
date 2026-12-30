@@ -26,6 +26,7 @@ import static com.redhat.devtools.lsp4ij.dap.client.DAPThreadRunState.RUNNING;
 import static com.redhat.devtools.lsp4ij.dap.client.DAPThreadRunState.STOPPED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,56 @@ public class DAPThreadRunStatesTest {
 
         // Also the threads which the debug adapter hasn't reported yet
         assertStates(states, STOPPED, STOPPED, STOPPED);
+    }
+
+    @Test
+    void theDescriptionOfAStopIsThatOfItsThreadUntilItRuns() {
+        var args = stopped(MAIN, true);
+        args.setDescription("The condition cannot\n be evaluated ");
+        args.setText("not shown");
+        var stop = DAPThreadRunStates.INITIAL.stopped(args);
+
+        assertStates(stop, STOPPED, STOPPED, STOPPED);
+        assertEquals("The condition cannot be evaluated", stop.getStopDescription(MAIN));
+        assertNull(stop.getStopDescription(WORKER));
+        var resumed = stop.resumed(MAIN, false);
+        assertNull(resumed.getStopDescription(MAIN));
+        assertEquals("The condition cannot be evaluated",
+                resumed.resumeRefused(stop, resumed).getStopDescription(MAIN), "Still stopped there");
+        assertNull(stop.stopped(stopped(MAIN, true)).getStopDescription(MAIN), "The next stop has none");
+    }
+
+    @Test
+    void aStopWithADescriptionLeavesAThreadWhichExitedAsItIs() {
+        var exited = new ThreadEventArguments();
+        exited.setThreadId(MAIN);
+        exited.setReason(ThreadEventArgumentsReason.EXITED);
+        var args = stopped(MAIN, true);
+        args.setDescription("Paused");
+
+        assertStates(DAPThreadRunStates.INITIAL.thread(exited).stopped(args), EXITED, STOPPED, STOPPED);
+    }
+
+    @Test
+    void eachThreadKeepsTheDescriptionOfItsOwnStop() {
+        var main = stopped(MAIN, null);
+        main.setDescription("Paused at A");
+        var worker = stopped(WORKER, null);
+        worker.setDescription("Paused at B");
+
+        var states = DAPThreadRunStates.INITIAL.stopped(main).stopped(worker);
+
+        assertEquals("Paused at A", states.getStopDescription(MAIN));
+        assertEquals("Paused at B", states.getStopDescription(WORKER));
+    }
+
+    @Test
+    void theTextOfAStopStandsInForItsDescription() {
+        var args = stopped(MAIN, null);
+        args.setDescription(" ");
+        args.setText("Paused by the user");
+
+        assertEquals("Paused by the user", DAPThreadRunStates.INITIAL.stopped(args).getStopDescription(MAIN));
     }
 
     @Test

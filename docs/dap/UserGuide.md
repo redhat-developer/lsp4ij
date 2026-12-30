@@ -1090,7 +1090,10 @@ Each row of the `Threads` tab shows whether its thread is `running`, `stopped` o
 server's [stopped](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Stopped),
 [continued](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Continued) and
 [thread](https://microsoft.github.io/debug-adapter-protocol//specification.html#Events_Thread) events and the
-session's resumes and steps say. When the DAP server stops a thread without `allThreadsStopped`, the other threads
+session's resumes and steps say. When the DAP server says why a thread stopped, in the `description` of its `stopped`
+event, or in its `text`, the row shows it, as in `main [stopped: The condition cannot be evaluated]`, and the `Frames`
+view shows it after the name of the thread, whatever the reason of the stop (since LSP4IJ 0.31.3). When the DAP server
+stops a thread without `allThreadsStopped`, the other threads
 stay as they were, running until it says otherwise, as in VS Code. When a thread other than the one where the session
 is suspended continues alone (`allThreadsContinued: false`), the session stays suspended, and the `Frames` view shows
 `Frames not available: the thread is running` for that thread instead of the frames of its stop, or

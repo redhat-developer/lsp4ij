@@ -130,7 +130,8 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
             DAPThreadRunStates states = client != null ? client.getThreadRunStates() : DAPThreadRunStates.INITIAL;
             List<ThreadInfo> rows = new ArrayList<>();
             for (Thread thread : newThreads) {
-                rows.add(new ThreadInfo(thread.getId(), thread.getName(), states.getState(thread.getId())));
+                rows.add(new ThreadInfo(thread.getId(), thread.getName(), states.getState(thread.getId()),
+                        states.getStopDescription(thread.getId())));
             }
             this.client = client;
             model.setItems(rows);
@@ -194,8 +195,9 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
         for (int row = 0; row < rows.size(); row++) {
             ThreadInfo info = rows.get(row);
             DAPThreadRunState state = states.getState(info.getId());
-            if (state != info.getState()) {
-                model.setItem(row, info.withState(state));
+            String stopDescription = states.getStopDescription(info.getId());
+            if (state != info.getState() || !Objects.equals(stopDescription, info.getStopDescription())) {
+                model.setItem(row, info.withState(state, stopDescription));
             }
         }
     }
@@ -232,11 +234,14 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
         private final int id;
         private final String name;
         private final @NotNull DAPThreadRunState state;
+        // Why the thread is stopped, as the debug adapter says, or null
+        private final @Nullable String stopDescription;
 
-        public ThreadInfo(int id, String name, @NotNull DAPThreadRunState state) {
+        public ThreadInfo(int id, String name, @NotNull DAPThreadRunState state, @Nullable String stopDescription) {
             this.id = id;
             this.name = name;
             this.state = state;
+            this.stopDescription = stopDescription;
         }
 
         public int getId() { return id; }
@@ -245,7 +250,11 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
 
         public @NotNull DAPThreadRunState getState() { return state; }
 
-        public @NotNull ThreadInfo withState(@NotNull DAPThreadRunState state) { return new ThreadInfo(id, name, state); }
+        public @Nullable String getStopDescription() { return stopDescription; }
+
+        public @NotNull ThreadInfo withState(@NotNull DAPThreadRunState state, @Nullable String stopDescription) {
+            return new ThreadInfo(id, name, state, stopDescription);
+        }
 
         @Override
         public boolean equals(Object obj) {
@@ -276,7 +285,10 @@ public class ThreadsPanel extends BorderLayoutPanel implements Disposable, UiDat
                 protected void customizeCellRenderer(@NotNull JTable table, Object value, boolean selected, boolean hasFocus, int row, int column) {
                     if (value instanceof ThreadInfo thread) {
                         append(thread.getName(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
-                        append(" [" + getRunStateText(thread.getState()) + "]", SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                        String stopDescription = thread.getStopDescription();
+                        append(" [" + getRunStateText(thread.getState())
+                                + (stopDescription != null ? ": " + stopDescription : "") + "]",
+                                SimpleTextAttributes.GRAYED_ATTRIBUTES);
                         setIcon(getRunStateIcon(thread.getState()));
                     }
                 }
