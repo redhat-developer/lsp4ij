@@ -22,7 +22,6 @@ import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.text.HtmlChunk;
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -50,6 +49,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+
+import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
 
 /**
  * Checks that a runtime which the server needs runs, as {@code node --version} for a server that {@code node} runs
@@ -170,8 +171,8 @@ public class CheckRuntimeTask extends InstallerTask {
             // Not a runtime which doesn't run: the installer has to be fixed
             String installerName = getServerInstallerDeclaration().getName();
             fail(context, "The installer of " + installerName + " has an error",
-                    "<p>Its check <i>" + StringUtil.escapeXmlEntities(getName() != null ? getName() : "checkRuntime")
-                            + "</i> can't run: " + StringUtil.escapeXmlEntities(error) + ".</p>", List.of(), true);
+                    "<p>Its check <i>" + escapeXmlEntities(getName() != null ? getName() : "checkRuntime")
+                            + "</i> can't run: " + escapeXmlEntities(error) + ".</p>", List.of(), true);
             return false;
         }
         var outcome = exec.runWithoutLock(context);
@@ -270,7 +271,7 @@ public class CheckRuntimeTask extends InstallerTask {
                              boolean installerError) {
         context.printError(title + ": " + ShowMessageTask.toPlainText(content));
         // The name of the runtime, or of the installer, comes from the installer, which the user can write
-        String htmlTitle = StringUtil.escapeXmlEntities(title);
+        String htmlTitle = escapeXmlEntities(title);
         if (context.getAction() == InstallerContext.InstallerAction.START) {
             var failure = new InstallerContext.StartFailure(htmlTitle, content, actions);
             if (installerError) {
@@ -315,26 +316,27 @@ public class CheckRuntimeTask extends InstallerTask {
                                boolean beforeStart,
                                @NotNull ExecTask.Outcome outcome,
                                @Nullable VersionFix fix) {
-        String serverName = StringUtil.escapeXmlEntities(getServerInstallerDeclaration().getName());
-        String runtimeText = StringUtil.escapeXmlEntities(runtimeName);
-        String programText = StringUtil.escapeXmlEntities(program);
-        var message = new StringBuilder("<p><code>").append(StringUtil.escapeXmlEntities(commandText)).append("</code> failed");
+        String serverName = escapeXmlEntities(getServerInstallerDeclaration().getName());
+        String runtimeText = escapeXmlEntities(runtimeName);
+        String programText = escapeXmlEntities(program);
+        var message = new StringBuilder("<p><code>").append(escapeXmlEntities(commandText)).append("</code> failed");
         if (directory != null) {
-            message.append(" in <code>").append(StringUtil.escapeXmlEntities(directory.toString())).append("</code>, ")
+            message.append(" in <code>").append(escapeXmlEntities(directory.toString())).append("</code>, ")
                     .append(beforeStart ? "where <code>" + serverName + "</code> starts" : "where the installer runs it");
         }
         if (outcome.reason() != null) {
-            message.append(": it ").append(StringUtil.escapeXmlEntities(outcome.reason()));
+            message.append(": it ").append(escapeXmlEntities(outcome.reason()));
         }
         message.append(".</p>");
         if (outcome.output() != null) {
             // What the command said, as the version which a shim of a version manager doesn't have
             message.append("<p>It printed:<br><code>")
-                    .append(StringUtil.escapeXmlEntities(outcome.output()).replace("\n", "<br>"))
+                    .append(escapeXmlEntities(outcome.output()).replace("\n", "<br>"))
                     .append("</code></p>");
         }
         message.append("<p><code>").append(serverName).append("</code> needs ")
-                .append(url != null ? "<a href=\"" + StringUtil.escapeXmlEntities(url) + "\">" + runtimeText + "</a>" : runtimeText)
+                .append(url != null ? "<a href=\"" + escapeXmlEntities(url) + "\">" + runtimeText + "</a>"
+                        : runtimeText)
                 .append(". Install it, and make sure that <code>").append(programText).append("</code> is in your PATH. ")
                 .append("With a version manager such as <a href=\"").append(RuntimeVersionManager.MISE.getUrl())
                 .append("\">mise</a> or <a href=\"").append(RuntimeVersionManager.ASDF.getUrl())
@@ -344,9 +346,9 @@ public class CheckRuntimeTask extends InstallerTask {
         if (fix != null) {
             message.append("<p><code>").append(programText).append("</code> is a shim of ")
                     .append(fix.manager().getId()).append(", which has ").append(runtimeText).append(" ")
-                    .append(StringUtil.escapeXmlEntities(fix.version())).append(": <i>")
-                    .append(StringUtil.escapeXmlEntities(getSetVersionText(runtimeName, fix)))
-                    .append("</i> runs <code>").append(StringUtil.escapeXmlEntities(fix.commandText()))
+                    .append(escapeXmlEntities(fix.version())).append(": <i>")
+                    .append(escapeXmlEntities(getSetVersionText(runtimeName, fix)))
+                    .append("</i> runs <code>").append(escapeXmlEntities(fix.commandText()))
                     .append("</code> in the directory of the project, which records the version there.</p>");
         }
         return message.toString();
@@ -600,7 +602,7 @@ public class CheckRuntimeTask extends InstallerTask {
      */
     private static void notifyUnsure(@NotNull VersionFix fix, @NotNull String runtimeName, @NotNull Project project) {
         Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.version.unsure.title",
+                escapeXmlEntities(LanguageServerBundle.message("server.installer.version.unsure.title",
                         runtimeName, fix.version())),
                 LanguageServerBundle.messageHtmlBody("server.installer.version.unsure.content", fix.commandText(),
                         fix.manager().getId(), runtimeName),
@@ -683,22 +685,22 @@ public class CheckRuntimeTask extends InstallerTask {
                               @NotNull Supplier<@Nullable Runnable> whenSet,
                               @NotNull Project project) {
         var output = RuntimeVersionManager.run(fix.command(), fix.projectDir(), fix.environment());
-        String commandText = "<code>" + StringUtil.escapeXmlEntities(fix.commandText()) + "</code>";
+        String commandText = "<code>" + escapeXmlEntities(fix.commandText()) + "</code>";
         boolean set = output != null && output.getExitCode() == 0 && !output.isTimeout();
         Runnable startAgain = set ? whenSet.get() : null;
         Notification notification;
         if (set) {
             notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                    StringUtil.escapeXmlEntities(runtimeName + " " + fix.version() + " is set for the project"),
+                    escapeXmlEntities(runtimeName + " " + fix.version() + " is set for the project"),
                     commandText + " ran in the directory of the project." + (startAgain != null ? "" :
                             " Start the server again, as with a new debug session."),
                     NotificationType.INFORMATION);
         } else {
             String error = output == null ? "it couldn't run" : output.isTimeout() ? "it didn't end in time"
                     : "it exited with " + output.getExitCode() + (output.getStderr().isBlank() ? "" :
-                    ":<br>" + StringUtil.escapeXmlEntities(output.getStderr().strip()).replace("\n", "<br>"));
+                    ":<br>" + escapeXmlEntities(output.getStderr().strip()).replace("\n", "<br>"));
             notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                    StringUtil.escapeXmlEntities(runtimeName + " " + fix.version() + " isn't set for the project"),
+                    escapeXmlEntities(runtimeName + " " + fix.version() + " isn't set for the project"),
                     commandText + " failed in the directory of the project: " + error,
                     NotificationType.ERROR);
         }
