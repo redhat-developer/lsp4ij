@@ -101,7 +101,7 @@ public abstract class LSPFoldingRangeFixtureTestCase extends LSPCodeInsightFixtu
         awaitLanguageServers(file);
         // The folding gives no range while the IDE indexes, which a slow machine may still do once the language server
         // has started, nor before the folding ranges of the language server are there
-        waitUntilIndexingEnds(file.getProject());
+        waitUntilEditorsAreRefreshed(file.getProject());
         var foldingRanges = LSPFileSupport.getSupport(file)
                 .getFoldingRangeSupport()
                 .getFoldingRanges(new FoldingRangeRequestParams(new TextDocumentIdentifier()));

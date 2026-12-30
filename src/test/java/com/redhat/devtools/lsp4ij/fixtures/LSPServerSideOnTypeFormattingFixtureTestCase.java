@@ -115,6 +115,7 @@ public abstract class LSPServerSideOnTypeFormattingFixtureTestCase extends LSPCo
             languageServer.getServerWrapper().incrementModificationCount();
         }
 
+        waitUntilEditorsAreRefreshed(project);
         EditorTestUtil.buildInitialFoldingsInBackground(editor);
 
         // Derive the offset and character that should be typed

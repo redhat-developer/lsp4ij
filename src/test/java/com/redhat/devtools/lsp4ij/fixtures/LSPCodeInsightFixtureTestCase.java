@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.fixtures;
 
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl;
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.DumbModeTestUtils;
@@ -177,6 +178,31 @@ public abstract class LSPCodeInsightFixtureTestCase extends UsefulTestCase {
         IndexingTestUtil.waitUntilIndexesAreReady(project);
         dispatchEventsUntil("the IDE must stop indexing", () -> !ProjectIndexingManager.isIndexingAll(),
                 INDEXING_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Waits until the IDE indexes no project, as {@link #waitUntilIndexingEnds(Project)} does, and until the refresh of
+     * the editors which follows is done. A test calls it once its file is open and its language server has started, and
+     * before it builds the foldings of the file or types: IntelliJ can index again after the set up of the test. LSP4IJ
+     * formats nothing on typing meanwhile, and the refresh cancels the requests which it finds running, such as that of
+     * the folding ranges.
+     *
+     * @param project the project of the test.
+     */
+    protected static void waitUntilEditorsAreRefreshed(@NotNull Project project) {
+        do {
+            waitUntilIndexingEnds(project);
+            dispatchEventsUntil("the refresh of the editors after the indexing must end",
+                    () -> isRefreshedAfterIndexing(project), SERVER_START_TIMEOUT_SECONDS);
+            // The refresh of an editor is a read action in the background
+            EdtTestUtil.runInEdtAndWait(NonBlockingReadActionImpl::waitForAsyncTaskCompletion);
+            // The IDE can index once more meanwhile
+        } while (!isRefreshedAfterIndexing(project));
+    }
+
+    private static boolean isRefreshedAfterIndexing(@NotNull Project project) {
+        return !ProjectIndexingManager.isIndexingAll()
+                && ProjectIndexingManager.getInstance(project).getLastRefresh().isDone();
     }
 
     /**
