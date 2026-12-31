@@ -70,6 +70,10 @@ same version of LSP4J. The error is for example (shortened):
 java.lang.LinkageError: loader constraint violation: loader com.intellij.ide.plugins.cl.PluginClassLoader wants to load class org.eclipse.lsp4j.Diagnostic. A different class with the same name was previously loaded by com.intellij.util.lang.PathClassLoader.
 ```
 
+The error doesn't always come at once. A plugin which only starts its server, or only passes LSP4J objects on, can work
+with this setup. It can then fail after a small change, once its code calls a method of an LSP4J object, or uses the same
+LSP4J class for both clients.
+
 A content module has its own class loader, which gets LSP4J only from the client that the module depends on.
 
 #### The layout of the plugin
