@@ -920,7 +920,8 @@ public class BundledTemplateCommandsTest {
      * The dot files that the templates map, which are file names: a pattern without {@code *} or {@code ?} is the exact
      * name of a file for IntelliJ's {@code FileNameMatcherFactoryImpl.createMatcher}.
      */
-    private static final Set<String> DOT_FILES = Set.of(".eslintignore", ".eslintrc.json", ".envrc", ".hushlogin");
+    private static final Set<String> DOT_FILES = Set.of(".eslintignore", ".eslintrc.json", ".envrc", ".hushlogin",
+            ".Rprofile");
 
     /**
      * A value of an installer for a CPU, as {@code "mac": {"x86_64": ..., "arm64": ...}}, is one that LSP4IJ picks on
