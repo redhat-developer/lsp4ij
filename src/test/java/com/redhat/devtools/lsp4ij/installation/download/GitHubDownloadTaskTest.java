@@ -205,7 +205,7 @@ public class GitHubDownloadTaskTest {
         var notification = install(createTask(Map.of(), null), context);
 
         assertEquals(NotificationType.ERROR, notification.getType());
-        assertEquals("Installation of <code>test</code> failed.", notification.getTitle());
+        assertEquals("Installation of test failed.", notification.getTitle());
         assertEquals("<p>" + HTML_RATE_LIMIT + "</p>", notification.getContent());
         assertTrue(context.errors().stream().anyMatch(error -> error.contains(RATE_LIMIT)),
                 "the console must show the rate limit as before: " + context.output());
@@ -221,7 +221,7 @@ public class GitHubDownloadTaskTest {
         // Installed, with a warning rather than only a line of the output, since the fixed version of the 'url' may be
         // much older than the latest release (#1961)
         assertEquals(NotificationType.WARNING, notification.getType());
-        assertEquals("Installation of <code>test</code> completed successfully.", notification.getTitle());
+        assertEquals("Installation of test completed successfully.", notification.getTitle());
         String content = notification.getContent();
         assertTrue(content.contains("Server has been downloaded correctly in '"), content);
         assertTrue(content.contains("The latest release could not be found"), content);
@@ -473,7 +473,7 @@ public class GitHubDownloadTaskTest {
         var notification = install(createTask(Map.of(), null), new RecordingContext());
 
         assertEquals(NotificationType.ERROR, notification.getType());
-        assertEquals("Installation of <code>test</code> failed.", notification.getTitle());
+        assertEquals("Installation of test failed.", notification.getTitle());
         String content = notification.getContent();
         assertFalse(content.contains("<a "), content);
         assertTrue(content.contains("<p>You must define a valid url\nor github.asset\nin your <code>installer.json</code>"),

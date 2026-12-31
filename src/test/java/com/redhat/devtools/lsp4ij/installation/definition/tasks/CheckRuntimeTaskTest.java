@@ -419,7 +419,7 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
 
         var failure = context.getStartFailure();
         assertNotNull(failure);
-        assertEquals("<code>" + SERVER + "</code> can't start", failure.title());
+        assertEquals(SERVER + " can't start", failure.getPlainTitle());
         assertTrue(failure.content(), failure.content().contains("<i>Check the tool</i>"));
         assertNoNotification();
     }

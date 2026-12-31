@@ -14,6 +14,7 @@ import com.intellij.execution.ui.ConsoleViewContentType;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.NaturalComparator;
 import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
@@ -84,8 +85,8 @@ public class FileExistsTask extends InstallerTask {
                 // The start says so, as for a checkRuntime, and not what the showMessage of an onFail says, as that the
                 // server isn't installed
                 context.setInstallerError(new InstallerContext.StartFailure(
-                        StringUtil.escapeXmlEntities("The installer of " + getServerInstallerDeclaration().getName()
-                                + " has an error"),
+                        StringUtil.escapeXmlEntities(LanguageServerBundle.message("server.installer.error.title",
+                                getServerInstallerDeclaration().getNameWithKind())),
                         "<p>Its check <i>" + StringUtil.escapeXmlEntities(getName() != null ? getName() : "fileExists")
                                 + "</i> can't run: its " + StringUtil.escapeXmlEntities(error) + ".</p>",
                         List.of()));

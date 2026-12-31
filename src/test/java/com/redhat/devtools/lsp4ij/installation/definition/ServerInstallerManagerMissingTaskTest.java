@@ -15,7 +15,9 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor.ServerKind;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -58,7 +60,7 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
 
         assertSize(1, notifications);
         assertEquals(NotificationType.WARNING, notifications.get(0).getType());
-        assertEquals("Nothing to install for <code>my-server</code>.", notifications.get(0).getTitle());
+        assertEquals("Nothing to install for my-server.", notifications.get(0).getTitle());
         assertEquals("The installer has no <code>run</code>.", notifications.get(0).getContent());
     }
 
@@ -67,7 +69,7 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
 
         assertSize(1, notifications);
         assertEquals(NotificationType.WARNING, notifications.get(0).getType());
-        assertEquals("Nothing to install for <code>my-server</code>.", notifications.get(0).getTitle());
+        assertEquals("Nothing to install for my-server.", notifications.get(0).getTitle());
     }
 
     public void testCheckInstallationOfAnInstallerWithoutCheckSaysThereIsNothingToCheck() {
@@ -75,7 +77,7 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
 
         assertSize(1, notifications);
         assertEquals(NotificationType.WARNING, notifications.get(0).getType());
-        assertEquals("Nothing to check for <code>my-server</code>.", notifications.get(0).getTitle());
+        assertEquals("Nothing to check for my-server.", notifications.get(0).getTitle());
         assertEquals("The installer has no <code>check</code>.", notifications.get(0).getContent());
     }
 
@@ -83,9 +85,9 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
         Path server = Files.createFile(createTempDirectory().resolve("server"));
 
         assertNotification(install(withTask("check", server), CHECK), NotificationType.INFORMATION,
-                "<code>my-server</code> is installed.");
+                "my-server is installed.");
         assertNotification(install(WITH_CHECK_ONLY, CHECK), NotificationType.ERROR,
-                "The check of <code>my-server</code> failed.");
+                "The check of my-server failed.");
     }
 
     public void testRunInstallationSaysHowTheInstallationEnded() throws Exception {
@@ -93,10 +95,62 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
 
         for (var action : List.of(RUN, CHECK_AND_RUN)) {
             assertNotification(install(withTask("run", server), action), NotificationType.INFORMATION,
-                    "Installation of <code>my-server</code> completed successfully.");
+                    "Installation of my-server completed successfully.");
             assertNotification(install(WITH_RUN_ONLY, action), NotificationType.ERROR,
-                    "Installation of <code>my-server</code> failed.");
+                    "Installation of my-server failed.");
         }
+    }
+
+    public void testTheTitlesSayTheKindOfTheServer() throws Exception {
+        Path server = Files.createFile(createTempDirectory().resolve("server"));
+
+        assertNotification(install(withTask("run", server), ServerKind.LANGUAGE_SERVER, RUN),
+                NotificationType.INFORMATION, "Installation of my-server (language server) completed successfully.");
+        assertNotification(install(WITH_RUN_ONLY, ServerKind.DEBUG_ADAPTER, RUN),
+                NotificationType.ERROR, "Installation of my-server (debug adapter) failed.");
+        assertNotification(install(withTask("check", server), ServerKind.DEBUG_ADAPTER, CHECK),
+                NotificationType.INFORMATION, "my-server (debug adapter) is installed.");
+        assertNotification(install(WITH_CHECK_ONLY, ServerKind.LANGUAGE_SERVER, CHECK),
+                NotificationType.ERROR, "The check of my-server (language server) failed.");
+        assertNotification(install(WITH_CHECK_ONLY, ServerKind.DEBUG_ADAPTER, RUN),
+                NotificationType.WARNING, "Nothing to install for my-server (debug adapter).");
+        assertNotification(install(WITH_RUN_ONLY, ServerKind.LANGUAGE_SERVER, CHECK),
+                NotificationType.WARNING, "Nothing to check for my-server (language server).");
+    }
+
+    public void testTheTitleOfAnInstallerWhichNeedsANewerLsp4ijSaysTheKindOfTheServer() {
+        assertNotification(install("""
+                {"name": "my-server", "minLsp4ijVersion": "999.0.0", "run": {"fileExists": {"file": "server"}}}
+                """, ServerKind.DEBUG_ADAPTER, RUN),
+                NotificationType.ERROR, "my-server (debug adapter) needs a newer LSP4IJ.");
+    }
+
+    public void testTheTitlesOfAStartSayTheKindOfTheServer() {
+        assertEquals("my-server (debug adapter) can't start",
+                startFailure("{\"name\": \"my-server\", \"start\": " + TASK + "}", ServerKind.DEBUG_ADAPTER));
+        assertEquals("The installer of my-server (language server) has an error", startFailure("""
+                {"name": "my-server", "start": {"checkRuntime": {
+                    "runtime": "Java", "command": ["java"], "workingDir": "${unknown.property}"}}}
+                """, ServerKind.LANGUAGE_SERVER));
+        assertEquals("The installer of my-server (debug adapter) has an error", startFailure("""
+                {"name": "my-server", "start": {"fileExists": {"file": "${unknown.property}/server"}}}
+                """, ServerKind.DEBUG_ADAPTER));
+    }
+
+    private @NotNull String startFailure(@NotNull String json, @NotNull ServerKind kind) {
+        var manager = ServerInstallerManager.getInstance();
+        var context = new InstallerContext(getProject(), InstallerContext.InstallerAction.START);
+
+        assertFalse(manager.start(manager.loadInstaller(json, kind), "server", null, context));
+
+        var failure = context.getStartFailure();
+        assertNotNull(failure);
+        return failure.getPlainTitle();
+    }
+
+    public void testTheNameInATitleIsText() {
+        assertNotification(install("{\"name\": \"<b>A & B</b>\"}", RUN), NotificationType.WARNING,
+                "Nothing to install for &lt;b&gt;A &amp; B&lt;/b&gt;.");
     }
 
     private static void assertNotification(@NotNull List<Notification> notifications,
@@ -128,6 +182,12 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
      * Installs as a link of the Installer tab does, and returns the notifications it gives at once.
      */
     private @NotNull List<Notification> install(@NotNull String json, @NotNull InstallerContext.InstallerAction action) {
+        return install(json, null, action);
+    }
+
+    private @NotNull List<Notification> install(@NotNull String json,
+                                                @Nullable ServerKind kind,
+                                                @NotNull InstallerContext.InstallerAction action) {
         List<Notification> notifications = new CopyOnWriteArrayList<>();
         getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, new Notifications() {
             @Override
@@ -135,7 +195,7 @@ public class ServerInstallerManagerMissingTaskTest extends BasePlatformTestCase 
                 notifications.add(notification);
             }
         });
-        ServerInstallerManager.getInstance().install(json, new InstallerContext(getProject(), action));
+        ServerInstallerManager.getInstance().install(json, kind, new InstallerContext(getProject(), action));
         return List.copyOf(notifications);
     }
 }

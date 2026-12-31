@@ -127,7 +127,7 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
         var notification = installUserDefined("Failing debug adapter", exec("Check", "exit:1"),
                 exec("Install", "installation-failed", "exit:2"));
 
-        assertEquals("Installation of <code>Failing debug adapter</code> failed.", notification.getTitle());
+        assertEquals("Installation of Failing debug adapter failed.", notification.getTitle());
         List<String> actions = notification.getActions().stream().map(AnAction::getTemplateText).toList();
         List<String> expected = ShowLogAction.isSupported()
                 ? List.of("Show Installer Tab", ShowLogAction.notificationAction().getTemplateText())
@@ -140,7 +140,7 @@ public class DAPInstallerOutputTest extends HeavyPlatformTestCase {
         var notification = installUserDefined("Installed debug adapter", exec("Check", "exit:1"),
                 exec("Install", "installed"));
 
-        assertEquals("Installation of <code>Installed debug adapter</code> completed successfully.",
+        assertEquals("Installation of Installed debug adapter completed successfully.",
                 notification.getTitle());
         assertEmpty(notification.getActions());
     }
