@@ -61,6 +61,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("eo-lsp-server", "Node.js"),
             Map.entry("stylelint-lsp", "Node.js"),
             Map.entry("svelte-language-server", "Node.js"),
+            Map.entry("tailwindcss-language-server", "Node.js"),
             Map.entry("typescript-language-server", "Node.js"),
             Map.entry("vue-js-language-server", "Node.js"),
             Map.entry("camel-lsp-server", "Java"),

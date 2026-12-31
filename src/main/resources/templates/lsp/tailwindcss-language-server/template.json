@@ -1,0 +1,248 @@
+{
+  "id": "tailwindcss-language-server",
+  "name": "Tailwind CSS Language Server",
+  "language": "Tailwind CSS",
+  "description": "The classes and the CSS of Tailwind CSS, in HTML, CSS, JavaScript, TypeScript and template files",
+  "lastChanged": "0.31.3",
+  "promotable": false,
+  "programArgs": {
+    "windows": "tailwindcss-language-server.cmd --stdio",
+    "default": "tailwindcss-language-server --stdio"
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "HTML",
+        "patterns": [
+          "*.html",
+          "*.htm"
+        ]
+      },
+      "languageId": "html"
+    },
+    {
+      "fileType": {
+        "name": "CSS",
+        "patterns": [
+          "*.css"
+        ]
+      },
+      "languageId": "css"
+    },
+    {
+      "fileType": {
+        "name": "LESS",
+        "patterns": [
+          "*.less"
+        ]
+      },
+      "languageId": "less"
+    },
+    {
+      "fileType": {
+        "name": "SCSS",
+        "patterns": [
+          "*.scss"
+        ]
+      },
+      "languageId": "scss"
+    },
+    {
+      "fileType": {
+        "name": "SASS",
+        "patterns": [
+          "*.sass"
+        ]
+      },
+      "languageId": "sass"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.pcss",
+          "*.postcss"
+        ]
+      },
+      "languageId": "postcss"
+    },
+    {
+      "fileType": {
+        "name": "JavaScript",
+        "patterns": [
+          "*.js",
+          "*.mjs",
+          "*.cjs"
+        ]
+      },
+      "languageId": "javascript"
+    },
+    {
+      "fileType": {
+        "name": "JavaScript-React",
+        "patterns": [
+          "*.jsx"
+        ]
+      },
+      "languageId": "javascriptreact"
+    },
+    {
+      "fileType": {
+        "name": "TypeScript",
+        "patterns": [
+          "*.ts",
+          "*.mts",
+          "*.cts"
+        ]
+      },
+      "languageId": "typescript"
+    },
+    {
+      "fileType": {
+        "name": "TypeScript-React",
+        "patterns": [
+          "*.tsx"
+        ]
+      },
+      "languageId": "typescriptreact"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.vue"
+        ]
+      },
+      "languageId": "vue"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.svelte"
+        ]
+      },
+      "languageId": "svelte"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.astro"
+        ]
+      },
+      "languageId": "astro"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.mdx"
+        ]
+      },
+      "languageId": "mdx"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.blade.php"
+        ]
+      },
+      "languageId": "blade"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.php"
+        ]
+      },
+      "languageId": "php"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.twig"
+        ]
+      },
+      "languageId": "twig"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.erb"
+        ]
+      },
+      "languageId": "erb"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.haml"
+        ]
+      },
+      "languageId": "haml"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.slim"
+        ]
+      },
+      "languageId": "slim"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.hbs",
+          "*.handlebars"
+        ]
+      },
+      "languageId": "handlebars"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.mustache"
+        ]
+      },
+      "languageId": "mustache"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.ejs"
+        ]
+      },
+      "languageId": "ejs"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.njk"
+        ]
+      },
+      "languageId": "nunjucks"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.liquid"
+        ]
+      },
+      "languageId": "liquid"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.heex"
+        ]
+      },
+      "languageId": "phoenix-heex"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.cshtml",
+          "*.razor"
+        ]
+      },
+      "languageId": "razor"
+    }
+  ]
+}

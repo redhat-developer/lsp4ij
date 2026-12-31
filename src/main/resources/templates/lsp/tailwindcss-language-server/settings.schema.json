@@ -1,0 +1,230 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/tailwindcss-language-server/settings.schema.json",
+  "title": "LSP4IJ Tailwind CSS settings JSON schema",
+  "description": "JSON schema for the settings of Tailwind CSS Language Server 0.16.0, which it asks for in its tailwindCSS section.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "tailwindCSS": {
+      "type": "object",
+      "description": "The settings as nested objects, rather than with dots in their names. Needed for the object form of `experimental.configFile`, whose keys are file paths: LSP4IJ splits each key at its dots when a name at the top level has one.",
+      "properties": {
+        "experimental": {
+          "type": "object",
+          "properties": {
+            "configFile": {
+              "type": [
+                "null",
+                "string",
+                "object"
+              ],
+              "default": null,
+              "description": "The path of a config file, or an object whose keys are the paths of config files, and whose values are a glob or an array of globs of the files which each applies to."
+            }
+          }
+        }
+      }
+    },
+    "tailwindCSS.emmetCompletions": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable class name completions when using Emmet-style syntax, for example `div.bg-red-500.uppercase`"
+    },
+    "tailwindCSS.includeLanguages": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Enable features in languages that are not supported by default. Add a mapping here between the new language and an already supported language.\n E.g.: `{\"plaintext\": \"html\"}`"
+    },
+    "tailwindCSS.files.exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "**/.git/**",
+        "**/node_modules/**",
+        "**/.hg/**",
+        "**/.svn/**"
+      ],
+      "description": "Configure glob patterns to exclude from all IntelliSense features."
+    },
+    "tailwindCSS.classAttributes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "class",
+        "className",
+        "ngClass",
+        "class:list"
+      ],
+      "description": "The HTML attributes for which to provide class completions, hover previews, linting etc."
+    },
+    "tailwindCSS.classFunctions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "The function or tagged template literal names for which to provide class completions, hover previews, linting etc."
+    },
+    "tailwindCSS.suggestions": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable autocomplete suggestions."
+    },
+    "tailwindCSS.hovers": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable hovers."
+    },
+    "tailwindCSS.codeActions": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable code actions."
+    },
+    "tailwindCSS.codeLens": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable code lens."
+    },
+    "tailwindCSS.colorDecorators": {
+      "type": "boolean",
+      "default": true,
+      "description": "Controls whether the editor should render inline color decorators for Tailwind CSS classes and helper functions."
+    },
+    "tailwindCSS.validate": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable linting. Rules can be configured individually using the `tailwindCSS.lint.*` settings"
+    },
+    "tailwindCSS.lint.cssConflict": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "warning",
+      "description": "Class names on the same HTML element which apply the same CSS property or properties"
+    },
+    "tailwindCSS.lint.invalidApply": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "error",
+      "description": "Unsupported use of the `@apply` directive (https://tailwindcss.com/docs/functions-and-directives/#apply)"
+    },
+    "tailwindCSS.lint.invalidScreen": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "error",
+      "description": "Unknown screen name used with the `@screen` directive (https://tailwindcss.com/docs/functions-and-directives/#screen)"
+    },
+    "tailwindCSS.lint.invalidVariant": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "error",
+      "description": "Unknown variant name used with the `@variants` directive (https://tailwindcss.com/docs/functions-and-directives/#variants)"
+    },
+    "tailwindCSS.lint.deprecatedAtRule": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "warning",
+      "description": "Deprecated Tailwind CSS at-rules"
+    },
+    "tailwindCSS.lint.invalidConfigPath": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "error",
+      "description": "Unknown or invalid path used with the `theme` helper (https://tailwindcss.com/docs/functions-and-directives/#theme)"
+    },
+    "tailwindCSS.lint.invalidTailwindDirective": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "error",
+      "description": "Unknown value used with the `@tailwind` directive (https://tailwindcss.com/docs/functions-and-directives/#tailwind)"
+    },
+    "tailwindCSS.lint.recommendedVariantOrder": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "warning",
+      "description": "Class variants not in the recommended order (applies in JIT mode (https://tailwindcss.com/docs/just-in-time-mode) only)"
+    },
+    "tailwindCSS.lint.usedBlocklistedClass": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "warning",
+      "description": "Usage of class names that have been blocklisted via `@source not inline(…)`"
+    },
+    "tailwindCSS.lint.suggestCanonicalClasses": {
+      "type": "string",
+      "enum": [
+        "ignore",
+        "warning",
+        "error"
+      ],
+      "default": "warning",
+      "description": "Indicate when utilities may be written in a more optimal form"
+    },
+    "tailwindCSS.experimental.classRegex": {
+      "type": "array",
+      "default": [],
+      "description": "Regular expressions which find the class names in places which the language server does not know."
+    },
+    "tailwindCSS.experimental.configFile": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "description": "The path of the CSS file, or for Tailwind CSS 3 of the config file, which the language server reads. For several files, each with the files it applies to, use the nested form: `tailwindCSS` > `experimental` > `configFile`."
+    },
+    "tailwindCSS.showPixelEquivalents": {
+      "type": "boolean",
+      "default": true,
+      "description": "Show `px` equivalents for `rem` CSS values."
+    },
+    "tailwindCSS.rootFontSize": {
+      "type": "number",
+      "default": 16,
+      "description": "Root font size in pixels. Used to convert `rem` CSS values to their `px` equivalents. See `tailwindCSS.showPixelEquivalents`."
+    }
+  }
+}
