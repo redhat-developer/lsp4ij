@@ -1289,7 +1289,8 @@ server has semantic tokens. This task installs the grammars of a VS Code extensi
 
 * `bundle` is the name of their folder, `~/.lsp4ij/textmate/<bundle>`.
 * `url` is the archive of the extension. Its path ends with `.vsix` or `.zip`, and its `package.json` has the `grammars`. LSP4IJ runs
-  nothing of the extension.
+  nothing of the extension. It leaves out the `configuration` of a language, as its comments and brackets, which
+  IntelliJ can't read.
 * `sha256` is the checksum of the archive. With another `sha256`, as of a newer version, LSP4IJ installs that one. It
   keeps the previous one, which another IDE with another version of LSP4IJ can use.
 * `files` are the files which the grammars color. LSP4IJ installs nothing if the IDE has colors for one of them, as of a

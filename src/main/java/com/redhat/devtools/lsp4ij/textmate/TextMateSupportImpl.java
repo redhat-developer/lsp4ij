@@ -27,7 +27,10 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.plugins.textmate.TextMateFileType;
 import org.jetbrains.plugins.textmate.TextMateService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.Collection;
 
 /**
@@ -35,6 +38,8 @@ import java.util.Collection;
  */
 @ApiStatus.Internal
 public final class TextMateSupportImpl implements TextMateSupport {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(TextMateSupportImpl.class);
 
     @Override
     public boolean hasColors(@NotNull Collection<String> fileNames) {
@@ -46,6 +51,27 @@ public final class TextMateSupportImpl implements TextMateSupport {
         FileType type = FileTypeManager.getInstance().getFileTypeByFileName(fileName);
         return type != UnknownFileType.INSTANCE && type != PlainTextFileType.INSTANCE
                 && type != TextMateFileType.INSTANCE;
+    }
+
+    @Override
+    public boolean canRead(@NotNull Path directory) {
+        try {
+            var reader = TextMateService.getInstance().readBundle(directory);
+            if (reader == null) {
+                return false;
+            }
+            // The sequences read the files only when they are iterated
+            reader.readGrammars().iterator().forEachRemaining(grammar -> {
+            });
+            reader.readPreferences().iterator().forEachRemaining(preferences -> {
+            });
+            reader.readSnippets().iterator().forEachRemaining(snippet -> {
+            });
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.debug("The IDE can't read the TextMate bundle {}", directory, e);
+            return false;
+        }
     }
 
     @Override

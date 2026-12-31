@@ -254,6 +254,11 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
             }
 
             @Override
+            public boolean canRead(@NotNull Path directory) {
+                return true;
+            }
+
+            @Override
             public void reload() {
                 fail("nothing was installed");
             }
@@ -279,6 +284,11 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
             @Override
             public boolean hasColors(@NotNull Collection<String> fileNames) {
                 ofThisIde.load();
+                return true;
+            }
+
+            @Override
+            public boolean canRead(@NotNull Path directory) {
                 return true;
             }
 
@@ -362,6 +372,44 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
         assertEquals("no temporary folder is left", List.of(), children("lsptm"));
     }
 
+    public void testAConfigurationWhichTheIdeCannotReadIsLeftOut() throws Exception {
+        Path archive = base.resolve("configurations.vsix");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            put(zip, "extension/package.json", """
+                    {
+                      "name": "test",
+                      "contributes": {
+                        "languages": [
+                          { "id": "lsptm", "extensions": [".lsptm"], "configuration": "./good.json" },
+                          { "id": "other", "extensions": [".lsptm3"], "configuration": "./wrong.json" }
+                        ],
+                        "grammars": [
+                          { "language": "lsptm", "scopeName": "source.lsptm", "path": "./syntaxes/a.json" },
+                          { "language": "other", "scopeName": "source.lsptm3", "path": "./syntaxes/a.json" }
+                        ]
+                      }
+                    }
+                    """);
+            put(zip, "extension/good.json", "{\"comments\": {\"blockComment\": [\"<!\", \"!>\"]}}");
+            // As the one of Expert for eex
+            put(zip, "extension/wrong.json", "{\"comments\": {\"blockComment\": [[\"<!\", \"!>\"]]}}");
+            put(zip, "extension/syntaxes/a.json", files("source.lsptm", "hello").get("syntaxes/a.json"));
+        }
+        var bundle = new Bundle("lsptm", archive.toUri().toString(), DownloadUtils.sha256(archive),
+                List.of("*.lsptm"));
+
+        assertTrue(install(bundle));
+        // In a test, the IDE throws for a bundle which it reports to the user
+        reload();
+
+        awaitScope("source.lsptm");
+        var languages = JsonParser.parseString(Files.readString(
+                        directory.resolve("lsptm").resolve(bundle.sha256()).resolve("package.json")))
+                .getAsJsonObject().getAsJsonObject("contributes").getAsJsonArray("languages");
+        assertEquals("./good.json", languages.get(0).getAsJsonObject().get("configuration").getAsString());
+        assertFalse(languages.get(1).getAsJsonObject().has("configuration"));
+    }
+
     public void testAnArchiveWithoutAManifestInstallsNothing() throws Exception {
         Path archive = base.resolve("empty.zip");
         try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
@@ -416,6 +464,11 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
         var reload = ApplicationManager.getApplication().executeOnPooledThread(
                 () -> Objects.requireNonNull(TextMateSupport.getInstance()).reload());
         PlatformTestUtil.waitWithEventsDispatching("the bundles must load", reload::isDone, TIMEOUT_SECONDS);
+        try {
+            reload.get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new AssertionError("the bundles must load", e);
+        }
     }
 
     private static void awaitScope(@NotNull String scope) {

@@ -10,6 +10,11 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.textmate;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
@@ -39,6 +44,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -218,6 +224,7 @@ public final class InstalledTextMateBundles {
         Path temp = Files.createTempDirectory(folder, TEMP_PREFIX);
         try {
             Path root = unpack(bundle, temp, indicator);
+            makeReadable(root, support);
             Files.setLastModifiedTime(root, FileTime.fromMillis(System.currentTimeMillis()));
             try {
                 Files.move(root, target);
@@ -233,6 +240,49 @@ public final class InstalledTextMateBundles {
         listVersions(folder).stream().filter(version -> !version.equals(target)).skip(1).forEach(this::remove);
         LOGGER.info("Installed the TextMate bundle '{}' from {} in {}", bundle.name(), bundle.url(), target);
         return true;
+    }
+
+    /**
+     * Removes the configurations of the languages, as their comments and brackets, which the IDE can't read from the
+     * bundle, as VS Code accepts more: the IDE would report the whole bundle.
+     *
+     * @throws IOException if the IDE can't read the bundle without them either.
+     */
+    private static void makeReadable(@NotNull Path root, @NotNull TextMateSupport support) throws IOException {
+        if (support.canRead(root)) {
+            return;
+        }
+        Path file = root.resolve(MANIFEST);
+        JsonObject manifest;
+        Map<JsonObject, JsonElement> configurations = new IdentityHashMap<>();
+        try {
+            manifest = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            if (manifest.get("contributes") instanceof JsonObject contributes
+                    && contributes.get("languages") instanceof JsonArray languages) {
+                for (var language : languages) {
+                    var configuration = language.getAsJsonObject().remove("configuration");
+                    if (configuration != null) {
+                        configurations.put(language.getAsJsonObject(), configuration);
+                    }
+                }
+            }
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new IOException("The " + MANIFEST + " can't be read: " + e.getMessage(), e);
+        }
+        Files.writeString(file, manifest.toString());
+        if (!support.canRead(root)) {
+            throw new IOException("The IDE can't read the grammars");
+        }
+        for (var entry : configurations.entrySet()) {
+            var language = entry.getKey();
+            language.add("configuration", entry.getValue());
+            Files.writeString(file, manifest.toString());
+            if (!support.canRead(root)) {
+                LOGGER.info("The IDE can't read {} of a TextMate bundle, which is left out", entry.getValue());
+                language.remove("configuration");
+            }
+        }
+        Files.writeString(file, manifest.toString());
     }
 
     private static @NotNull Path unpack(@NotNull Bundle bundle,
