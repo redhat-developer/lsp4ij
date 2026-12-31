@@ -75,9 +75,9 @@ public class SettingsLanguageListener implements LanguageServerSettingsListener 
      * {@code .vscode/settings.json}, as it has other sections (#2920).
      */
     private boolean isVSCodeSettingsOutdated() {
-        return client.getServerDefinition() instanceof UserDefinedLanguageServerDefinition definition
+        return client.getServerDefinition() instanceof UserDefinedLanguageServerDefinition
                 && !project.isDefault() && !project.isDisposed()
-                && VSCodeSettings.getInstance(project).isOutdated(definition);
+                && VSCodeSettings.getInstance(project).isOutdated(client);
     }
 
     private void restartLanguageServer() {

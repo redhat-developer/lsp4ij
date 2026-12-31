@@ -42,6 +42,10 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
+import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature;
+import com.redhat.devtools.lsp4ij.features.workspaceFolder.WorkspaceFolderStrategy;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -56,6 +60,7 @@ import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.ConfigurationItem;
 import org.eclipse.lsp4j.ConfigurationParams;
 import org.eclipse.lsp4j.DidChangeConfigurationParams;
+import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -97,6 +102,8 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     private UserDefinedLanguageServerDefinition definition;
     // Of the language servers of the test, in all projects
     private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
+    // Whether each folder has its own instance of the language server: the one of the folder "b" is the other server
+    private volatile boolean perFolder;
     // Whether the notification fails
     private volatile boolean fails;
     private Disposable projectLifetime;
@@ -142,6 +149,23 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             @Override
             public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
                 return new MockConnectionProvider(mock);
+            }
+
+            @Override
+            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project,
+                                                                              @NotNull WorkspaceFolder instanceRoot) {
+                return new MockConnectionProvider("b".equals(instanceRoot.getName()) ? otherServer : mock);
+            }
+
+            @Override
+            public @NotNull LSPClientFeatures createClientFeatures() {
+                var features = super.createClientFeatures();
+                return perFolder ? features.setWorkspaceFolderFeature(new LSPWorkspaceFolderFeature() {
+                    @Override
+                    protected @NotNull WorkspaceFolderStrategy createStrategy() {
+                        return new PerFolderStrategy();
+                    }
+                }) : features;
             }
 
             @Override
@@ -336,6 +360,57 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         setProjectConfiguration(definition, "{\"other\": {}}", true);
         assertSent("a section of the configuration of the project", wrapper, sent,
                 "{\"server\": {\"mode\": \"debug\", \"level\": 1}, \"other\": {\"y\": 2}}");
+    }
+
+    public void testANewSectionOfTheSchemaIsSentToEachInstance() throws Exception {
+        perFolder = true;
+        writeFile("{\"tool.x\": 1}");
+        open();
+        var a = startInstance("a", server);
+        var b = startInstance("b", otherServer);
+        assertNotSame(a, b);
+        int sentToA = changes().size();
+        int sentToB = changesOf(otherServer).size();
+
+        setSchema("{\"properties\": {\"tool.x\": {}}}");
+
+        String expected = "{\"server\": {\"mode\": \"debug\", \"level\": 1}, \"tool\": {\"x\": 1}}";
+        assertSent("the instance of a", a, server, sentToA, expected);
+        assertSent("the instance of b", b, otherServer, sentToB, expected);
+    }
+
+    public void testAnInstanceStartedWhileTheProjectWasNotTrustedGetsTheSettingsAfterAnotherOne() throws Exception {
+        perFolder = true;
+        writeFile(FILE);
+        open();
+        LanguageServerWrapper a;
+        try (var ignored = ProjectServerTestSupport.distrust(project)) {
+            a = startInstance("a", server);
+            assertSent("the project isn't trusted", a, server, 0, CONFIGURATION);
+        }
+        int sentToA = changes().size();
+
+        // Its start finds that the project is trusted, and it gets the settings before the event dispatch thread, which
+        // waits for the start, compares those of the instances
+        startInstance("b", otherServer);
+        assertEquals(json(WITH_FILE), changesOf(otherServer).get(0).getSettings());
+
+        awaitChange(sentToA);
+        assertSent("the instance of a", a, server, sentToA, WITH_FILE);
+    }
+
+    public void testAStoppedInstanceIsForgotten() throws Exception {
+        writeFile(FILE);
+        open();
+        var wrapper = start();
+        var client = wrapper.getLanguageClient();
+        assertNotNull(client);
+        assertFalse(settings().isOutdated(client));
+
+        wrapper.stop();
+
+        PlatformTestUtil.waitWithEventsDispatching("the client must be forgotten",
+                () -> settings().isOutdated(client), TIMEOUT_SECONDS);
     }
 
     public void testOnlyTheServerOfTheSectionIsTold() throws Exception {
@@ -563,6 +638,19 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         return getWrapper(definition);
     }
 
+    private @NotNull LanguageServerWrapper startInstance(@NotNull String folder, @NotNull MockLanguageServer mock)
+            throws IOException {
+        VirtualFile file = myFixture.getTempDirFixture().createFile(folder + "/main.vscodesettings", "");
+        FileEditorManager.getInstance(project).openFile(file, true);
+        var psiFile = ReadAction.compute(() -> PsiManager.getInstance(project).findFile(file));
+        assertNotNull(psiFile);
+        var servers = awaitLanguageServers(psiFile);
+        assertSize(1, servers);
+        PlatformTestUtil.waitWithEventsDispatching("the instance must get its configuration",
+                () -> !changesOf(mock).isEmpty(), TIMEOUT_SECONDS);
+        return servers.get(0).getServerWrapper();
+    }
+
     private @NotNull LanguageServerWrapper getWrapper(@NotNull LanguageServerDefinition started) {
         return LanguageServiceAccessor.getInstance(project).getStartedServers().stream()
                 .filter(candidate -> candidate.getServerDefinition() == started)
@@ -697,5 +785,30 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
 
     private static @NotNull JsonElement json(@NotNull String content) {
         return JsonParser.parseString(content);
+    }
+
+    /**
+     * Each folder is the root of its own instance of the language server.
+     */
+    private static final class PerFolderStrategy implements WorkspaceFolderStrategy {
+
+        @Override
+        public boolean hasServerInstances() {
+            return true;
+        }
+
+        @Override
+        public @NotNull List<WorkspaceFolder> getWorkspaceFolders(@NotNull Project project,
+                                                                  @NotNull FileUriSupport fileUriSupport) {
+            return List.of();
+        }
+
+        @Override
+        public @NotNull WorkspaceFolder getWorkspaceFolderForFile(@NotNull VirtualFile file,
+                                                                  @NotNull Project project,
+                                                                  @NotNull FileUriSupport fileUriSupport) {
+            var folder = file.getParent();
+            return new WorkspaceFolder(FileUriSupport.toString(folder, fileUriSupport), folder.getName());
+        }
     }
 }

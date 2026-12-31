@@ -47,6 +47,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -125,9 +126,10 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     private volatile @Nullable String brokenContent;
     // The sections of each language server, by its id, with what they were read from
     private final Map<String, Sections> sections = new ConcurrentHashMap<>();
-    // The settings of the file in the whole configuration which each language server was sent last, by its id, without
-    // those which got none. A request of the language server doesn't count, as it can be for one section only
-    private final Map<String, JsonObject> given = new ConcurrentHashMap<>();
+    // The settings of the file in the whole configuration which each running language server was sent last, by its
+    // client, as a language server can run once per root: empty if there were none. A request of the language server
+    // doesn't count, as it can be for one section only
+    private final Map<LanguageClientImpl, JsonObject> given = new ConcurrentHashMap<>();
     private final List<Runnable> changeListeners = ContainerUtil.createConcurrentList();
 
     private record Sections(@Nullable String schema,
@@ -162,18 +164,23 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Remembers what the given language server gets from the file, right before its whole configuration is created and
-     * sent: a change of the file in between is sent twice then, rather than never.
+     * Remembers what the language server of the given client gets from the file, right before its whole configuration is
+     * created and sent: a change of the file in between is sent twice then, rather than never.
      *
-     * @param definition the language server.
+     * @param client the client of a running user-defined language server, until {@link #forget(LanguageClientImpl)}.
      */
-    public void beforeConfigurationSent(@NotNull LanguageServerDefinition definition) {
-        JsonObject found = findToSend(definition);
-        if (found != null) {
-            given.put(definition.getId(), found);
-        } else {
-            given.remove(definition.getId());
-        }
+    public void beforeConfigurationSent(@NotNull LanguageClientImpl client) {
+        // Known also if its settings can't be found, so that a later change is sent to it
+        given.putIfAbsent(client, new JsonObject());
+        JsonObject found = findToSend(client.getServerDefinition());
+        given.put(client, found != null ? found : new JsonObject());
+    }
+
+    /**
+     * Forgets the given client, whose language server stopped.
+     */
+    public void forget(@NotNull LanguageClientImpl client) {
+        given.remove(client);
     }
 
     private @Nullable JsonObject findToSend(@NotNull LanguageServerDefinition definition) {
@@ -479,22 +486,25 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
      * or of one which the configuration of the project replaces, tells none.
      */
     private void tell() {
-        List<String> changed = getUserDefinedServers().stream()
+        List<String> changed = given.keySet().stream()
                 .filter(this::isOutdated)
-                .map(LanguageServerDefinition::getId)
+                .map(client -> client.getServerDefinition().getId())
+                .distinct()
                 .toList();
         var projectSettings = ProjectLanguageServerSettings.getInstance(project);
         changed.forEach(projectSettings::tellLanguageClients);
     }
 
     /**
-     * Returns true if the configuration of the given language server isn't the one which it was sent last, as the file,
-     * its use, or the sections of the language server changed since.
+     * Returns true if the configuration of the language server of the given client isn't the one which it was sent last,
+     * as the file, its use, or the sections of the language server changed since.
      */
-    public boolean isOutdated(@NotNull LanguageServerDefinition definition) {
+    public boolean isOutdated(@NotNull LanguageClientImpl client) {
+        var definition = client.getServerDefinition();
+        JsonObject sent = given.get(client);
         JsonObject current = settings;
         JsonObject found = current != null && !state.turnedOff && canRead() ? find(definition, current) : null;
-        return isConfigurationChanged(definition, given.get(definition.getId()), found);
+        return isConfigurationChanged(definition, sent != null && !sent.isEmpty() ? sent : null, found);
     }
 
     private boolean isConfigurationChanged(@NotNull LanguageServerDefinition definition,

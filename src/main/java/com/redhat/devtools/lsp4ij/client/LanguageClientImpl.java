@@ -683,6 +683,13 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
         });
     }
 
+    private void forgetVSCodeSettings() {
+        var vsCodeSettings = getProject().getServiceIfCreated(VSCodeSettings.class);
+        if (vsCodeSettings != null) {
+            vsCodeSettings.forget(this);
+        }
+    }
+
     private void rememberVSCodeSettings() {
         var definition = getServerDefinition();
         var project = getProject();
@@ -690,7 +697,11 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
             return;
         }
         try {
-            VSCodeSettings.getInstance(project).beforeConfigurationSent(definition);
+            VSCodeSettings.getInstance(project).beforeConfigurationSent(this);
+            if (disposed) {
+                // Meanwhile, or before
+                forgetVSCodeSettings();
+            }
         } catch (RuntimeException e) {
             if (e instanceof ControlFlowException) {
                 throw e;
@@ -750,6 +761,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
         }
         var project = getProject();
         if (!project.isDisposed()) {
+            forgetVSCodeSettings();
             var projectSettings = ProjectLanguageServerSettings.getInstance(project);
             if (projectSettings != null) {
                 projectSettings.removeSettingsListener(languageServerStartedListener);
