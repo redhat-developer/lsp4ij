@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup.St
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -450,6 +451,45 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         }
         setShows(page, true);
         assertFalse("not once the page is closed", links.isLookingUp());
+    }
+
+    public void testTheDetailsOfALanguageServerHideTheRowOnceItConnectsToARunningServer() throws IOException {
+        Path bin = getTempDir().createDir();
+        printing(bin, "v22.11.0");
+        var definition = languageServer("My server", bin, null, installer(null, ""));
+        var page = new JPanel();
+        var links = new RuntimeLinks(definition, getProject(), page);
+        try {
+            setShows(page, true);
+            assertSize(1, waitForLinks(links));
+
+            definition.setTransport(UserDefinedTransport.of(UserDefinedTransport.Mode.ATTACH, "localhost", 5007));
+            links.refreshIfChanged();
+
+            assertEmpty(waitForLinks(links));
+        } finally {
+            links.dispose();
+        }
+    }
+
+    public void testTheDetailsOfALanguageServerStopTheLookupWhenTheyHide() throws IOException {
+        Path bin = getTempDir().createDir();
+        waitingForGo(bin);
+        var page = new JPanel();
+        var links = new RuntimeLinks(languageServer("My server", bin, null, installer(null, "")), getProject(), page);
+        try {
+            setShows(page, true);
+            waitForFile(bin.resolve("runs"));
+
+            setShows(page, false);
+
+            assertFalse(links.isLookingUp());
+            // The runtime still waits for the file "go": only a stop ends its lookup
+            PlatformTestUtil.waitWithEventsDispatching("the lookup ends", () -> links.getLookupTask().isDone(),
+                    BOUND_SECONDS);
+        } finally {
+            links.dispose();
+        }
     }
 
     public void testTheDetailsOfALanguageServerStopTheLookupWhenTheyClose() throws IOException {

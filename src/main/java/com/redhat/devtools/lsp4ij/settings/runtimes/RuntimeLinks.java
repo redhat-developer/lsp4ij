@@ -28,6 +28,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -80,6 +81,7 @@ public class RuntimeLinks {
                          @Nullable Map<String, String> environment,
                          boolean includeSystemEnvironment,
                          @Nullable Map<String, String> inputs,
+                         @Nullable UserDefinedTransport transport,
                          @Nullable String installer) {
     }
 
@@ -98,8 +100,12 @@ public class RuntimeLinks {
         this.page = page;
         component.setVisible(false);
         page.addHierarchyListener(e -> {
-            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && ComponentUtil.isShowing(page, false)) {
-                lookUp();
+            if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) {
+                if (ComponentUtil.isShowing(page, false)) {
+                    lookUp();
+                } else {
+                    cancelLookup();
+                }
             }
         });
     }
@@ -122,7 +128,8 @@ public class RuntimeLinks {
         return definition instanceof UserDefinedLanguageServerDefinition userDefined
                 ? new Start(userDefined.getCommandLine(), userDefined.getWorkingDir(),
                 userDefined.getUserEnvironmentVariables(), userDefined.isIncludeSystemEnvironmentVariables(),
-                userDefined.getInputValues(), userDefined.getInstallerConfigurationContent()) : null;
+                userDefined.getInputValues(), userDefined.getTransport(),
+                userDefined.getInstallerConfigurationContent()) : null;
     }
 
     private void lookUp() {
