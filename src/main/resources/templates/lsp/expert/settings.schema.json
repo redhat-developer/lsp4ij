@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/expert/settings.schema.json",
+  "title": "LSP4IJ Expert settings JSON schema",
+  "description": "JSON schema for the settings of Expert 0.2.7, which have no section of their own.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "workspaceSymbols": {
+      "type": "object",
+      "description": "The search of symbols in the project.",
+      "additionalProperties": false,
+      "properties": {
+        "minQueryLength": {
+          "type": "integer",
+          "description": "The number of characters from which a search gives symbols. 0 gives all of them for an empty search.",
+          "default": 2,
+          "minimum": 0
+        }
+      }
+    },
+    "logLevel": {
+      "type": "string",
+      "description": "The lowest severity of the messages which Expert sends to the console.",
+      "default": "info",
+      "enum": [
+        "error",
+        "warning",
+        "info",
+        "log"
+      ]
+    },
+    "fileLogLevel": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": "debug",
+      "enum": [
+        "debug",
+        "info",
+        "warning",
+        "error",
+        null
+      ],
+      "description": "The lowest severity of the messages in the log file of the project, `.expert/expert.log`."
+    },
+    "elixirSourcePath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The absolute path of a folder with the sources of Elixir, where Go to Declaration finds the modules of Elixir's standard library."
+    },
+    "elixirExecutablePath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The absolute path of the `elixir` which builds and runs the project, instead of the one on the PATH."
+    },
+    "erlangExecutablePath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The absolute path of the `erl` of the project, instead of the one on the PATH."
+    },
+    "autoFetchDependencies": {
+      "type": "boolean",
+      "description": "Runs `mix deps.get` when the dependencies of the project are missing or out of date.",
+      "default": true
+    },
+    "enableCompilation": {
+      "type": "boolean",
+      "description": "Compiles the project. When disabled, Expert reads what another build has compiled.",
+      "default": true
+    },
+    "compileOnType": {
+      "type": "boolean",
+      "description": "Compiles a file while it is edited, for its errors and warnings.",
+      "default": true
+    }
+  }
+}

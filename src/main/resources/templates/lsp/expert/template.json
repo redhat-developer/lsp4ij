@@ -1,0 +1,43 @@
+{
+  "id": "expert",
+  "name": "Expert",
+  "language": "Elixir",
+  "type": "Expert",
+  "description": "The official language server for Elixir",
+  "lastChanged": "0.31.3",
+  "programArgs": {
+    "default": "expert --stdio"
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "Elixir",
+        "patterns": [
+          "*.ex",
+          "*.exs"
+        ]
+      },
+      "languageId": "elixir"
+    },
+    {
+      "fileType": {
+        "name": "Embedded Elixir (EEx)",
+        "patterns": [
+          "*.eex",
+          "*.leex"
+        ]
+      },
+      "languageId": "eex"
+    },
+    {
+      "fileType": {
+        "name": "Phoenix HEEx",
+        "patterns": [
+          "*.heex"
+        ]
+      },
+      "languageId": "phoenix-heex"
+    }
+  ]
+}
