@@ -28,8 +28,8 @@ At the first start, the [installer](../Installer.md) downloads the latest
 | macOS   | Apple silicon | `expert_darwin_arm64`      |
 | Windows | x64, ARM64    | `expert_windows_amd64.exe` |
 
-On ARM64, Windows runs the x64 release. If the GitHub API gives no release, the installer downloads version 0.2.7.
-It downloads nothing when `expert` on your PATH works.
+On ARM64, Windows runs the x64 release. If the GitHub API gives no release, the installer looks for the latest one
+without the API, and downloads version 0.2.7 if that fails too. It downloads nothing when `expert` on your PATH works.
 
 ## Configure the language server
 
@@ -44,6 +44,8 @@ another Elixir than the one on your PATH:
   "elixirExecutablePath": "/home/me/elixir-1.19/bin/elixir"
 }
 ```
+
+An Elixir on your PATH is needed with `elixirExecutablePath` too: LSP4IJ checks that one before it starts Expert.
 
 ## Files
 

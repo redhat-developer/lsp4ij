@@ -59,7 +59,7 @@
         "null"
       ],
       "default": null,
-      "description": "The absolute path of the `elixir` which builds and runs the project, instead of the one on the PATH."
+      "description": "The absolute path of the `elixir` which builds and runs the project, instead of the one on the PATH, which is still needed to start Expert."
     },
     "erlangExecutablePath": {
       "type": [
