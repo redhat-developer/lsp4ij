@@ -25,6 +25,7 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiFile;
+import com.intellij.util.ExceptionUtil;
 import com.intellij.util.IncorrectOperationException;
 import com.redhat.devtools.lsp4ij.ChangeAnnotations;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -42,7 +43,11 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,6 +58,8 @@ import java.util.concurrent.TimeUnit;
  * is not available, except for an intention which the user chose while the editor still offers it (#3036).
  */
 public class LSPLazyCodeActionIntentionAction implements IntentionAction, PriorityAction, DumbAware {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LSPLazyCodeActionIntentionAction.class);
 
     private LSPLazyCodeActionProvider lazyCodeActions;
 
@@ -132,30 +139,27 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 // edit is applied only to the text it was made for, in a command of its own that Undo reverts.
                 // The resolved code action's command is executed after its edit.
                 var snapshot = getSnapshot(languageServer);
+                // Resolved asynchronously to avoid freezing the IDE
+                var applied = resolve(codeAction, languageServer).handle((resolved, error) -> {
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (error != null) {
+                            showResolveError(codeAction, error, editor, languageServer);
+                        } else {
+                            applyResolved(resolved != null ? resolved : codeAction, snapshot, project, file, editor,
+                                    languageServer);
+                        }
+                    }, project.getDisposed());
+                    return null;
+                });
                 if (ApplicationManager.getApplication().isUnitTestMode()) {
-                    // In Test mode, collect the resolve code actions synchronously, otherwise tests will fail
+                    // In Test mode, wait for the answer, otherwise tests will fail
                     try {
-                        var resolved = languageServer.getServer().getTextDocumentService().resolveCodeAction(codeAction)
-                                .get(10000, TimeUnit.MILLISECONDS);
-                        ApplicationManager.getApplication().invokeLater(() ->
-                                applyResolved(resolved != null ? resolved : codeAction, snapshot, project, file, editor, languageServer));
+                        applied.get(10000, TimeUnit.MILLISECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
-                } else {
-                    // In runtime mode, collect the resolve code action asynchronously to avoid freezing the IDE.
-                    languageServer
-                            .getInitializedServer()
-                            .thenApply(ls ->
-                                    // A language server that cannot start, as one that is disposed, resolves nothing
-                                    ls == null ? null : ls.getTextDocumentService().resolveCodeAction(codeAction)
-                                            .thenAccept(resolved -> {
-                                                ApplicationManager.getApplication().invokeLater(() ->
-                                                        applyResolved(resolved != null ? resolved : codeAction, snapshot, project, file, editor, languageServer));
-                                            })
-                            );
                 }
             } else if (codeAction.getEdit() != null && ChangeAnnotations.needsConfirmation(codeAction.getEdit())) {
                 // The user confirms the changes whose change annotation needs confirmation in a dialog, which doesn't
@@ -169,6 +173,49 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
             }
         } else {
             executeCommand(offered.codeAction().getLeft(), file, editor, languageServer);
+        }
+    }
+
+    /**
+     * Resolves the given code action. The returned future is cancelled if the language server doesn't run and can't
+     * start, or if it stops before it answers.
+     */
+    private static @NotNull CompletableFuture<CodeAction> resolve(@NotNull CodeAction codeAction,
+                                                                  @NotNull LanguageServerItem languageServer) {
+        return languageServer.getInitializedServer().thenCompose(server -> {
+            if (server == null) {
+                // A language server that cannot start, as one that is disposed, resolves nothing
+                throw new CancellationException();
+            }
+            var request = server.getTextDocumentService().resolveCodeAction(codeAction);
+            languageServer.getServerWrapper().cancelOnStop(server, request);
+            return request;
+        });
+    }
+
+    /**
+     * Tells the user that the given code action, which they chose, isn't applied as it couldn't be resolved.
+     */
+    private static void showResolveError(@NotNull CodeAction codeAction,
+                                         @NotNull Throwable error,
+                                         @NotNull Editor editor,
+                                         @NotNull LanguageServerItem languageServer) {
+        var cause = ExceptionUtil.getRootCause(error);
+        String name = languageServer.getServerDefinition().getDisplayName();
+        if (cause instanceof CancellationException) {
+            showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.server.stopped",
+                    codeAction.getTitle(), name));
+            return;
+        }
+        LOGGER.warn("Error while resolving the code action '{}' with the language server '{}'", codeAction.getTitle(),
+                languageServer.getServerDefinition().getId(), cause);
+        showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.resolve.error",
+                codeAction.getTitle(), name, cause.getMessage() != null ? cause.getMessage() : cause.toString()));
+    }
+
+    private static void showErrorHint(@NotNull Editor editor, @NotNull String text) {
+        if (!editor.isDisposed()) {
+            HintManager.getInstance().showErrorHint(editor, StringUtil.escapeXmlEntities(text));
         }
     }
 
@@ -243,6 +290,12 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                        @NotNull Editor editor,
                        @NotNull LanguageServerItem languageServerItem) {
         if (codeaction != null) {
+            if (codeaction.getEdit() == null && codeaction.getCommand() == null) {
+                // Nothing to apply: the intention says so, rather than do nothing
+                showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.empty",
+                        codeaction.getTitle(), languageServerItem.getServerDefinition().getDisplayName()));
+                return;
+            }
             if (codeaction.getEdit() != null) {
                 LSPIJUtils.applyWorkspaceEdit(codeaction.getEdit(), codeaction.getTitle());
             }

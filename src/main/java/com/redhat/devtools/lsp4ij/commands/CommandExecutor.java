@@ -178,6 +178,13 @@ public class CommandExecutor {
         CompletableFuture<Object> result = languageServerFuture
                 .thenComposeAsync(item -> {
                     LanguageServer server = item != null ? item.getServer() : null;
+                    if (server == null && languageServer != null) {
+                        // The language server which gave the command doesn't run, and can't start
+                        ServerMessageHandler.showMessage(languageServer.getServerDefinition().getDisplayName(),
+                                new MessageParams(MessageType.Error, LanguageServerBundle.message(
+                                        "lsp.command.error.ls.stopped.content", command.getCommand())), project);
+                        return CompletableFuture.completedFuture(null);
+                    }
                     if (server == null) {
                         MessageParams messageParams = new MessageParams(MessageType.Error, LanguageServerBundle.message("lsp.command.error.ls.undefined.title"));
                         ServerMessageHandler.showMessage(LanguageServerBundle.message("lsp.command.error.ls.undefined.content", command.getCommand(), preferredLanguageServerId), messageParams, project);
