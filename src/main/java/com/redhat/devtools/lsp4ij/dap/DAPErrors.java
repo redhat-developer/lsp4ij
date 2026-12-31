@@ -20,6 +20,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +65,10 @@ public final class DAPErrors {
         if (cause instanceof ResponseErrorException responseErrorException
                 && responseErrorException.getResponseError() != null) {
             return getMessage(responseErrorException.getResponseError()).stripTrailing();
+        }
+        if (cause instanceof UnknownHostException) {
+            // Its message can be the name of the host only
+            return DAPBundle.message("dap.connection.unknownHost");
         }
         String message = cause.getMessage();
         return StringUtils.isNotBlank(message) ? message.stripTrailing() : cause.getClass().getName();

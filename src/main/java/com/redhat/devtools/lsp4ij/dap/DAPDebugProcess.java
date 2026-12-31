@@ -994,11 +994,10 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                 try {
                     return new TransportStreams.SocketTransportStreams(address.getAddress(), address.getPort());
                 } catch (RuntimeException e) {
-                    var cause = e.getCause() != null ? e.getCause() : e;
                     String host = StringUtils.isNotBlank(address.getAddress()) ? address.getAddress() : "localhost";
                     throw new IllegalStateException(DAPBundle.message("dap.child.session.connection.failed",
                             host + ":" + address.getPort(),
-                            cause.getMessage() != null ? cause.getMessage() : cause.toString()), e);
+                            DAPErrors.getMessage(e.getCause() != null ? e.getCause() : e)), e);
                 }
             }
             if (stdioTransport) {

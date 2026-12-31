@@ -17,6 +17,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.junit.jupiter.api.Test;
 
 import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
@@ -46,14 +47,16 @@ class DAPErrorsTest {
                 "format", "Unable to process `evaluate`: {reason}",
                 "variables", Map.of("reason", "debuggee is running"),
                 "showUser", true));
-        assertEquals("Unable to process `evaluate`: debuggee is running", message("Unable to process `evaluate`", body));
+        assertEquals("Unable to process `evaluate`: debuggee is running",
+                message("Unable to process `evaluate`", body));
     }
 
     @Test
     void lineBreakAtTheEnd_isLeftOut() {
         // As js-debug answers an expression which throws: the stack trace ends with a line break
         var body = Map.of("error", Map.of("id", 9238.0,
-                "format", "Uncaught ReferenceError ReferenceError: nope is not defined\n    at <anonymous> (repl:1:1)\n"));
+                "format", "Uncaught ReferenceError ReferenceError: nope is not defined\n"
+                        + "    at <anonymous> (repl:1:1)\n"));
         assertEquals("Uncaught ReferenceError ReferenceError: nope is not defined\n    at <anonymous> (repl:1:1)",
                 message(null, body));
         // As debugpy answers it: the traceback is the raw message
@@ -121,6 +124,11 @@ class DAPErrorsTest {
     void bodyWithoutAnError_hasNoFormattedError() {
         assertNull(DAPErrors.getFormattedError(Map.of("result", "x")));
         assertNull(DAPErrors.getFormattedError(null));
+    }
+
+    @Test
+    void unknownHost_saysSo_asItsMessageCanBeTheNameOnly() {
+        assertEquals("Unknown host", DAPErrors.getMessage(new RuntimeException(new UnknownHostException("foo"))));
     }
 
     @Test

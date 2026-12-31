@@ -13,6 +13,9 @@ import com.intellij.execution.process.ProcessListener;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.util.Key;
 import com.intellij.testFramework.HeavyPlatformTestCase;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
@@ -23,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -107,6 +111,25 @@ public class DAPAdapterProcessHandlerTest extends HeavyPlatformTestCase {
             Assertions.assertTrue(output.toString().contains("DAP shutdown did not complete successfully"), output.toString());
             Assertions.assertTrue(output.toString().contains("forcing termination"), output.toString());
             Assertions.assertFalse(output.toString().contains("exited normally"), output.toString());
+        } finally {
+            reap(h);
+        }
+    }
+
+    public void testARefusedShutdownShowsTheMessageOfTheAdapterForTheUser() throws Exception {
+        var ready = new CompletableFuture<Void>();
+        StringBuffer output = new StringBuffer();
+        var h = handler(temp.resolve("trace"), "stubborn", 150, 150, ready, new CompletableFuture<>(), output);
+        var body = Map.of("error", Map.of("id", 1.0, "format", "The program can't be ended"));
+        h.setStopAction(() -> CompletableFuture.failedFuture(new ResponseErrorException(
+                new ResponseError(ResponseErrorCode.UnknownErrorCode, "end_failed", body))));
+        try {
+            ready.get(10, TimeUnit.SECONDS);
+            h.destroyProcess();
+            Assertions.assertTrue(h.waitFor(10000), output.toString());
+            Assertions.assertTrue(output.toString().contains(
+                    "DAP shutdown did not complete successfully: The program can't be ended"), output.toString());
+            Assertions.assertFalse(output.toString().contains("end_failed"), output.toString());
         } finally {
             reap(h);
         }

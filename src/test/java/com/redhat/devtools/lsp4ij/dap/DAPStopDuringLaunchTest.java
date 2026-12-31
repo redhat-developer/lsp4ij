@@ -217,6 +217,7 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
         assertFalse(console, console.contains("forcing termination"));
         // The debug adapter fails 'launch' because of the stop: the start didn't fail
         assertFalse(console, console.contains(PendingLaunchAdapter.LAUNCH_ERROR));
+        assertFalse(console, console.contains(PendingLaunchAdapter.LAUNCH_ERROR_CODE));
         assertEquals(console, 0, exitCode());
     }
 

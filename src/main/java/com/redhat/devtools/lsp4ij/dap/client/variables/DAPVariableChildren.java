@@ -10,10 +10,10 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client.variables;
 
-import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.intellij.xdebugger.frame.XCompositeNode;
 import com.intellij.xdebugger.frame.XValue;
 import com.intellij.xdebugger.frame.XValueChildrenList;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import org.eclipse.lsp4j.debug.ValueFormat;
 import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.VariablesArguments;
