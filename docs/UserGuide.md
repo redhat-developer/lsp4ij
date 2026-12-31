@@ -263,7 +263,7 @@ Most language servers and debug adapters need a runtime, as Node.js or Java. Sin
 `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Runtimes` lists those which yours need, and can
 [download Node.js](#download-of-nodejs):
 
-![The runtimes in the settings: Java, Node.js and Python are found, and Ruby is too old](./images/LSPRuntimes.png)
+![The runtimes in the settings: Java is found, LSP4IJ downloaded a Node.js for two servers, a third one finds none, and Ruby is too old](./images/LSPRuntimes.png)
 
 | Column    | Shows                                                                                                    |
 |-----------|----------------------------------------------------------------------------------------------------------|
@@ -312,7 +312,7 @@ It asks when:
 
 * you select a Node.js in the list which is missing, doesn't run, or isn't supported, and click `Download Node.js…`.
 * you click `Download Node.js…` in the notification which says that a server can't start since Node.js doesn't run. The
-  server then starts again.
+  server then starts again, once it is installed if its installation failed for lack of Node.js.
 * you install a server, and Node.js is missing or not supported. When a server installs itself at its first start, the
   notification of the failed installation offers the download instead.
 
