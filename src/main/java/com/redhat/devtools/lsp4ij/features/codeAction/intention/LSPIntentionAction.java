@@ -16,6 +16,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.UserDataHolderEx;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
@@ -52,9 +53,13 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      *
      * @param file       the file of the editor where the intention offers it.
      * @param stamp      the modification stamp of the editor's document when the intention offered it.
+     * @param selection  the selection, or the caret, of the editor which the intention offered it for.
      * @param codeAction the code action.
      */
-    private record Offer(@Nullable VirtualFile file, long stamp, @NotNull CodeActionData codeAction) {
+    private record Offer(@Nullable VirtualFile file,
+                         long stamp,
+                         @NotNull TextRange selection,
+                         @NotNull CodeActionData codeAction) {
     }
 
     public LSPIntentionAction(int index) {
@@ -64,6 +69,10 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
     /**
      * Called by IntelliJ to check if this intention action should be available (show the light bulb).
      * This method is invoked frequently as the user moves the caret or edits the file.
+     * <p>
+     * IntelliJ also calls it on the EDT for the intention which the user chose in the list of Show Context Actions,
+     * and does nothing, without a message, if it isn't available. So there the code action which the editor still
+     * offers is available also while it can't be loaded: while the code actions load again, or the IDE indexes (#3036).
      *
      * @param project the current project
      * @param editor  the current editor
@@ -74,7 +83,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
     public boolean isAvailable(@NotNull Project project, Editor editor, PsiFile file) {
         // Don't execute LSP features during indexing
         if (ProjectIndexingManager.canExecuteLSPFeature(file) != ExecuteLSPFeatureStatus.NOW) {
-            return false;
+            return isStillOffered(editor, file);
         }
 
         // Get the code action support for this file
@@ -99,7 +108,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
                 ApplicationManager.getApplication().isDispatchThread() ? null : invocation);
         if (ProjectIndexingManager.isIndexingAll()) {
             // Asked while indexing too, as this action is DumbAware: it loads no code action then
-            return false;
+            return isStillOffered(editor, file);
         }
         // Check if the specific code action at this index is available
         var loaded = load(intentionCodeActionSupport);
@@ -108,8 +117,26 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
             // they are, as one which gives way to a write action, or is cancelled, leaves the one it offered before,
             // which is applied only as long as the text it was offered for is unchanged.
             offer(editor, file, loaded);
+            return isValidCodeAction(loaded);
         }
-        return isValidCodeAction(loaded);
+        return isStillOffered(editor, file);
+    }
+
+    /**
+     * Returns true on the EDT, which doesn't wait for the code actions, if this intention offers a code action in the
+     * given editor, for its text and its selection as they are now, and false otherwise.
+     */
+    private boolean isStillOffered(@Nullable Editor editor, @NotNull PsiFile file) {
+        if (editor == null || !ApplicationManager.getApplication().isDispatchThread()
+                || getOfferedCodeAction(editor, file) == null) {
+            return false;
+        }
+        var offer = offers(editor).get(getIndex());
+        return offer != null && offer.selection().equals(getSelection(editor));
+    }
+
+    private static @NotNull TextRange getSelection(@NotNull Editor editor) {
+        return editor.getCaretModel().getPrimaryCaret().getSelectionRange();
     }
 
     /**
@@ -120,7 +147,8 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         var offers = offers(editor);
         if (loaded.isLeft()) {
             offers.put(getIndex(),
-                    new Offer(file.getVirtualFile(), editor.getDocument().getModificationStamp(), loaded.getLeft()));
+                    new Offer(file.getVirtualFile(), editor.getDocument().getModificationStamp(), getSelection(editor),
+                            loaded.getLeft()));
         } else {
             offers.remove(getIndex());
         }

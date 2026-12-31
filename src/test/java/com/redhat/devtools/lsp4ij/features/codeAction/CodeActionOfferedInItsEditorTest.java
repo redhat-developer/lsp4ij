@@ -11,6 +11,7 @@ import com.intellij.codeInsight.hint.EditorHintListener;
 import com.intellij.codeInsight.hint.HintUtil;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.codeInsight.intention.IntentionActionDelegate;
+import com.intellij.codeInsight.intention.impl.ShowIntentionActionsHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -134,7 +135,7 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
         try {
             // The EDT checks the intention again, for a new highlighting, and doesn't wait for the code actions
             reloadCodeActions();
-            assertFalse("The code actions are not loaded yet",
+            assertTrue("The intention still offers its code action, as the text is unchanged",
                     intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile()));
 
             invoke(intention);
@@ -209,6 +210,60 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
         assertEmpty("No code action is resolved",
                 MockLanguageServer.INSTANCE.getTextDocumentService().codeActionsToResolve);
         assertEquals("world", document().getText());
+    }
+
+    public void testAChosenCodeActionIsAppliedWhileTheCodeActionsLoadAgain() {
+        var intention = greetingIntention();
+        resolveTo("hello ");
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            // As when the IDE indexed a new file while the list of Show Context Actions is open (#3036)
+            reloadCodeActions();
+
+            choose(intention);
+        } finally {
+            replies.complete(null);
+        }
+        waitUntilTheResolvedEditIsAppliedOrRefused();
+
+        assertResolved(GREETING);
+        assertEquals("hello world", document().getText());
+    }
+
+    public void testAChosenCodeActionIsAppliedWhileTheIdeIndexes() {
+        var intention = greetingIntention();
+        resolveTo("hello ");
+        int requests = codeActionRequests();
+
+        whileIndexing(() -> {
+            choose(intention);
+            waitUntilTheResolvedEditIsAppliedOrRefused();
+
+            assertResolved(GREETING);
+            assertEquals("hello world", document().getText());
+            assertEquals("No code actions are asked for while indexing", requests, codeActionRequests());
+        });
+    }
+
+    public void testACodeActionOfAnotherCaretOrTextIsNotAvailableWhileTheCodeActionsLoadAgain() {
+        var intention = greetingIntention();
+        var editor = myFixture.getEditor();
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            int offered = editor.getCaretModel().getOffset();
+            editor.getCaretModel().moveToOffset(1);
+            assertFalse("offered at another caret", isAvailableOnTheEdt(intention));
+            editor.getCaretModel().moveToOffset(offered);
+            reloadCodeActions();
+            assertTrue("offered here", isAvailableOnTheEdt(intention));
+
+            WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
+                    () -> document().insertString(document().getTextLength(), "\n"));
+            PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+            assertFalse("offered for another text", isAvailableOnTheEdt(intention));
+        } finally {
+            replies.complete(null);
+        }
     }
 
     public void testACheckInAnotherEditorWhileTheIntentionLoadsItsCodeActionDoesNotFailTheCheck() throws Exception {
@@ -292,6 +347,16 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
                 .executeOnPooledThread(() -> ReadAction.compute(() ->
                         intention.isAvailable(myFixture.getProject(), editor, file)))
                 .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** Chooses the intention in the list of Show Context Actions: IntelliJ checks it on the EDT, and invokes it. */
+    private void choose(@NotNull IntentionAction intention) {
+        ShowIntentionActionsHandler.chooseActionAndInvoke(myFixture.getFile(), myFixture.getEditor(), intention,
+                GREETING);
+    }
+
+    private boolean isAvailableOnTheEdt(@NotNull IntentionAction intention) {
+        return intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile());
     }
 
     /** Invokes the intention in test.greeting, as IntelliJ does for one that starts in a write action, in a command. */
