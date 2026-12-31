@@ -172,6 +172,7 @@ public class DownloadUtilsTest {
                 byte[] content = files.get(name).getBytes(StandardCharsets.UTF_8);
                 var entry = new TarArchiveEntry(name);
                 entry.setSize(content.length);
+                entry.setMode(0755);
                 tar.putArchiveEntry(entry);
                 tar.write(content);
                 tar.closeArchiveEntry();
