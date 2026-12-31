@@ -84,7 +84,7 @@ import java.util.stream.Stream;
 public class DebugAdapterServerListConfigurable extends MasterDetailsComponent implements SearchableConfigurable {
 
     @NonNls
-    private static final String ID = "debugAdapterDescriptorFactories";
+    public static final String ID = "debugAdapterDescriptorFactories";
     private final Project project;
     private String displayNodeName = null;
     private String displayNodeId = null;

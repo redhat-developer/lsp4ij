@@ -10,11 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings.runtimes;
 
-import com.intellij.ide.DataManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.options.ShowSettingsUtil;
-import com.intellij.openapi.options.ex.Settings;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -29,6 +26,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import com.redhat.devtools.lsp4ij.settings.SettingsPages;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -194,13 +192,7 @@ public class RuntimeLinks {
      * Opens the page Runtimes: in the settings which show this row, or, as from the LSP Consoles, in new ones.
      */
     private void openPage() {
-        var settings = Settings.KEY.getData(DataManager.getInstance().getDataContext(component));
-        var page = settings != null ? settings.find(RuntimesConfigurable.ID) : null;
-        if (page != null) {
-            settings.select(page);
-        } else {
-            ShowSettingsUtil.getInstance().showSettingsDialog(project, RuntimesConfigurable.class);
-        }
+        SettingsPages.open(component, project, RuntimesConfigurable.ID, RuntimesConfigurable.class);
     }
 
     public void dispose() {

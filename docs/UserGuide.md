@@ -6,7 +6,8 @@ LSP4IJ gives the editors of your files the features of a language server, such a
 A language server comes from a plugin which [integrates it](./DeveloperGuide.md), or from a definition that you add:
 
 1. Open the [New Language Server dialog](./UserDefinedLanguageServer.md#new-language-server-dialog), with the `+` of
-   `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` or the menu of the [LSP console](#lsp-console).
+   `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers` or the menu of the
+   [LSP console](#lsp-console).
 2. Click `Choose template...` to start from one of the [templates](./UserDefinedLanguageServer.md#default-template),
    most of which install their language server, or set the command of the language server in the
    [Server tab](./UserDefinedLanguageServer.md#server-tab) and the files that it serves in the
@@ -14,7 +15,8 @@ A language server comes from a plugin which [integrates it](./DeveloperGuide.md)
 3. Click `OK`, and open a file that the language server serves: LSP4IJ starts it.
 
 When no language server is configured, the LSP console says `No language servers`, with a `Getting Started` link to
-this page, and `Add a language server`, which opens the `Language Servers (LSP4IJ)` settings.
+this page, and `Add a language server`, which opens the `Servers` page of the
+`Language Servers (LSP4IJ)` settings.
 
 ## Language servers in the status bar
 
@@ -140,7 +142,7 @@ projects and in this one, and starts it. `Enabled in all projects` and `Enabled 
 ### Language Server Installation
 
 If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions
-from the language server context menu in the LSP console or from the toolbar and context menu in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
+from the language server context menu in the LSP console or from the toolbar and context menu in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -151,7 +153,12 @@ from the language server context menu in the LSP console or from the toolbar and
 
 ### Language Servers preferences
 
-The preference page under `Preferences | Languages & Frameworks | Language Servers (LSP4IJ)` allows power users 
+The page `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` links to the settings of LSP4IJ. Before LSP4IJ
+0.31.3, it was the list of the language servers, which is now the page `Servers` below it:
+
+![The links of the settings page Language Servers (LSP4IJ)](./images/LanguageServersSettings.png)
+
+The page `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers` allows power users
 to manage language servers (add, remove, import, export, install/reinstall, and copy configured start commands),
 and to configure mappings, language servers debugging and tracing:
 
@@ -389,7 +396,7 @@ IntelliJ IDEA 2026.3 has a language server client of its own, configured in
 `Settings | Languages & Frameworks | Language Servers`. When a language server of that page and a language server of
 LSP4IJ are both enabled for a file, both serve it, and you see each diagnostic, completion item and hover twice. The
 editor of the file then warns: "This file is served twice: by 'X' of LSP4IJ, and by 'Y' of IntelliJ's Language
-Servers settings. Disable one of them to avoid duplicate results." Its links open the `Language Servers (LSP4IJ)` and
+Servers settings. Disable one of them to avoid duplicate results." Its links open the `Servers` page of LSP4IJ and
 the `Language Servers` settings, and `Don't show again` turns the warning off. The language servers that other plugins
 add to IntelliJ's page aren't checked.
 

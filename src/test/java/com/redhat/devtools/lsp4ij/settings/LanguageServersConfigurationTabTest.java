@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 /**
- * The page Language Servers (LSP4IJ) has two tabs: Servers, the list of language servers, and Configuration, the
+ * The page Servers has two tabs: Servers, the list of language servers, and Configuration, the
  * settings for all of them, the file operations timeout and the GitHub token (#2383).
  */
 public class LanguageServersConfigurationTabTest extends BasePlatformTestCase {

@@ -40,7 +40,7 @@ installation, installs the language server if the check fails, and then starts i
 
 You can check the installation again with the `Install if Needed` action, or reinstall the server at any time (e.g. to
 fetch the latest version) using the `Reinstall` action, in the context menu of the language server in the LSP console
-or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`:
+or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -485,7 +485,7 @@ language server of the project replaces the language server of the IDE with the 
 only once the project is trusted, as they run programs: `This project` is unavailable in a project which isn't trusted.
 
 Once the project has language servers, or a `.lsp4ij/lsp` folder, `Settings | Languages & Frameworks | Language
-Servers (LSP4IJ)` lists them in the `This project (.lsp4ij/lsp)` group, and those of the IDE and of the plugins in the
+Servers (LSP4IJ) | Servers` lists them in the `This project (.lsp4ij/lsp)` group, and those of the IDE and of the plugins in the
 `This IDE` group. A language server of the IDE which one of the project replaces says `replaced in this project`.
 
 ![Language servers of the project](./images/user-defined-ls/LanguageServersOfTheProject.png)
@@ -648,7 +648,7 @@ The `Server` tab links the page of the template, its [`url`](./UserDefinedLangua
 
 #### Custom template
 
-The `Import template...` link, next to `Choose template...`, or `Import...` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`,
+The `Import template...` link, next to `Choose template...`, or `Import...` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`,
 can be used to select an extracted directory (containing `template.json`) to load a custom language server template.
 They open IntelliJ's file chooser, the same on every operating system, as for a debug adapter, rather than the native
 dialog of macOS and Windows.
@@ -665,7 +665,7 @@ Custom templates can be created by [exporting templates](#exporting-templates).
 ### Exporting templates
 
 Users can export their own language servers to a zip file, where each language server is a separate directory. 
-This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ)` (`Export Server` / `Export Servers` or `Export All`,
+This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers` (`Export Server` / `Export Servers` or `Export All`,
 once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu,
 or `Export All` in its context menu with no language server selected.
 The save dialog starts in the folder of the project, and suggests a name with the date of the export, as
