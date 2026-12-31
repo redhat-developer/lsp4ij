@@ -15,12 +15,14 @@ package com.redhat.devtools.lsp4ij.project;
 
 import com.intellij.ide.trustedProjects.TrustedProjectsListener;
 import com.intellij.openapi.project.Project;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Loads the language servers and the debug adapters which a project shares once the user trusts it in the banner of
  * its editors, or in a dialog of the IDE, rather than only from LSP4IJ (#2774). The trusted locations of the settings
- * name no project to the listeners, if they tell them at all.
+ * name no project to the listeners, if they tell them at all. The user-defined language servers which run get the
+ * settings of the {@code .vscode/settings.json} of the project then too (#2920).
  * <p>
  * {@link TrustedProjectsListener} is experimental: an exception to the rule that LSP4IJ uses no experimental API, as
  * nothing else of the IDE tells it. It stays alone in this class, which only {@code plugin.xml} refers to: in an IDE
@@ -34,6 +36,11 @@ final class ProjectTrustListener implements TrustedProjectsListener {
         // Without it, the project isn't open yet, and loads its servers as it opens
         if (loader != null) {
             loader.projectTrusted();
+        }
+        var vsCodeSettings = project.isDisposed() ? null : project.getServiceIfCreated(VSCodeSettings.class);
+        // Without it, no language server asked for its settings yet
+        if (vsCodeSettings != null) {
+            vsCodeSettings.projectTrusted();
         }
     }
 }

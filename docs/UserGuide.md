@@ -390,6 +390,46 @@ Before you share the file, mind that:
  * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
    `Trace` and error reporting, which are your own choices.
 
+#### Settings of `.vscode/settings.json`
+
+A [user-defined language server](./UserDefinedLanguageServer.md) also gets the settings which the
+`.vscode/settings.json` of the project has for it, in the folder of the project. LSP4IJ reads the file, with its
+comments and trailing commas, and never writes it. From the lowest to the highest, a language server gets:
+
+ 1. the configuration of all projects;
+ 2. the settings of `.vscode/settings.json`;
+ 3. the configuration of this project.
+
+For a language server which the project shares in `.lsp4ij/lsp`, the `settings.json` of its folder is written for it in
+LSP4IJ, and wins over `.vscode/settings.json` too; the configuration of this project wins over both.
+
+LSP4IJ uses the file only in a project which you trust, as a setting can name a program which the language server runs.
+It reads the file again when it is saved, created or deleted, and sends the new configuration to the language servers
+whose configuration that changes. A file which isn't valid JSON is left out, with a warning in the log: the language
+servers keep the settings which they had of it.
+
+A language server gets only the settings of its own sections: the first part of the keys which the JSON Schema of its
+configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`
+and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, add an empty
+section to its configuration, as `{"gopls": {}}`. Of its sections:
+
+ * a dotted key and nested objects are the same setting, also with `Expand JSON when configuration is sent to the
+   server` off: `"server.log.level"` of the file replaces `{"server": {"log": {"level": ...}}}` of the configuration of
+   all projects;
+ * a dotted key which is inside an object, as `"ui.semanticTokens"` of `gopls`, stays one key, as in VS Code;
+ * `${workspaceFolder}` is replaced by the folder of the project. A setting with another variable, such as `${env:HOME}`
+   or `${config:...}`, is left out, as only VS Code and its extensions know its value. The macros of IntelliJ, such as
+   `$PROJECT_DIR$`, aren't resolved in this file;
+ * the settings of a language, in a block such as `"[typescript]": {...}`, are left out: they are for the editor of
+   VS Code.
+
+The `Configuration` tab tells when the file has settings for the language server. `Don't use in this project`, there or
+in the notification which LSP4IJ shows once per project, turns the file off for all the language servers of the project,
+at once and without `Apply`, and `Use in this project` uses it again. Your choice is kept in `.idea/workspace.xml`, for
+your IDE only:
+
+![The Configuration tab of a language server which gets settings of .vscode/settings.json](./images/LanguageServerVSCodeSettings.png)
+
 ### Files served twice
 
 IntelliJ IDEA 2026.3 has a language server client of its own, configured in

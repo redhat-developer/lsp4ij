@@ -37,9 +37,12 @@ import com.redhat.devtools.lsp4ij.internal.adapters.ConfigurationResult;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerConfigurations;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethod;
 import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethodProvider;
@@ -601,20 +604,22 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
      * project is merged only when it is a JSON object. Each call returns a new tree, which the caller may change.
      * </p>
      *
+     * <p>
+     * A user-defined language server also gets the settings which the {@code .vscode/settings.json} of a trusted
+     * project has for it, which the configuration of this project wins over
+     * (see {@link LanguageServerConfigurations#merge}).
+     * </p>
+     *
      * @return the settings to send via 'workspace/didChangeConfiguration' and null otherwise.
      */
     @Nullable
     protected Object createSettings() {
-        String languageServerId = getServerDefinition().getId();
+        var definition = getServerDefinition();
         var project = getProject();
-        var globalSettings = UserDefinedLanguageServerStore.of(getServerDefinition()).getConfigurations();
-        var settings = globalSettings.getLanguageServerSettings(languageServerId);
-        boolean expandConfiguration = settings == null || settings.isExpandConfiguration();
-        JsonElement configuration = globalSettings.getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
-        // The configuration of this project, read as the configuration of all projects is
-        JsonElement projectConfiguration = project.isDisposed() ? null : ProjectLanguageServerSettings.getInstance(project)
-                .getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
-        return projectConfiguration != null ? SettingsHelper.mergeSettings(configuration, projectConfiguration) : configuration;
+        var vsCodeSettings = definition instanceof UserDefinedLanguageServerDefinition && !project.isDisposed()
+                ? VSCodeSettings.getInstance(project).getSettingsToSend(definition)
+                : null;
+        return LanguageServerConfigurations.merge(definition, project, vsCodeSettings);
     }
 
     protected synchronized Runnable getDidChangeConfigurationListener() {

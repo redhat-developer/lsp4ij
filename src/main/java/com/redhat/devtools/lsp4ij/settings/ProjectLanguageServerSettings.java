@@ -805,7 +805,10 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
         fireConfigurationChanged(server.getId());
     }
 
-    private void fireConfigurationChanged(@NotNull String languageServerId) {
+    /**
+     * Tells the given language server that its configuration changed, as after Apply.
+     */
+    void fireConfigurationChanged(@NotNull String languageServerId) {
         var settings = getLanguageServerSettings(languageServerId);
         handleChanged(new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(languageServerId,
                 settings != null ? settings : new LanguageServerDefinitionSettings(),
