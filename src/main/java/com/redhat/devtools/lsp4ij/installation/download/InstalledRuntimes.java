@@ -37,6 +37,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -225,6 +226,13 @@ public final class InstalledRuntimes {
             throw new IOException(archive.getFileName() + " isn't an archive with one root folder");
         }
         indicator.checkCanceled();
+        if (!SystemInfo.isWindows) {
+            // For a server whose command is 'nodejs', as Debian and Ubuntu name it
+            Path nodejs = root.resolve("bin").resolve("nodejs");
+            if (!Files.exists(nodejs, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createSymbolicLink(nodejs, Path.of("node"));
+            }
+        }
         runCheck.check(new InstalledRuntime(installed.version(), root), indicator);
         // A folder without its node, as after a removal which failed
         NioFiles.deleteRecursively(installed.home());

@@ -94,6 +94,8 @@ public class InstalledRuntimesTest {
         assertTrue(Files.isRegularFile(installed.program()));
         if (!SystemInfo.isWindows) {
             assertEquals("npm", Files.readString(installed.binDirectory().resolve("npm")), "through its symbolic link");
+            assertEquals(installed.program().toRealPath(),
+                    installed.binDirectory().resolve("nodejs").toRealPath(), "the name of Debian and Ubuntu");
         }
         assertEquals(List.of(installed), runtimes.list());
         assertEquals(List.of(".lock", "26.15.1"), content());
@@ -174,8 +176,9 @@ public class InstalledRuntimesTest {
                 @Override
                 public void checkCanceled() {
                     super.checkCanceled();
-                    // The first is before it tries the lock, and the second after it didn't get it
-                    if (checks.incrementAndGet() == 2) {
+                    // The first is before the lock of this IDE, the second before it tries the one of the file, and the
+                    // third after it didn't get that
+                    if (checks.incrementAndGet() == 3) {
                         assertEquals(List.of(), server.requests(), "nothing is downloaded without the lock");
                         try {
                             lock.release();
