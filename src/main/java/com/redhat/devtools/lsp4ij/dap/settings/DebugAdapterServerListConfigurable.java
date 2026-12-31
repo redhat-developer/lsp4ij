@@ -83,6 +83,7 @@ import java.util.stream.Stream;
  */
 public class DebugAdapterServerListConfigurable extends MasterDetailsComponent implements SearchableConfigurable {
 
+    @ApiStatus.Internal
     @NonNls
     public static final String ID = "debugAdapterDescriptorFactories";
     private final Project project;

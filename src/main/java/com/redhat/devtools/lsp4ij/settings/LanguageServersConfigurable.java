@@ -84,7 +84,8 @@ public class LanguageServersConfigurable implements SearchableConfigurable, Conf
                 SettingsPages.open((ActionLink) e.getSource(), project, id, type));
         link.getAccessibleContext().setAccessibleDescription(description);
         var comment = new JBLabel(description, UIUtil.ComponentStyle.SMALL, UIUtil.FontColor.BRIGHTER);
-        form.addComponent(link, JBUI.scale(12)).addComponent(comment, JBUI.scale(2));
+        // The form scales the gaps
+        form.addComponent(link, 12).addComponent(comment, 2);
     }
 
     @Override

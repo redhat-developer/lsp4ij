@@ -14,11 +14,15 @@
 package com.redhat.devtools.lsp4ij.settings;
 
 import com.intellij.ide.actions.ShowSettingsUtilImpl;
+import com.intellij.ide.impl.HeadlessDataManager;
+import com.intellij.openapi.actionSystem.UiDataProvider;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurableEP;
+import com.intellij.openapi.options.ConfigurableGroup;
 import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.options.ShowSettingsUtil;
+import com.intellij.openapi.options.ex.Settings;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -28,6 +32,8 @@ import com.redhat.devtools.lsp4ij.dap.settings.DebugAdapterServerListConfigurabl
 import com.redhat.devtools.lsp4ij.settings.runtimes.RuntimesConfigurable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.concurrency.Promise;
+import org.jetbrains.concurrency.Promises;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +66,60 @@ public class LanguageServersConfigurableTest extends LightPlatformTestCase {
                 DebugAdapterServerListConfigurable.class), opened);
     }
 
+    public void testALinkInOpenSettingsSelectsItsPageThere() {
+        HeadlessDataManager.fallbackToProductionDataManager(getTestRootDisposable());
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), ShowSettingsUtil.class,
+                new ShowSettingsUtilImpl() {
+                    @Override
+                    public <T extends Configurable> void showSettingsDialog(@Nullable Project project,
+                                                                            @NotNull Class<T> page) {
+                        fail("Opens other settings for " + page);
+                    }
+                }, getTestRootDisposable());
+        List<Configurable> pages = List.of(new LanguageServerListConfigurable(getProject()),
+                new RuntimesConfigurable(getProject()), new DebugAdapterServerListConfigurable(getProject()));
+        var selected = new ArrayList<Configurable>();
+        var settings = new Settings(List.of(new ConfigurableGroup() {
+            @Override
+            public String getDisplayName() {
+                return "Settings";
+            }
+
+            @Override
+            public Configurable @NotNull [] getConfigurables() {
+                return pages.toArray(Configurable[]::new);
+            }
+        })) {
+            @Override
+            protected void setSearchText(@Nullable String search) {
+                // No search
+            }
+
+            @Override
+            protected void checkModifiedImpl(@NotNull Configurable configurable) {
+                // Nothing is modified
+            }
+
+            @Override
+            protected @Nullable Configurable getConfigurableWithInitializedUiComponentImpl(
+                    @NotNull Configurable configurable, boolean initializeUiComponentIfNotYet) {
+                return configurable;
+            }
+
+            @Override
+            protected @NotNull Promise<? super Object> selectImpl(Configurable configurable) {
+                selected.add(configurable);
+                return Promises.resolvedPromise();
+            }
+        };
+        var dialog = UiDataProvider.wrapComponent(new LanguageServersConfigurable(getProject()).createComponent(),
+                sink -> sink.set(Settings.KEY, settings));
+
+        UIUtil.findComponentsOfType(dialog, ActionLink.class).forEach(ActionLink::doClick);
+
+        assertEquals(pages, selected);
+    }
+
     public void testTheListOfTheLanguageServersIsThePageServersBelowTheLinks() {
         // Other plugins may add pages below the one of LSP4IJ, with this id
         assertEquals("LanguageServers", assertRegistered(LanguageServersConfigurable.class).id);
@@ -75,7 +135,8 @@ public class LanguageServersConfigurableTest extends LightPlatformTestCase {
     /**
      * Returns the only registration of the given page, whose id and name are those which the page gives.
      */
-    private @NotNull ConfigurableEP<Configurable> assertRegistered(@NotNull Class<? extends SearchableConfigurable> type) {
+    private @NotNull ConfigurableEP<Configurable> assertRegistered(
+            @NotNull Class<? extends SearchableConfigurable> type) {
         var page = assertOneElement(Configurable.PROJECT_CONFIGURABLE.getExtensions(getProject()).stream()
                 .filter(ep -> type.getName().equals(ep.instanceClass))
                 .toList());
