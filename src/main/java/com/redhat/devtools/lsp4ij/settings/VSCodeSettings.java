@@ -172,8 +172,12 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     public void beforeConfigurationSent(@NotNull LanguageClientImpl client) {
         // Known also if its settings can't be found, so that a later change is sent to it
         given.putIfAbsent(client, new JsonObject());
-        JsonObject found = findToSend(client.getServerDefinition());
-        given.put(client, found != null ? found : new JsonObject());
+        JsonObject found;
+        do {
+            found = findToSend(client.getServerDefinition());
+            given.put(client, found != null ? found : new JsonObject());
+            // Again if they changed meanwhile, as tell() compared the record before this one then
+        } while (!Objects.equals(found, findToSend(client.getServerDefinition())));
     }
 
     /**

@@ -104,6 +104,8 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
     // Whether each folder has its own instance of the language server: the one of the folder "b" is the other server
     private volatile boolean perFolder;
+    // Runs once, while the event dispatch thread looks up the settings of the file which a language server gets
+    private volatile @Nullable Runnable duringLookup;
     // Whether the notification fails
     private volatile boolean fails;
     private Disposable projectLifetime;
@@ -166,6 +168,16 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
                         return new PerFolderStrategy();
                     }
                 }) : features;
+            }
+
+            @Override
+            public @NotNull String getId() {
+                var run = duringLookup;
+                if (run != null && ApplicationManager.getApplication().isDispatchThread()) {
+                    duringLookup = null;
+                    run.run();
+                }
+                return super.getId();
             }
 
             @Override
@@ -397,6 +409,23 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
 
         awaitChange(sentToA);
         assertSent("the instance of a", a, server, sentToA, WITH_FILE);
+    }
+
+    public void testAFileTurnedOffWhileAServerStartsIsSentOnceItIsOnAgain() throws Exception {
+        writeFile(FILE);
+        open();
+        var wrapper = start();
+        var client = wrapper.getLanguageClient();
+        assertNotNull(client);
+        // As at its start
+        settings().forget(client);
+        duringLookup = () -> settings().setUsed(false);
+        settings().beforeConfigurationSent(client);
+        assertNull("the file must be turned off during the lookup", duringLookup);
+
+        int sent = changes().size();
+        settings().setUsed(true);
+        assertSent("the language server doesn't have the settings", wrapper, sent, WITH_FILE);
     }
 
     public void testAStoppedInstanceIsForgotten() throws Exception {
