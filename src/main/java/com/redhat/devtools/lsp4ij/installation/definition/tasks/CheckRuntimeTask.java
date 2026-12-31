@@ -21,6 +21,7 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.util.ThreeState;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -32,9 +33,14 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import java.io.File;
+import java.util.HashMap;
+import java.util.logging.Level;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -202,7 +208,7 @@ public class CheckRuntimeTask extends InstallerTask {
                             + "</i> can't run: " + escapeXmlEntities(error) + ".</p>", List.of(), true);
             return false;
         }
-        var outcome = exec.runWithoutLock(context);
+        var outcome = useInstalledRuntime(exec, context, exec.runWithoutLock(context));
         if (outcome.succeeded()) {
             return context.getAction() != InstallerContext.InstallerAction.START || checkServerProgram(context);
         }
@@ -212,6 +218,100 @@ public class CheckRuntimeTask extends InstallerTask {
             report(context, ExecTask.getWorkingDir(workingDir, context), outcome);
         }
         return false;
+    }
+
+    /**
+     * Has the commands of an installation, as {@code npm install}, find the Node.js which LSP4IJ installed, when the
+     * one of the user is missing or not supported by the server, whose {@code start} this task is (#3017).
+     *
+     * @param context the context of the installation.
+     */
+    @ApiStatus.Internal
+    public void useInstalledRuntime(@NotNull InstallerContext context) {
+        if (findInstalledRuntime() == null) {
+            return;
+        }
+        putRuntimeProgram(context);
+        var exec = createExec(timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS);
+        if (getCommandError(exec, context) == null) {
+            useInstalledRuntime(exec, context, exec.runWithoutLock(context));
+        }
+    }
+
+    /**
+     * Runs the command again with the Node.js which LSP4IJ installed first on the PATH, when the given outcome is the
+     * one of a runtime which doesn't run or which the server doesn't support. If it then runs, the context keeps that
+     * PATH. It doesn't when the command names the runtime by its path, or when a version manager puts its own first.
+     *
+     * @return the outcome with the runtime which the server gets.
+     */
+    private @NotNull ExecTask.Outcome useInstalledRuntime(@NotNull ExecTask exec,
+                                                          @NotNull InstallerContext context,
+                                                          @NotNull ExecTask.Outcome outcome) {
+        var installed = findInstalledRuntime();
+        if (installed == null) {
+            return outcome;
+        }
+        var found = findVersion(outcome);
+        var range = version != null ? RuntimeVersionRange.parse(version) : null;
+        if (outcome.succeeded() && (range == null || found == null || range.contains(found))) {
+            return outcome;
+        }
+        checkCanceled();
+        Map<String, String> environment = context.getEnvironment();
+        String runtimePath = getRuntimePath(installed, environment);
+        context.setEnvironment(withPath(environment, runtimePath));
+        putRuntimeProgram(context);
+        var again = exec.runWithoutLock(context);
+        var foundAgain = findVersion(again);
+        if (again.succeeded() && foundAgain != null && foundAgain.text().equals(installed.version().text())) {
+            context.setRuntimePath(runtimePath);
+            context.print("Node.js " + installed.version().text() + " in " + installed.home() + " is used.");
+            context.log(Level.INFO, "using Node.js " + installed.version().text() + " in " + installed.home()
+                    + ", as the one of the PATH " + (outcome.succeeded() ? "is " + found.text() : "doesn't run"));
+            return again;
+        }
+        context.setEnvironment(environment);
+        putRuntimeProgram(context);
+        return outcome;
+    }
+
+    private static @NotNull String getRuntimePath(@NotNull InstalledRuntimes.InstalledRuntime installed,
+                                                  @NotNull Map<String, String> environment) {
+        String path = CommandUtils.getVariable(environment, "PATH");
+        return installed.binDirectory() + (path != null && !path.isEmpty() ? File.pathSeparator + path : "");
+    }
+
+    private static @NotNull Map<String, String> withPath(@NotNull Map<String, String> environment,
+                                                         @NotNull String path) {
+        Map<String, String> result = new HashMap<>(environment);
+        if (SystemInfo.isWindows) {
+            // As Path
+            result.keySet().removeIf("PATH"::equalsIgnoreCase);
+        }
+        result.put("PATH", path);
+        return result;
+    }
+
+    /**
+     * Returns the newest Node.js which LSP4IJ installed and which the server supports, or null when there is none, or
+     * when this task checks another runtime.
+     */
+    private @Nullable InstalledRuntimes.InstalledRuntime findInstalledRuntime() {
+        var range = version != null ? RuntimeVersionRange.parse(version) : null;
+        return !programs.contains("node") || version != null && range == null ? null
+                : InstalledRuntimes.getInstance().find(range).orElse(null);
+    }
+
+    /**
+     * Returns the version which the command printed, or null: java -version prints its version on the standard error.
+     */
+    private static @Nullable RuntimeVersion findVersion(@NotNull ExecTask.Outcome outcome) {
+        return outcome.printed().stream()
+                .map(RuntimeVersion::find)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
     }
 
     private void putRuntimeProgram(@NotNull InstallerContext context) {
@@ -254,6 +354,28 @@ public class CheckRuntimeTask extends InstallerTask {
      * @return what is found.
      */
     @NotNull RuntimeLookup lookUp(@NotNull InstallerContext context, @NotNull RuntimeLookup.Cache cache) {
+        var lookup = lookUpInEnvironment(context, cache);
+        var installed = switch (lookup.state()) {
+            case MISSING, DOES_NOT_RUN, TOO_OLD, TOO_NEW -> findInstalledRuntime();
+            case FOUND, NOT_CHECKED -> null;
+        };
+        if (installed == null) {
+            return lookup;
+        }
+        // The one which the server then starts with
+        Map<String, String> environment = context.getEnvironment();
+        context.setEnvironment(withPath(environment, getRuntimePath(installed, environment)));
+        try {
+            var again = lookUpInEnvironment(context, cache);
+            return again.state() == RuntimeLookup.State.FOUND
+                    && installed.version().text().equals(again.version()) ? again : lookup;
+        } finally {
+            context.setEnvironment(environment);
+        }
+    }
+
+    private @NotNull RuntimeLookup lookUpInEnvironment(@NotNull InstallerContext context,
+                                                       @NotNull RuntimeLookup.Cache cache) {
         putRuntimeProgram(context);
         // Not the timeout of the task, as servers which run the same command share what it says
         var exec = createExec(LOOKUP_TIMEOUT_MILLIS);
@@ -319,12 +441,7 @@ public class CheckRuntimeTask extends InstallerTask {
 
     private @NotNull RuntimeLookup describe(@NotNull String runtimeName, @NotNull RuntimeLookup.Result result) {
         var outcome = result.outcome();
-        // java -version prints its version on the standard error
-        var found = outcome.printed().stream()
-                .map(RuntimeVersion::find)
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
+        var found = findVersion(outcome);
         var range = version != null ? RuntimeVersionRange.parse(version) : null;
         RuntimeLookup.State state;
         String problem = null;

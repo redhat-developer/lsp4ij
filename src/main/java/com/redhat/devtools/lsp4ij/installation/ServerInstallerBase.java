@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -1255,6 +1256,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
      *                       null for the IDE's.
      * @param startAgain     what starts the server again, once an action of the message of a failed check, as one which
      *                       sets a version of the runtime for the project, fixed what made it fail, or null.
+     * @param runtimePath    gets the PATH which the server has to start with, when it needs the runtime which LSP4IJ
+     *                       installed (#3017).
      * @return why the server can't start, or null if it can.
      */
     @ApiStatus.Internal
@@ -1262,7 +1265,8 @@ public abstract class ServerInstallerBase implements ServerInstaller {
                                                              @Nullable String commandLine,
                                                              @Nullable String startDirectory,
                                                              @Nullable Map<String, String> environment,
-                                                             @Nullable Runnable startAgain) {
+                                                             @Nullable Runnable startAgain,
+                                                             @NotNull Consumer<String> runtimePath) {
         return null;
     }
 

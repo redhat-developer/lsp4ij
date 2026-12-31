@@ -27,9 +27,11 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.CheckRuntimeTask;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import java.util.function.Consumer;
 import kotlinx.coroutines.CoroutineScope;
 import kotlinx.coroutines.CoroutineScopeKt;
 import kotlinx.coroutines.JobKt;
@@ -375,6 +377,9 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         context.clear();
         context.clearDownloadedReleases();
         context.print(installerDescriptor.getName());
+        if (installerDescriptor.getStart() instanceof CheckRuntimeTask checkRuntime) {
+            checkRuntime.useInstalledRuntime(context);
+        }
 
         try {
             runPreInstallActions(context);
@@ -491,6 +496,8 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
      * @param environment         the environment of the process of the server, which the commands of the check run in,
      *                            or null for the IDE's.
      * @param startAgain          what starts the server again, once an action fixed what made the check fail, or null.
+     * @param runtimePath         gets the PATH which the server has to start with, when it needs the runtime which
+     *                            LSP4IJ installed (#3017).
      * @param consoleProviders    the consoles which the check prints to.
      * @return why the server can't start, or null if it can.
      */
@@ -500,6 +507,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                                                                      @Nullable String startDirectory,
                                                                      @Nullable Map<String, String> environment,
                                                                      @Nullable Runnable startAgain,
+                                                                     @NotNull Consumer<String> runtimePath,
                                                                      @NotNull Supplier<List<ConsoleProvider>> consoleProviders) {
         if (installerDescriptor == null || installerDescriptor.getStart() == null) {
             return null;
@@ -508,7 +516,13 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         context.setConsoleProviders(consoleProviders);
         context.setStartAgain(startAgain);
         context.setEnvironment(environment);
-        return getInstance().start(installerDescriptor, commandLine, startDirectory, context) ? null : context.getStartFailure();
+        if (!getInstance().start(installerDescriptor, commandLine, startDirectory, context)) {
+            return context.getStartFailure();
+        }
+        if (context.getRuntimePath() != null) {
+            runtimePath.accept(context.getRuntimePath());
+        }
+        return null;
     }
 
     /**

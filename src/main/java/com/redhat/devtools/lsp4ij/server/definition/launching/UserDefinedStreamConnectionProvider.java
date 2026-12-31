@@ -74,4 +74,12 @@ public class UserDefinedStreamConnectionProvider extends OSProcessStreamConnecti
         var commandLine = getCommandLine();
         return commandLine != null ? commandLine.getEffectiveEnvironment() : Map.of();
     }
+
+    @Override
+    public void setStartPath(@NotNull String path) {
+        var commandLine = getCommandLine();
+        if (commandLine != null) {
+            commandLine.withEnvironment("PATH", path);
+        }
+    }
 }

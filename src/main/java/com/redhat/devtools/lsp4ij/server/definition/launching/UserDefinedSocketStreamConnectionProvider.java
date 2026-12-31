@@ -16,6 +16,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import com.redhat.devtools.lsp4ij.server.SocketStreamConnectionProvider;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -33,6 +34,8 @@ public class UserDefinedSocketStreamConnectionProvider extends SocketStreamConne
     private final @NotNull Project project;
     // Creates the command line of the language server with its port, or null if LSP4IJ connects to one which runs
     private final @Nullable IntFunction<GeneralCommandLine> commandLine;
+    // The PATH which the check before the start sets, which each command line then gets, or null
+    private final @NotNull AtomicReference<@Nullable String> startPath;
 
     public UserDefinedSocketStreamConnectionProvider(@NotNull Direction direction,
                                                      @Nullable String host,
@@ -40,10 +43,31 @@ public class UserDefinedSocketStreamConnectionProvider extends SocketStreamConne
                                                      @Nullable IntFunction<GeneralCommandLine> commandLine,
                                                      @NotNull UserDefinedLanguageServerDefinition serverDefinition,
                                                      @NotNull Project project) {
-        super(direction, host, port, commandLine);
+        this(direction, host, port, commandLine, serverDefinition, project, new AtomicReference<>());
+    }
+
+    private UserDefinedSocketStreamConnectionProvider(@NotNull Direction direction,
+                                                      @Nullable String host,
+                                                      int port,
+                                                      @Nullable IntFunction<GeneralCommandLine> commandLine,
+                                                      @NotNull UserDefinedLanguageServerDefinition serverDefinition,
+                                                      @NotNull Project project,
+                                                      @NotNull AtomicReference<@Nullable String> startPath) {
+        super(direction, host, port, withPath(commandLine, startPath));
+        this.startPath = startPath;
         this.serverDefinition = serverDefinition;
         this.project = project;
-        this.commandLine = commandLine;
+        this.commandLine = withPath(commandLine, startPath);
+    }
+
+    private static @Nullable IntFunction<GeneralCommandLine> withPath(
+            @Nullable IntFunction<GeneralCommandLine> commandLine,
+            @NotNull AtomicReference<@Nullable String> startPath) {
+        return commandLine == null ? null : port -> {
+            String path = startPath.get();
+            var created = commandLine.apply(port);
+            return path != null ? created.withEnvironment("PATH", path) : created;
+        };
     }
 
     @Override
@@ -74,5 +98,10 @@ public class UserDefinedSocketStreamConnectionProvider extends SocketStreamConne
     @Override
     public @NotNull Map<String, String> getStartEnvironment() {
         return commandLine != null ? commandLine.apply(0).getEffectiveEnvironment() : Map.of();
+    }
+
+    @Override
+    public void setStartPath(@NotNull String path) {
+        startPath.set(path);
     }
 }

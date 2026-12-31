@@ -367,7 +367,8 @@ public class UnresolvedPropertyTest {
     private static @Nullable InstallerContext.StartFailure startFileExists(@NotNull Map<String, Object> onFail) {
         return ServerInstallerManager.checkStart(load("my-server", "start", "fileExists",
                         Map.of("file", TYPO + "/server", "onFail", onFail)), null, "server", null, null, null,
-                List::of);
+                path -> {
+                }, List::of);
     }
 
     @Test
@@ -491,7 +492,8 @@ public class UnresolvedPropertyTest {
 
     private static @Nullable InstallerContext.StartFailure start(@Nullable String id, @NotNull Map<String, Object> task) {
         return ServerInstallerManager.checkStart(load(id, "start", "checkRuntime", task), null, "server", null, null,
-                null, List::of);
+                null, path -> {
+                }, List::of);
     }
 
     private static @NotNull ServerInstallerDescriptor load(@Nullable String id, @NotNull String section,

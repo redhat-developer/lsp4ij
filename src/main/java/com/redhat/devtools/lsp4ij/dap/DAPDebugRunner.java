@@ -14,6 +14,7 @@ import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.ExecutionResult;
 import com.intellij.execution.RunCanceledByUserException;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.RunProfile;
 import com.intellij.execution.configurations.RunProfileState;
 import com.intellij.execution.configurations.RunnerSettings;
@@ -36,6 +37,7 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.xdebugger.*;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationBase;
@@ -50,6 +52,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionOffer;
+import java.util.LinkedHashMap;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
@@ -505,7 +508,9 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 var failure = installer.checkStart(project, command, directory, environment,
-                        () -> ExecutionUtil.restart(env));
+                        () -> ExecutionUtil.restart(env),
+                        path -> env.putUserData(DefaultDebugAdapterDescriptor.CHECKED_ENV_DATA,
+                                withPath(envData, path)));
                 // A check which was cancelled meanwhile starts no debug session: onCancel() ends the run
                 indicator.checkCanceled();
                 ApplicationManager.getApplication().invokeLater(() -> {
@@ -547,6 +552,21 @@ public class DAPDebugRunner extends AsyncProgramRunner<RunnerSettings> {
             }
         }.queue();
         return promise;
+    }
+
+    /**
+     * Returns the given environment variables with the given PATH, with which the debug adapter finds the runtime which
+     * LSP4IJ installed (#3017).
+     */
+    static @NotNull EnvironmentVariablesData withPath(@Nullable EnvironmentVariablesData envData,
+                                                      @NotNull String path) {
+        Map<String, String> variables = new LinkedHashMap<>(envData != null ? envData.getEnvs() : Map.of());
+        if (SystemInfo.isWindows) {
+            // As Path
+            variables.keySet().removeIf("PATH"::equalsIgnoreCase);
+        }
+        variables.put("PATH", path);
+        return EnvironmentVariablesData.create(variables, envData == null || envData.isPassParentEnvs());
     }
 
     /**

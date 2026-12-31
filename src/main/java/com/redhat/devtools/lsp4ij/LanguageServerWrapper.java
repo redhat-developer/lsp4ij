@@ -1238,7 +1238,7 @@ public class LanguageServerWrapper implements Disposable {
             return;
         }
         var failure = installer.checkStart(initialProject, command, start.getStartDirectory(),
-                start.getStartEnvironment(), this::restart);
+                start.getStartEnvironment(), this::restart, start::setStartPath);
         if (failure != null) {
             throw new StartCheckFailedException(failure);
         }
