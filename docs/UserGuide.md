@@ -435,8 +435,15 @@ LSP4IJ, and wins over `.vscode/settings.json` too; the configuration of this pro
 
 LSP4IJ uses the file only in a project which you trust, as a setting can name a program which the language server runs.
 It reads the file again when it is saved, created or deleted, and sends the new configuration to the language servers
-whose configuration that changes. A file which isn't valid JSON is left out, with a warning in the log: the language
-servers keep the settings which they had of it.
+whose configuration that changes. Of a file which isn't valid JSON, the language servers get the settings which can
+still be read, as in VS Code, with a warning in the log. If none can be read, or in an IDE without the JSON plugin, they
+keep the settings which they had of it.
+
+With the JSON plugin, the editor of the file completes the settings of your language servers, shows their
+descriptions, and marks their wrong values, with the JSON Schemas of their configurations. Other settings, as those of
+VS Code itself or of an extension, are never marked, nor are comments and trailing commas.
+
+![Completion of the settings of a language server in .vscode/settings.json](./images/VSCodeSettingsCompletion.png)
 
 A language server gets only the settings of its own sections: the first part of the keys which the JSON Schema of its
 configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`

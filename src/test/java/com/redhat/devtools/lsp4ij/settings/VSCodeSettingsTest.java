@@ -34,6 +34,7 @@ import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.xmlb.XmlSerializer;
@@ -262,7 +263,26 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         assertSent("the file is created", wrapper, sent, WITH_FILE);
     }
 
-    public void testABrokenFileKeepsTheLastSettings() throws Exception {
+    public void testABrokenFileGivesWhatCanBeRead() throws Exception {
+        writeFile("{\"server.mode\": \"file\", \"server.level\": ");
+        open();
+        var wrapper = start();
+        awaitReads();
+        PlatformTestUtil.waitWithEventsDispatching("a file which is broken from the start gives what can be read",
+                () -> json(WITH_FILE).equals(changes().get(changes().size() - 1).getSettings()), TIMEOUT_SECONDS);
+
+        int sent = changes().size();
+        writeInTheIde("{\"server.mode\": \"changed\", <<<<<<<");
+        assertSent("it is changed", wrapper, sent, "{\"server\": {\"mode\": \"changed\", \"level\": 1}}");
+
+        sent = changes().size();
+        writeInTheIde("<<<<<<<");
+        assertSent("nothing of it is an object", wrapper, sent);
+    }
+
+    public void testABrokenFileOfWhichNothingCanBeReadKeepsTheLastSettings() throws Exception {
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), VSCodeSettingsRecovery.class,
+                (project, content) -> null, getTestRootDisposable());
         writeFile("{\"server.mode\": ");
         open();
         var wrapper = start();

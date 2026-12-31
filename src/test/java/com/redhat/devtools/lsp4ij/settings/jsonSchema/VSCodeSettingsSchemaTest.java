@@ -1,0 +1,109 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.settings.jsonSchema;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Tests the JSON Schema which {@link VSCodeSettingsSchema} makes of those of several language servers (#2920).
+ */
+public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
+
+    public void testASettingInAnObjectHasItsDottedKeyToo() {
+        assertProperties("""
+                {
+                  "a": {"properties": {"b": {"properties": {"c": {"type": "string"}}}}},
+                  "a.b": {"properties": {"c": {"type": "string"}}},
+                  "a.b.c": {"type": "string"}
+                }""", """
+                {"properties": {"a": {"properties": {"b": {"properties": {"c": {"type": "string"}}}}}}}""");
+    }
+
+    public void testASettingOfTwoLanguageServersAllowsTheValuesOfBoth() {
+        String first = "{\"properties\": {\"a\": {\"type\": \"string\", \"description\": \"First\"}, \"b\": {}}}";
+        String second = "{\"properties\": {\"a\": {\"type\": \"number\"}, \"b\": {}}}";
+        assertProperties("""
+                {
+                  "a": {"description": "First", "anyOf": [{"type": "string", "description": "First"},
+                                                          {"type": "number"}]},
+                  "b": {}
+                }""", first, second);
+    }
+
+    public void testAReferenceIsToTheSchemaOfItsLanguageServer() {
+        String schema = "{\"$id\": \"x\", \"definitions\": {\"d\": {\"type\": \"%s\"}},"
+                + " \"properties\": {\"%s\": {\"$ref\": \"#/definitions/d\"}}}";
+        var result = create(schema.formatted("string", "a"), schema.formatted("number", "b"));
+        assertEquals("string", resolve(result, "a").get("type").getAsString());
+        assertEquals("number", resolve(result, "b").get("type").getAsString());
+        assertFalse(result.getAsJsonObject("definitions").getAsJsonObject("server0").has("$id"));
+    }
+
+    public void testWhatIsNoSchemaIsLeftOut() {
+        assertProperties("{\"a\": {}}", "{\"properties\": ", "[]", "{}", "{\"properties\": 1}",
+                "{\"properties\": {\"a\": {}, \"files.a\": {}, \"$schema\": {}}}");
+    }
+
+    public void testTheSchemasOfAllTemplatesTogether() {
+        var schemas = LanguageServerTemplateManager.getInstance().getTemplates().stream()
+                .map(template -> template.getConfigurationSchema())
+                .filter(schema -> schema != null && !schema.isBlank())
+                .toList();
+        assertTrue("the templates must have schemas", schemas.size() > 5);
+        var result = create(schemas.toArray(String[]::new));
+        assertFalse("any other key is allowed", result.has("additionalProperties"));
+        assertTrue(result.getAsJsonObject("properties").has("gopls"));
+        assertReferences(result, result);
+    }
+
+    private static void assertReferences(@NotNull JsonObject root, @NotNull JsonElement element) {
+        if (element instanceof JsonObject object) {
+            if (object.has("$ref") && object.get("$ref").isJsonPrimitive()) {
+                find(root, object.get("$ref").getAsString());
+            }
+            object.entrySet().forEach(entry -> assertReferences(root, entry.getValue()));
+        } else if (element.isJsonArray()) {
+            element.getAsJsonArray().forEach(item -> assertReferences(root, item));
+        }
+    }
+
+    private static @NotNull JsonObject resolve(@NotNull JsonObject root, @NotNull String property) {
+        return find(root, root.getAsJsonObject("properties").getAsJsonObject(property).get("$ref").getAsString());
+    }
+
+    private static @NotNull JsonObject find(@NotNull JsonObject root, @NotNull String reference) {
+        assertTrue(reference, reference.startsWith("#/"));
+        JsonObject current = root;
+        for (String name : reference.substring(2).split("/")) {
+            current = Objects.requireNonNull(current.getAsJsonObject(name), reference);
+        }
+        return current;
+    }
+
+    private static @NotNull JsonObject create(@NotNull String... schemas) {
+        return JsonParser.parseString(VSCodeSettingsSchema.create(List.of(schemas))).getAsJsonObject();
+    }
+
+    private static void assertProperties(@NotNull String expected, @NotNull String... schemas) {
+        assertEquals(JsonParser.parseString(expected), create(schemas).get("properties"));
+    }
+}

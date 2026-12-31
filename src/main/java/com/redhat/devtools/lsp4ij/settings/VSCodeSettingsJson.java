@@ -162,11 +162,19 @@ public final class VSCodeSettingsJson {
 
     private static void addSections(@NotNull JsonObject object, @NotNull Set<String> sections) {
         object.keySet().stream()
-                // As "$schema", which is no setting
-                .filter(key -> !key.startsWith("$"))
+                .filter(VSCodeSettingsJson::isOfLanguageServer)
                 .map(VSCodeSettingsJson::getSection)
-                .filter(section -> !section.isEmpty() && !SECTIONS_OF_VS_CODE.contains(section))
                 .forEach(sections::add);
+    }
+
+    /**
+     * Returns true if the given key of the JSON Schema or of the configuration of a language server is a setting of it
+     * in the file, and not one of VS Code itself.
+     */
+    public static boolean isOfLanguageServer(@NotNull String key) {
+        String section = getSection(key);
+        // As "$schema", which is no setting
+        return !key.startsWith("$") && !section.isEmpty() && !SECTIONS_OF_VS_CODE.contains(section);
     }
 
     private static @Nullable JsonElement parseLeniently(@Nullable String content) {

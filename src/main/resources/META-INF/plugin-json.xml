@@ -3,6 +3,14 @@
     <extensions defaultExtensionNs="com.intellij">
         <projectService
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPServerConfigurationJsonSchemaManager"/>
+        <!-- .vscode/settings.json (#2920) -->
+        <projectService
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.jsonSchema.VSCodeSettingsJsonSchemaManager"/>
+        <applicationService
+                serviceInterface="com.redhat.devtools.lsp4ij.settings.VSCodeSettingsRecovery"
+                serviceImplementation="com.redhat.devtools.lsp4ij.settings.jsonSchema.VSCodeSettingsPsiRecovery"/>
+        <json.jsonStandardComplianceProvider
+                implementation="com.redhat.devtools.lsp4ij.settings.jsonSchema.VSCodeSettingsComplianceProvider"/>
     </extensions>
     <extensions defaultExtensionNs="JavaScript.JsonSchema">
         <ProviderFactory

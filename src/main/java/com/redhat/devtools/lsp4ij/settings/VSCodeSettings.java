@@ -112,7 +112,7 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     private final @NotNull Project project;
     // The folder which has .vscode, or null for a project without one, as the default project
     private final @Nullable Path base;
-    // The last valid settings of the file, empty if it has none or isn't there, and null until it is read
+    // The last settings which could be read of the file, empty if it has none or isn't there, and null until it is read
     private volatile @Nullable JsonObject settings;
     // Whether settings were asked for while the project wasn't trusted, which are given once it is
     private volatile boolean withheld;
@@ -344,7 +344,7 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
             }
             Path file = getFile();
             try {
-                current = parse(Files.readString(file, StandardCharsets.UTF_8));
+                current = parse(Files.readString(file, StandardCharsets.UTF_8), false);
             } catch (NoSuchFileException e) {
                 LOGGER.debug("No {}", file);
             } catch (IOException e) {
@@ -376,20 +376,53 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Returns the settings of the given content, or null if it is broken, which is logged once per content.
+     * Returns true if the given file is the {@code .vscode/settings.json} of the project.
      */
-    private @Nullable JsonObject parse(@NotNull String content) {
+    public boolean isSettingsFile(@NotNull VirtualFile file) {
+        return base != null && FILE_NAME.equals(file.getName()) && file.isInLocalFileSystem()
+                && FileUtil.pathsEqual(file.getPath(), FileUtil.toSystemIndependentName(getFile().toString()));
+    }
+
+    /**
+     * Returns the JSON Schemas of the configurations of the user-defined language servers, for the completion in the
+     * file.
+     */
+    public @NotNull List<String> getSchemas() {
+        return getUserDefinedServers().stream()
+                .map(definition -> UserDefinedLanguageServerStore.of(definition).getConfigurations()
+                        .getLanguageServerSettings(definition.getId()))
+                .filter(Objects::nonNull)
+                .map(LanguageServerSettings.LanguageServerDefinitionSettings::getConfigurationSchemaContent)
+                .filter(schema -> schema != null && !schema.isBlank())
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * Returns the settings of the given content, or null if it is broken, which is logged once per content.
+     *
+     * @param inReadAction true to read what can be read of a broken content, which needs a read action.
+     */
+    private @Nullable JsonObject parse(@NotNull String content, boolean inReadAction) {
         try {
             return VSCodeSettingsJson.parse(content);
         } catch (JsonParseException e) {
+            var recovery = VSCodeSettingsRecovery.getInstance();
+            if (recovery != null && !inReadAction) {
+                // The first read: the one of the IDE, which follows it, reads what can be read, and logs it
+                return null;
+            }
+            JsonObject recovered = recovery != null ? recovery.recover(project, content) : null;
             if (!content.equals(brokenContent)) {
                 brokenContent = content;
                 JsonObject current = settings;
-                LOGGER.warn("{} isn't valid, {}: {}", getFile(), current == null || current.isEmpty()
+                LOGGER.warn("{} isn't valid, {}: {}", getFile(), recovered != null
+                        ? "and only those of its settings are used which can still be read"
+                        : current == null || current.isEmpty()
                         ? "and its settings aren't used"
                         : "and the language servers keep the settings which they have of it", e.getMessage());
             }
-            return null;
+            return recovered;
         }
     }
 
@@ -462,7 +495,7 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
             read = new JsonObject();
         } else {
             try {
-                read = parse(VfsUtilCore.loadText(file));
+                read = parse(VfsUtilCore.loadText(file), true);
             } catch (IOException e) {
                 LOGGER.warn("{} can't be read: the language servers keep the settings which they have of it",
                         file.getPath(), e);

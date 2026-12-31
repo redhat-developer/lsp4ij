@@ -1,0 +1,149 @@
+/*******************************************************************************
+ * Copyright (c) 2026 Red Hat Inc. and others.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0, or the Apache License, Version 2.0
+ * which is available at https://www.apache.org/licenses/LICENSE-2.0.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR Apache-2.0
+ *
+ * Contributors:
+ *     Red Hat Inc. - initial API and implementation
+ *******************************************************************************/
+package com.redhat.devtools.lsp4ij.settings.jsonSchema;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettingsJson;
+import org.jetbrains.annotations.NotNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Makes one JSON Schema for {@code .vscode/settings.json} of those of the configurations of the language servers
+ * (#2920). It allows any other key, which can be a setting of VS Code or of an extension which LSP4IJ doesn't know.
+ */
+final class VSCodeSettingsSchema {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(VSCodeSettingsSchema.class);
+
+    private static final String PROPERTIES = "properties";
+    private static final String DEFINITIONS = "definitions";
+    private static final String ANY_OF = "anyOf";
+    private static final String REF = "$ref";
+    private static final String DESCRIPTION = "description";
+
+    private VSCodeSettingsSchema() {
+    }
+
+    /**
+     * Returns the schema with the settings of the given ones. A setting in an object, as {@code staticcheck} in
+     * {@code gopls}, is there with its dotted key too, {@code gopls.staticcheck}, as LSP4IJ reads both.
+     *
+     * @param schemas the contents of the JSON Schemas of the language servers. One which isn't valid is left out.
+     */
+    static @NotNull String create(@NotNull List<String> schemas) {
+        var properties = new JsonObject();
+        var definitions = new JsonObject();
+        for (int i = 0; i < schemas.size(); i++) {
+            JsonObject schema = parse(schemas.get(i));
+            if (schema == null || !(schema.get(PROPERTIES) instanceof JsonObject own)) {
+                continue;
+            }
+            // The whole schema is a definition of the new one, for the references to a part of it
+            String definition = "server" + i;
+            if (moveReferences(schema, "#/" + DEFINITIONS + "/" + definition)) {
+                schema.remove("$id");
+                schema.remove("$schema");
+                definitions.add(definition, schema);
+            }
+            Map<String, JsonElement> settings = new LinkedHashMap<>();
+            own.entrySet().stream()
+                    .filter(entry -> VSCodeSettingsJson.isOfLanguageServer(entry.getKey()))
+                    .forEach(entry -> settings.put(entry.getKey(), entry.getValue()));
+            own.entrySet().stream()
+                    .filter(entry -> settings.containsKey(entry.getKey()))
+                    .forEach(entry -> addDottedKeys(entry.getKey(), entry.getValue(), settings));
+            settings.forEach((key, setting) -> add(properties, key, setting));
+        }
+        var result = new JsonObject();
+        result.addProperty("$schema", "http://json-schema.org/draft-07/schema#");
+        result.addProperty("type", "object");
+        result.add(PROPERTIES, properties);
+        result.add(DEFINITIONS, definitions);
+        return result.toString();
+    }
+
+    private static JsonObject parse(@NotNull String schema) {
+        try {
+            return JsonParser.parseString(schema) instanceof JsonObject object ? object : null;
+        } catch (JsonParseException e) {
+            LOGGER.debug("A JSON Schema of a language server isn't valid", e);
+            return null;
+        }
+    }
+
+    /**
+     * Makes the references to the schema itself in the given element references to the given place.
+     *
+     * @return true if there is one.
+     */
+    private static boolean moveReferences(@NotNull JsonElement element, @NotNull String place) {
+        boolean moved = false;
+        if (element instanceof JsonObject object) {
+            if (object.get(REF) instanceof JsonElement reference && reference.isJsonPrimitive()
+                    && reference.getAsString().startsWith("#")) {
+                object.addProperty(REF, place + reference.getAsString().substring(1));
+                moved = true;
+            }
+            for (var entry : object.entrySet()) {
+                moved |= moveReferences(entry.getValue(), place);
+            }
+        } else if (element instanceof JsonArray array) {
+            for (var item : array) {
+                moved |= moveReferences(item, place);
+            }
+        }
+        return moved;
+    }
+
+    private static void addDottedKeys(@NotNull String key,
+                                      @NotNull JsonElement setting,
+                                      @NotNull Map<String, JsonElement> settings) {
+        if (setting instanceof JsonObject object && object.get(PROPERTIES) instanceof JsonObject members) {
+            for (var member : members.entrySet()) {
+                String dotted = key + "." + member.getKey();
+                settings.putIfAbsent(dotted, member.getValue());
+                addDottedKeys(dotted, member.getValue(), settings);
+            }
+        }
+    }
+
+    /**
+     * Adds a setting, which another language server may have too: a value is right if it is for one of them.
+     */
+    private static void add(@NotNull JsonObject properties, @NotNull String key, @NotNull JsonElement setting) {
+        JsonElement existing = properties.get(key);
+        if (existing == null) {
+            properties.add(key, setting);
+        } else if (!existing.equals(setting)) {
+            var both = new JsonObject();
+            if (existing instanceof JsonObject object && object.has(DESCRIPTION)) {
+                both.add(DESCRIPTION, object.get(DESCRIPTION));
+            }
+            var choices = new JsonArray();
+            choices.add(existing);
+            choices.add(setting);
+            both.add(ANY_OF, choices);
+            properties.add(key, both);
+        }
+    }
+}
