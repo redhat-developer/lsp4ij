@@ -420,7 +420,9 @@ never sent. Of its sections:
  * a dotted key and nested objects are the same setting, also with `Expand JSON when configuration is sent to the
    server` off: `"server.log.level"` of the file replaces `{"server": {"log": {"level": ...}}}` of the configuration of
    all projects;
- * a dotted key which is inside an object, as `"ui.semanticTokens"` of `gopls`, stays one key, as in VS Code;
+ * a dotted key which is inside an object, as `"ui.semanticTokens"` of `gopls`, stays one key, as in VS Code. gopls reads
+   only the last part of such a name, so `"staticcheck"` of the file replaces `"ui.diagnostic.staticcheck"` of the
+   configuration;
  * `${workspaceFolder}` is replaced by the folder of the project. A setting with another variable, such as `${env:HOME}`
    or `${config:...}`, is left out, as only VS Code and its extensions know its value. The macros of IntelliJ, such as
    `$PROJECT_DIR$`, aren't resolved in this file;

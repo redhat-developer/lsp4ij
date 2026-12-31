@@ -196,6 +196,20 @@ public class VSCodeSettingsJsonTest extends TestCase {
                 "{\"srv\": {\"ui\": {\"b\": 2}}}", null, false);
     }
 
+    public void testASettingOfGoplsKeepsTheNameWhichTheConfigurationHas() {
+        // gopls reads the last segment only, and refuses a configuration which has the setting twice
+        String configuration = "{\"gopls\": {\"ui.diagnostic.staticcheck\": false, \"formatting.gofumpt\": false}}";
+        for (String file : List.of("{\"gopls\": {\"staticcheck\": true}}", "{\"gopls.staticcheck\": true}",
+                "{\"gopls\": {\"ui.diagnostic.staticcheck\": true}}")) {
+            assertMerged("{\"gopls\": {\"ui.diagnostic.staticcheck\": true, \"formatting.gofumpt\": false}}",
+                    configuration, file, null, false);
+            assertMerged("the project wins", configuration, null, file, configuration, false);
+        }
+        assertMerged("{\"gopls\": {\"ui.diagnostic.staticcheck\": false, \"formatting.gofumpt\": false, "
+                        + "\"ui.semanticTokens\": true}}", configuration,
+                "{\"gopls\": {\"ui.semanticTokens\": true}}", null, false);
+    }
+
     public void testTheGivenElementsAreNotChanged() {
         JsonObject lower = object("{\"s\": {\"list\": [1]}}");
         JsonObject file = object("{\"s\": {\"other\": [2]}}");

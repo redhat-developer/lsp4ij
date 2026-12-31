@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Reads the JSON of a {@code .vscode/settings.json}, finds the settings in it which are for one language server, and
@@ -53,6 +54,12 @@ public final class VSCodeSettingsJson {
      */
     private static final Set<String> SECTIONS_OF_VS_CODE = Set.of("debug", "editor", "extensions", "files", "http",
             "output", "problems", "search", "security", "terminal", "testing", "window", "workbench");
+
+    /**
+     * The section of gopls, which reads only the last segment of a name in it: {@code ui.diagnostic.staticcheck} and
+     * {@code staticcheck} are the same setting, and it refuses a configuration which has both.
+     */
+    private static final String GOPLS = "gopls";
 
     private VSCodeSettingsJson() {
     }
@@ -256,7 +263,7 @@ public final class VSCodeSettingsJson {
         JsonElement above = upper != null && upper.isJsonNull() ? null : upper;
         JsonObject merged = lower instanceof JsonObject object ? object.deepCopy() : new JsonObject();
         JsonObject upperObject = above instanceof JsonObject object ? object : new JsonObject();
-        for (var entry : file.entrySet()) {
+        for (var entry : withGoplsNamesOf(file, upperObject, merged).entrySet()) {
             String key = entry.getKey();
             forEachSetting(expand ? List.of(key.split("[.]", -1)) : List.of(key), entry.getValue(), (path, value) -> {
                 if (!has(upperObject, path)) {
@@ -265,6 +272,45 @@ public final class VSCodeSettingsJson {
             });
         }
         return SettingsHelper.mergeSettings(merged, above);
+    }
+
+    /**
+     * Returns the given settings of the file, whose settings of gopls have the names which the given configurations,
+     * the first one first, write them with.
+     */
+    private static @NotNull JsonObject withGoplsNamesOf(@NotNull JsonObject file,
+                                                        @NotNull JsonObject... configurations) {
+        var gopls = new JsonObject();
+        var result = new JsonObject();
+        for (var entry : file.entrySet()) {
+            if (entry.getKey().equals(GOPLS) && entry.getValue() instanceof JsonObject section) {
+                section.entrySet().forEach(setting -> gopls.add(setting.getKey(), setting.getValue()));
+            } else if (entry.getKey().startsWith(GOPLS + ".")) {
+                gopls.add(entry.getKey().substring(GOPLS.length() + 1), entry.getValue());
+            } else {
+                result.add(entry.getKey(), entry.getValue());
+            }
+        }
+        if (gopls.isEmpty()) {
+            return file;
+        }
+        var renamed = new JsonObject();
+        for (var entry : gopls.entrySet()) {
+            String name = getLastSegment(entry.getKey());
+            renamed.add(Stream.of(configurations)
+                    .map(configuration -> configuration.get(GOPLS))
+                    .filter(JsonObject.class::isInstance)
+                    .flatMap(section -> section.getAsJsonObject().keySet().stream())
+                    .filter(key -> getLastSegment(key).equals(name))
+                    .findFirst()
+                    .orElse(entry.getKey()), entry.getValue());
+        }
+        result.add(GOPLS, renamed);
+        return result;
+    }
+
+    private static @NotNull String getLastSegment(@NotNull String key) {
+        return key.substring(key.lastIndexOf('.') + 1);
     }
 
     private static void forEachSetting(@NotNull List<String> path,
