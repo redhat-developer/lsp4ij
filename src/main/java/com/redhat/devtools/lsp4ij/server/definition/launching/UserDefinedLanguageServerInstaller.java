@@ -19,6 +19,7 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.DeclarativeLanguageServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallationContext;
@@ -145,9 +146,9 @@ public class UserDefinedLanguageServerInstaller extends DeclarativeLanguageServe
         }
         var descriptor = getServerInstallerDescriptor();
         if (descriptor != null && hasNoCheckOrRunTasks(descriptor)) {
-            String escapedName = StringUtil.escapeXmlEntities(descriptor.getName());
             var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                    "Nothing to install for <code>" + escapedName + "</code>.",
+                    StringUtil.escapeXmlEntities(LanguageServerBundle.message(
+                            "server.installer.nothing.to.install.title", descriptor.getNameWithKind())),
                     "The installer has no <code>run</code>.",
                     NotificationType.WARNING);
             Notifications.Bus.notify(notification, getProject());

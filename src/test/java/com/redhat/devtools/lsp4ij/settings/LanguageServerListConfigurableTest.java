@@ -1865,13 +1865,15 @@ public class LanguageServerListConfigurableTest extends BasePlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("Explicit Install on start-only must notify Nothing to install",
                 () -> settingsFeedback.size() == 1, 10);
         assertEquals(NotificationType.WARNING, settingsFeedback.get(0).notification().getType());
-        assertTrue(settingsFeedback.get(0).notification().getTitle().contains("Nothing to install"));
+        assertEquals("Nothing to install for Start-Only Installer (language server).",
+                settingsFeedback.get(0).notification().getTitle());
 
         perform(reinstallAction);
         PlatformTestUtil.waitWithEventsDispatching("Explicit Reinstall on start-only must notify Nothing to install",
                 () -> settingsFeedback.size() == 2, 10);
         assertEquals(NotificationType.WARNING, settingsFeedback.get(1).notification().getType());
-        assertTrue(settingsFeedback.get(1).notification().getTitle().contains("Nothing to install"));
+        assertEquals("Nothing to install for Start-Only Installer (language server).",
+                settingsFeedback.get(1).notification().getTitle());
     }
 
     public void testOpenSettingsSyncsInstallerUpdatesPreservingUserEdits() throws Exception {
