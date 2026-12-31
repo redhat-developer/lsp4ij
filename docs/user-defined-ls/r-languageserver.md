@@ -23,7 +23,8 @@ Or open an R file and click `Install R Language Server` in the banner of its edi
 ![Hover and warnings of the R Language Server](../images/user-defined-ls/r-languageserver/editor.png)
 
 At the first start, the [installer](../Installer.md) installs these packages from [CRAN](https://cran.r-project.org/)
-into `$USER_HOME$/.lsp4ij/lsp/r-languageserver`, and leaves your own R libraries as they are:
+into a folder of your R version, such as `$USER_HOME$/.lsp4ij/lsp/r-languageserver/4.5`, and leaves your own R libraries
+as they are:
 
 | Package          | For                         |
 |------------------|-----------------------------|
@@ -34,8 +35,8 @@ into `$USER_HOME$/.lsp4ij/lsp/r-languageserver`, and leaves your own R libraries
 This takes a few minutes on Linux. The installer installs nothing when R already finds `languageserver` in your own
 libraries. Install `lintr` and `styler` there too then.
 
-After an upgrade of R to another minor version, such as from 4.5 to 4.6, click `Reinstall` in the `Installer` tab of the
-language server: a package works with the version of R which installed it.
+After an upgrade of R to another minor version, such as from 4.5 to 4.6, or for a project which uses another one, click
+`Reinstall` in the `Installer` tab of the language server: a package works with the version of R which installed it.
 
 ## Configure the language server
 

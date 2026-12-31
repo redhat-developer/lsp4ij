@@ -18,19 +18,17 @@
   "run": {
     "exec": {
       "name": "Install R Language Server",
-      "workingDir": "${serverDist}",
       "ignoreStderr": true,
-      "command": "Rscript --vanilla -e \"install.packages(c('languageserver','lintr','styler'),lib='.',repos='https://cloud.r-project.org',Ncpus=4,INSTALL_opts='--no-lock')\"",
+      "command": "Rscript --vanilla -e \"l=file.path(r'---(${serverDist})---',format(getRversion()[,1:2]));dir.create(l,FALSE,TRUE)\" -e \"install.packages(c('languageserver','lintr','styler'),lib=l,repos='https://cloud.r-project.org',Ncpus=4,INSTALL_opts='--no-lock')\"",
       "onSuccess": {
         "exec": {
           "name": "Check that the packages load",
-          "workingDir": "${serverDist}",
           "ignoreStderr": true,
-          "command": "Rscript --vanilla -e \".libPaths('.')\" -e \"for(p in c('languageserver','lintr','styler'))loadNamespace(p,lib.loc='.')\"",
+          "command": "Rscript --vanilla -e \"l=file.path(r'---(${serverDist})---',format(getRversion()[,1:2]));.libPaths(l)\" -e \"for(p in c('languageserver','lintr','styler'))loadNamespace(p,lib.loc=l)\"",
           "onSuccess": {
             "configureServer": {
               "name": "Configure R Language Server command",
-              "command": "Rscript -e \".libPaths(c('${serverDist}',.libPaths()))\" -e \"languageserver::run()\"",
+              "command": "Rscript -e \"l=file.path(r'---(${serverDist})---',format(getRversion()[,1:2]));.libPaths(c(l,.libPaths()))\" -e \"languageserver::run()\"",
               "update": true
             }
           },
