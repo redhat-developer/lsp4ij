@@ -24,6 +24,7 @@ import com.intellij.xdebugger.XExpression;
 import com.intellij.xdebugger.breakpoints.SuspendPolicy;
 import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.Breakpoint;
@@ -49,7 +50,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 
 /**
  * Debug Adapter Protocol (DAP) data breakpoint handler which is working with {@link DAPDataBreakpointType}.
@@ -198,7 +198,8 @@ public class DAPDataBreakpointHandler extends BreakpointHandlerBase<XBreakpoint<
                         return null;
                     }
                     if (error != null) {
-                        updateBreakpointsOfFailedRequest(debugProtocolServer, ijBreakpoints, getCause(error).getMessage());
+                        updateBreakpointsOfFailedRequest(debugProtocolServer, ijBreakpoints,
+                                DAPErrors.getMessage(error));
                         return null;
                     }
                     var breakpoints = response != null ? response.getBreakpoints() : null;
@@ -308,7 +309,8 @@ public class DAPDataBreakpointHandler extends BreakpointHandlerBase<XBreakpoint<
         return debugProtocolServer.dataBreakpointInfo(arguments)
                 .handle((info, error) -> {
                     if (error != null) {
-                        reportRefusal(DAPBundle.message("dap.breakpoints.data.failed", name, getCause(error).getMessage()));
+                        reportRefusal(DAPBundle.message("dap.breakpoints.data.failed", name,
+                                DAPErrors.getMessage(error)));
                         return null;
                     }
                     if (info == null || info.getDataId() == null) {
@@ -395,10 +397,6 @@ public class DAPDataBreakpointHandler extends BreakpointHandlerBase<XBreakpoint<
 
     private @NotNull String getServerId() {
         return Objects.toString(debugAdapterDescriptor.getId(), "");
-    }
-
-    private static @NotNull Throwable getCause(@NotNull Throwable error) {
-        return error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
     }
 
     /**

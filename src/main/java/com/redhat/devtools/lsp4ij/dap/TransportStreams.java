@@ -9,6 +9,7 @@
 package com.redhat.devtools.lsp4ij.dap;
 
 import com.redhat.devtools.lsp4ij.internal.LoopbackAddresses;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -82,8 +83,14 @@ public abstract class TransportStreams {
 				in = socket.getInputStream();
 				out = socket.getOutputStream();
 			} catch (Exception ex) {
-				throw new RuntimeException(ex);
+				throw new RuntimeException(DAPBundle.message("dap.connection.failed", address(host, port),
+						DAPErrors.getMessage(ex)), ex);
 			} 
+		}
+
+		private static @NotNull String address(@Nullable String host, int port) {
+			String name = StringUtils.isNotBlank(host) ? host.trim() : "localhost";
+			return (name.contains(":") && !name.startsWith("[") ? "[" + name + "]" : name) + ":" + port;
 		}
 
 		/**

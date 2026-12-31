@@ -16,6 +16,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageType;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.client.variables.DAPLocations;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.OutputEventArguments;
@@ -25,7 +26,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 
 /**
@@ -126,9 +126,7 @@ final class DAPOutputLocation implements HyperlinkInfo {
                         AppExecutorUtil.getAppExecutorService())
                 .thenCompose(Function.identity())
                 .exceptionally(error -> {
-                    Throwable cause = error instanceof CompletionException && error.getCause() != null ?
-                            error.getCause() : error;
-                    report(DAPBundle.message("dap.output.location.failed", cause.getMessage()));
+                    report(DAPBundle.message("dap.output.location.failed", DAPErrors.getMessage(error)));
                     return null;
                 });
     }

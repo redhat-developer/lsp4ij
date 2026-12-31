@@ -144,7 +144,6 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -405,16 +404,12 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                     // Ignore error
                     stop();
                 } catch (Throwable e) {
-                    Throwable throwable = e;
-                    if (throwable instanceof ExecutionException && throwable.getCause() != null) {
-                        throwable = throwable.getCause();
-                    }
                     // A DAP server which printed no line that matches its ready pattern, and then nothing for the
                     // timeout, didn't start: the stop says so, as for the other DAP servers which didn't start. Nor did
                     // the start fail when the user stopped the session meanwhile: the debug adapter then answers the
                     // 'launch' which the stop interrupted with an error
                     if (serverReadyFuture.getNotReadyFailure() == null && !adapterExit.isAskedToEnd()) {
-                        print(throwable.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
+                        print(DAPErrors.getMessage(e), ConsoleViewContentType.LOG_ERROR_OUTPUT);
                     }
                     stop();
                 }
@@ -614,9 +609,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                             CompletableFuture.completedFuture(null) : client.evaluateConsoleLine(line, frameId))
                     .whenComplete((result, error) -> {
                         if (error != null) {
-                            Throwable cause = error instanceof CompletionException && error.getCause() != null ?
-                                    error.getCause() : error;
-                            print(cause.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
+                            print(DAPErrors.getMessage(error), ConsoleViewContentType.ERROR_OUTPUT);
                         } else if (result != null) {
                             printText(result, ConsoleViewContentType.NORMAL_OUTPUT, true);
                         }
@@ -663,7 +656,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
             } catch (Exception e) {
                 // The failure of the end of the session, not the ExecutionException of the wait for it
                 failure = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-                print(DAPBundle.message("dap.shutdown.request.failed", failure.getMessage()),
+                print(DAPBundle.message("dap.shutdown.request.failed", DAPErrors.getMessage(failure)),
                         ConsoleViewContentType.ERROR_OUTPUT);
             } finally {
                 try {
@@ -936,7 +929,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
         if (client != null) {
             client.pause()
                     .exceptionally(error -> {
-                        print("Pausing failed: " + error.getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
+                        print("Pausing failed: " + DAPErrors.getMessage(error), ConsoleViewContentType.ERROR_OUTPUT);
                         return null;
                     });
         }

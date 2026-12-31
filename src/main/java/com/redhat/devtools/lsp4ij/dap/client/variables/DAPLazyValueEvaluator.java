@@ -12,6 +12,7 @@ package com.redhat.devtools.lsp4ij.dap.client.variables;
 
 import com.intellij.xdebugger.frame.XFullValueEvaluator;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import org.eclipse.lsp4j.debug.ValueFormat;
 import org.eclipse.lsp4j.debug.Variable;
 import org.eclipse.lsp4j.debug.VariablesArguments;
@@ -20,7 +21,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -95,8 +95,7 @@ public class DAPLazyValueEvaluator extends XFullValueEvaluator {
         request()
                 .whenComplete((variable, error) -> {
                     if (error != null) {
-                        Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-                        callback.errorOccurred(cause.getMessage() != null ? cause.getMessage() : cause.toString());
+                        callback.errorOccurred(DAPErrors.getMessage(error));
                         return;
                     }
                     if (variable == null) {

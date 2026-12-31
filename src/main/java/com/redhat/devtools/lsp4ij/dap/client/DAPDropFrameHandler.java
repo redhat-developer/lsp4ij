@@ -18,6 +18,7 @@ import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import org.eclipse.lsp4j.debug.RestartFrameArguments;
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.NotNull;
@@ -63,7 +64,8 @@ public class DAPDropFrameHandler implements XDropFrameHandler {
         restartFrame(server, dapFrame.getFrameId(), client.getResumingRequestExecutor(), session, client.getSessionChanges(), context,
                 () -> client.stoppedOrContinuedSince(ended), error -> {
                     client.resumeRefused(ended);
-                    debugProcess.print(DAPBundle.message("dap.frames.restart.failed", error.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+                    debugProcess.print(DAPBundle.message("dap.frames.restart.failed", DAPErrors.getMessage(error)),
+                            ConsoleViewContentType.ERROR_OUTPUT);
                 });
     }
 

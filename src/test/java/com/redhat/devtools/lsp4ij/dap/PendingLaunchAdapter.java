@@ -59,6 +59,11 @@ public final class PendingLaunchAdapter {
     /** The message of the requests which it held back and then fails. */
     static final String LAUNCH_ERROR = "The start was interrupted";
 
+    /**
+     * The short form of {@link #LAUNCH_ERROR}, which isn't for the user.
+     */
+    static final String LAUNCH_ERROR_CODE = "start_interrupted";
+
     private static final long START = System.nanoTime();
     private static final CountDownLatch INPUT_CLOSED = new CountDownLatch(1);
     private static final List<JsonObject> HELD_BACK = new ArrayList<>();
@@ -197,7 +202,10 @@ public final class PendingLaunchAdapter {
         response.add("command", request.get("command"));
         response.addProperty("success", success);
         if (!success) {
-            response.addProperty("message", LAUNCH_ERROR);
+            // The short form of the error, and the message for the user
+            response.addProperty("message", LAUNCH_ERROR_CODE);
+            body = JsonParser.parseString("{\"error\":{\"id\":1,\"format\":\"The start was {how}\","
+                    + "\"variables\":{\"how\":\"interrupted\"},\"showUser\":true}}").getAsJsonObject();
         }
         if (body != null) {
             response.add("body", body);

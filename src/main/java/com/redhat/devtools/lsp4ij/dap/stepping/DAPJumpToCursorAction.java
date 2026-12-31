@@ -32,6 +32,7 @@ import com.intellij.xdebugger.XDebuggerManager;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.DAPIJUtils;
 import com.redhat.devtools.lsp4ij.dap.client.DAPSuspendContext;
 import org.eclipse.lsp4j.debug.GotoTarget;
@@ -41,7 +42,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 
 /**
@@ -142,8 +142,8 @@ public class DAPJumpToCursorAction extends AnAction implements DumbAware {
                 .exceptionally(error -> {
                     // The debug adapter refused to give the targets
                     if (session.getDebugProcess() instanceof DAPDebugProcess debugProcess) {
-                        Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-                        debugProcess.print(DAPBundle.message("dap.stepping.jumpToCursor.failed", cause.getMessage()),
+                        debugProcess.print(DAPBundle.message("dap.stepping.jumpToCursor.failed",
+                                DAPErrors.getMessage(error)),
                                 ConsoleViewContentType.ERROR_OUTPUT);
                     }
                     return null;

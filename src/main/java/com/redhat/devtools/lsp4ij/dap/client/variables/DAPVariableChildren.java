@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.dap.client.variables;
 
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.intellij.xdebugger.frame.XCompositeNode;
 import com.intellij.xdebugger.frame.XValue;
 import com.intellij.xdebugger.frame.XValueChildrenList;
@@ -23,7 +24,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Function;
 
 /**
@@ -147,8 +147,7 @@ public class DAPVariableChildren {
     }
 
     private static Void failed(@NotNull XCompositeNode node, @NotNull Throwable error) {
-        Throwable cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-        node.setErrorMessage(cause.getMessage() != null ? cause.getMessage() : cause.toString());
+        node.setErrorMessage(DAPErrors.getMessage(error));
         return null;
     }
 }
