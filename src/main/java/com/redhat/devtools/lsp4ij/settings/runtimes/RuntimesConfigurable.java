@@ -339,17 +339,26 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
      * Downloads the runtime of the given row, after a question, and shows it. The question and the progress are in
      * front of the settings.
      */
-    private void download(@NotNull RuntimeRow row) {
+    @VisibleForTesting
+    void download(@NotNull RuntimeRow row) {
         String reason = row.usedBy().isEmpty() ? null
                 : LanguageServerBundle.message("runtimes.download.reason.servers", String.join(", ", row.usedBy()));
-        new Task.Modal(project, LanguageServerBundle.message("runtimes.download.title"), true) {
+        String title = LanguageServerBundle.message("runtimes.download.title");
+        new Task.Modal(project, title, true) {
+            private @Nullable String error;
+
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
-                NodejsInstallation.askAndInstall(row.runtime().neededVersion(), reason, project, indicator);
+                NodejsInstallation.askAndInstall(row.runtime().neededVersion(), reason, project, indicator,
+                        failure -> error = failure);
             }
 
             @Override
             public void onFinished() {
+                if (error != null) {
+                    // The settings hide a notification
+                    Messages.showErrorDialog(project, error, title);
+                }
                 refresh();
             }
         }.queue();
@@ -359,7 +368,14 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
      * Removes the given version, after a question which names the servers that use it.
      */
     @VisibleForTesting
-    void remove(@NotNull InstalledRuntimes.InstalledRuntime installed, @NotNull List<String> usedBy) {
+    void remove(@NotNull InstalledRuntimes.InstalledRuntime installed) {
+        // It has a row for each range of its servers
+        List<String> usedBy = table == null ? List.of() : table.getItems().stream()
+                .filter(row -> installed.equals(row.installed()))
+                .flatMap(row -> row.usedBy().stream())
+                .distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
         String version = installed.version().text();
         String title = LanguageServerBundle.message("runtimes.remove.title", version);
         String question = usedBy.isEmpty()
@@ -432,7 +448,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
         public void actionPerformed(@NotNull AnActionEvent e) {
             var row = getSelectedRow();
             if (row != null && row.installed() != null) {
-                remove(row.installed(), row.usedBy());
+                remove(row.installed());
             }
         }
 

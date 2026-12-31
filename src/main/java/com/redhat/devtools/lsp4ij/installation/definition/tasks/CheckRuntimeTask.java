@@ -231,7 +231,8 @@ public class CheckRuntimeTask extends InstallerTask {
      */
     @ApiStatus.Internal
     public void useInstalledRuntime(@NotNull InstallerContext context) {
-        if (findInstalledRuntime() == null && !isDownloadable(context)) {
+        boolean check = context.getAction() == InstallerContext.InstallerAction.CHECK;
+        if (findInstalledRuntime() == null && (check || !isDownloadable(context))) {
             return;
         }
         putRuntimeProgram(context);
@@ -240,9 +241,7 @@ public class CheckRuntimeTask extends InstallerTask {
             return;
         }
         var outcome = useInstalledRuntime(exec, context, exec.runWithoutLock(context));
-        // Only the user who installs the server is asked, and only when no installed one could be used
-        if (context.getAction() == InstallerContext.InstallerAction.CHECK || isSupported(outcome)
-                || !isDownloadable(context)) {
+        if (check || isSupported(outcome) || !isDownloadable(context)) {
             return;
         }
         checkCanceled();
@@ -251,6 +250,11 @@ public class CheckRuntimeTask extends InstallerTask {
         String reason = found != null
                 ? LanguageServerBundle.message("runtimes.download.reason.version", server, version, found.text())
                 : LanguageServerBundle.message("runtimes.download.reason.missing", server);
+        if (!context.isUserInitiated()) {
+            // No dialog while the user types: the notification of an installation which fails offers it
+            context.addFailureNotificationAction(createDownloadAction(reason, null, context.getProject()));
+            return;
+        }
         var indicator = context.getProgressIndicator();
         if (NodejsInstallation.askAndInstall(version, reason, context.getProject(),
                 indicator != null ? indicator : new EmptyProgressIndicator()).isPresent()) {

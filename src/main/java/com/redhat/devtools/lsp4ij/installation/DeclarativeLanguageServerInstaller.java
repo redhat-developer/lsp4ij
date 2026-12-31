@@ -240,6 +240,7 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         if (installationContext != null) {
             context.setNotificationListener(installationContext.getNotificationListener());
             context.setNotificationPreparer(installationContext.getNotificationPreparer());
+            context.setUserInitiated(installationContext.isUserInitiated());
         }
         // A successful run keeps the releases that it downloaded, for the check of a newer release (#2835)
         context.setInstalledServerKey(getInstalledServerKey());

@@ -179,6 +179,7 @@ public class InstallerPanel implements Disposable {
 
     private @NotNull InstallerContext createInstallerContext(InstallerContext.@NotNull InstallerAction action) {
         var context = new InstallerContext(project, action);
+        context.setUserInitiated(true);
         if (console != null) {
             context.setConsoleProviders(() -> List.of(new ConsoleProvider(console, project)));
         }

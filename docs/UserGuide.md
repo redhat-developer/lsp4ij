@@ -260,8 +260,8 @@ servers of the project](./UserDefinedLanguageServer.md#template-updates-of-the-l
 ### Runtimes
 
 Most language servers and debug adapters need a runtime, as Node.js or Java. Since LSP4IJ 0.31.3, the page
-`Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Runtimes` lists those which yours need, and changes
-nothing:
+`Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Runtimes` lists those which yours need, and can
+[download Node.js](#download-of-nodejs):
 
 ![The runtimes in the settings: Java, Node.js and Python are found, and Ruby is too old](./images/LSPRuntimes.png)
 
@@ -300,6 +300,32 @@ known only once it starts.
 
 For .NET, the list shows the newest runtime which is installed, and for Erlang the version of its emulator, as 16.1,
 rather than the one of OTP.
+
+#### Download of Node.js
+
+Since LSP4IJ 0.31.3, you don't have to install Node.js yourself for the servers which need it: LSP4IJ can download it
+from [nodejs.org](https://nodejs.org/). It always asks first, with the version and the size:
+
+![The question before a download: the version of Node.js, its size, its folder and its license](./images/LSPRuntimesDownload.png)
+
+It asks when:
+
+* you select a Node.js in the list which is missing, doesn't run, or isn't supported, and click `Download Node.js…`.
+* you click `Download Node.js…` in the notification which says that a server can't start since Node.js doesn't run. The
+  server then starts again.
+* you install a server, and Node.js is missing or not supported. When a server installs itself at its first start, the
+  notification of the failed installation offers the download instead.
+
+LSP4IJ takes the newest version with long-term support (LTS) which the server supports, checks its SHA-256 checksum, and
+puts it into `~/.lsp4ij/runtime/nodejs`. Only the servers and the installers of LSP4IJ use it, and only when your own
+Node.js is missing or not supported: yours comes first, as does one which the command of a server names by its path. The
+`PATH` of your system stays as it is.
+
+To remove it, select it in the list and click `Remove`. The question names the servers which use it. On Windows, stop
+them first. LSP4IJ doesn't update it by itself: for a newer version, remove it, and download it again.
+
+There is no download when the project is in WSL, nor for a platform without an archive of Node.js, as Windows on 32 bits.
+The one for Linux needs glibc, so it doesn't run on Alpine Linux.
 
 ### Configuration of a project
 

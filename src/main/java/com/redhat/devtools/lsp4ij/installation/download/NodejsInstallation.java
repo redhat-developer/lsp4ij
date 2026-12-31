@@ -29,6 +29,7 @@ import com.intellij.util.io.HttpRequests;
 import com.intellij.util.ui.JBUI;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionRange;
 import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes.InstalledRuntime;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -42,9 +43,13 @@ import javax.swing.JComponent;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
@@ -83,6 +88,10 @@ public final class NodejsInstallation {
     interface Asker {
         boolean ask(@NotNull Offer offer, @Nullable String reason, @Nullable Project project);
     }
+
+    private static final int LOCK_POLL_MILLIS = 200;
+    // One question at a time, as two servers can need Node.js at once
+    private static final ReentrantLock QUESTION = new ReentrantLock();
 
     private static final Asker DIALOG = (offer, reason, project) ->
             new QuestionDialog(offer, reason, project).showAndGet();
@@ -123,7 +132,8 @@ public final class NodejsInstallation {
     }
 
     /**
-     * Looks up the newest LTS release in the given range, asks the user, and installs it. A failure shows in a
+     * Looks up the newest LTS release in the given range, asks the user, and installs it, unless one in the range is
+     * installed, as once the question of another server is answered, for which this one waits. A failure shows in a
      * notification. Not on the EDT.
      *
      * @param range     the versions which the server supports, as {@code >=22}, or null for any.
@@ -137,6 +147,41 @@ public final class NodejsInstallation {
                                                                     @Nullable String reason,
                                                                     @Nullable Project project,
                                                                     @NotNull ProgressIndicator indicator) {
+        return askAndInstall(range, reason, project, indicator, failure -> notifyFailure(failure, project));
+    }
+
+    /**
+     * As {@link #askAndInstall(String, String, Project, ProgressIndicator)}, with the given consumer for the text of a
+     * failure, as for a dialog, in front of which no notification shows.
+     */
+    public static @NotNull Optional<InstalledRuntime> askAndInstall(@Nullable String range,
+                                                                    @Nullable String reason,
+                                                                    @Nullable Project project,
+                                                                    @NotNull ProgressIndicator indicator,
+                                                                    @NotNull Consumer<@NotNull String> onFailure) {
+        try {
+            do {
+                indicator.checkCanceled();
+            } while (!QUESTION.tryLock(LOCK_POLL_MILLIS, TimeUnit.MILLISECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ProcessCanceledException(e);
+        }
+        try {
+            var versions = range != null ? RuntimeVersionRange.parse(range) : null;
+            var installed = range != null && versions == null ? Optional.<InstalledRuntime>empty()
+                    : InstalledRuntimes.getInstance().find(versions);
+            return installed.isPresent() ? installed : ask(range, reason, project, indicator, onFailure);
+        } finally {
+            QUESTION.unlock();
+        }
+    }
+
+    private static @NotNull Optional<InstalledRuntime> ask(@Nullable String range,
+                                                           @Nullable String reason,
+                                                           @Nullable Project project,
+                                                           @NotNull ProgressIndicator indicator,
+                                                           @NotNull Consumer<@NotNull String> onFailure) {
         if (asker == DIALOG && ApplicationManager.getApplication().isHeadlessEnvironment()) {
             // Without a user there is nobody to agree, so nothing is looked up either
             return Optional.empty();
@@ -167,7 +212,7 @@ public final class NodejsInstallation {
         });
         indicator.checkCanceled();
         if (asset == null) {
-            notifyFailure(String.join("\n", failures), project);
+            onFailure.accept(String.join("\n", failures));
             return Optional.empty();
         }
         var offer = new Offer(asset, getSize(asset.downloadUrl()));
@@ -175,7 +220,9 @@ public final class NodejsInstallation {
         var agreed = new AtomicBoolean();
         // Any modality: the settings may be open, and the question changes nothing of the project
         ApplicationManager.getApplication().invokeAndWait(
-                () -> agreed.set(asker.ask(offer, reason, project)), ModalityState.any());
+                () -> agreed.set(!indicator.isCanceled() && (project == null || !project.isDisposed())
+                        && asker.ask(offer, reason, project)), ModalityState.any());
+        indicator.checkCanceled();
         if (!agreed.get()) {
             return Optional.empty();
         }
@@ -185,7 +232,7 @@ public final class NodejsInstallation {
             return Optional.of(InstalledRuntimes.getInstance().install(asset, indicator));
         } catch (IOException e) {
             LOGGER.warn("Cannot install Node.js {}", asset.release(), e);
-            notifyFailure(e.getMessage() != null ? e.getMessage() : e.toString(), project);
+            onFailure.accept(Objects.requireNonNullElse(e.getMessage(), e.toString()));
             return Optional.empty();
         }
     }

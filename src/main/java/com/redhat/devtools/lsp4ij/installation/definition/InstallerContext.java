@@ -180,6 +180,7 @@ public class InstallerContext implements Reporter {
     // The actions of the notification which says that the installation failed, before the one which shows the log
     private final @NotNull List<AnAction> failureNotificationActions = new ArrayList<>();
     private final @NotNull List<AnAction> notificationActions = new ArrayList<>();
+    private boolean userInitiated;
     // What the installation printed, for the notification which says how it ended to show it (#2772)
     private final @NotNull InstallerOutput output = new InstallerOutput();
     // Why a task of the start of the server failed, for the start to report it
@@ -760,6 +761,27 @@ public class InstallerContext implements Reporter {
     @ApiStatus.Internal
     public void addNotificationAction(@NotNull AnAction action) {
         notificationActions.add(action);
+    }
+
+    /**
+     * Sets whether the user started the installation, and so can be asked in a dialog, as whether to download the
+     * runtime which it needs (#3017). A server which installs itself at its start would open it while the user types.
+     *
+     * @param userInitiated true if the user started it.
+     */
+    @ApiStatus.Internal
+    public void setUserInitiated(boolean userInitiated) {
+        this.userInitiated = userInitiated;
+    }
+
+    /**
+     * Returns true if the user started the installation.
+     *
+     * @return true if the user started the installation.
+     */
+    @ApiStatus.Internal
+    public boolean isUserInitiated() {
+        return userInitiated;
     }
 
     /**

@@ -578,11 +578,26 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertNoNotification();
     }
 
+    public void testAnInstallationWhichTheUserDidNotStartOffersTheDownloadOnlyInItsNotification() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        List<String> questions = new CopyOnWriteArrayList<>();
+        offerNodejs(questions, () -> false);
+
+        var context = installation(brokenNode(), InstallerContext.InstallerAction.RUN);
+        context.setUserInitiated(false);
+        assertFalse(ServerInstallerManager.getInstance().install(nodeInstaller(), context));
+
+        assertEmpty(questions);
+        assertEquals(LanguageServerBundle.message("runtimes.download.action"),
+                assertOneElement(context.getFailureNotificationActions()).getTemplateText());
+    }
+
     private @NotNull InstallerContext installation(@NotNull Path path,
                                                   @NotNull InstallerContext.InstallerAction action) {
         var context = context(action);
         context.setShowNotification(false);
         context.setEnvironment(nodePath(path));
+        context.setUserInitiated(true);
         return context;
     }
 
