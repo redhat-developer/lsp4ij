@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.templates;
 
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.project.FolderRevision;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -394,6 +395,8 @@ public abstract class TemplateUpdate {
     public static final class NotSavedException extends RuntimeException {
 
         private final boolean partlyWritten;
+        // Runs a task once the IDE has read the folder, or null when that doesn't help
+        private final transient @Nullable Consumer<Runnable> onceRefreshed;
 
         /**
          * Creates the failure of a write of the folder of a server which a project shares, which wrote nothing.
@@ -413,8 +416,38 @@ public abstract class TemplateUpdate {
          *                      the update, which the user checks, or reverts, before trying again.
          */
         public NotSavedException(@NotNull @Nls String reason, boolean partlyWritten) {
+            this(reason, partlyWritten, null);
+        }
+
+        /**
+         * Creates the failure of a write of the folder of a server which a project shares.
+         *
+         * @param reason        why the folder wasn't written, as the user reads it.
+         * @param partlyWritten true if the write couldn't put back files which it changed.
+         * @param onceRefreshed runs a task on the event dispatch thread once the IDE has read the folder, when nothing
+         *                      was written only because it hadn't yet, and null otherwise.
+         */
+        public NotSavedException(@NotNull @Nls String reason,
+                                 boolean partlyWritten,
+                                 @Nullable Consumer<Runnable> onceRefreshed) {
             super(reason);
             this.partlyWritten = partlyWritten;
+            this.onceRefreshed = onceRefreshed;
+        }
+
+        /**
+         * Runs the given task, which writes the folder again, once the IDE has read it, if nothing was written only
+         * because it hadn't yet.
+         *
+         * @param task the task.
+         * @return true if the task will run, and false if another write would fail too.
+         */
+        public boolean retryOnceRefreshed(@NotNull Runnable task) {
+            if (onceRefreshed == null) {
+                return false;
+            }
+            onceRefreshed.accept(task);
+            return true;
         }
 
         @Override

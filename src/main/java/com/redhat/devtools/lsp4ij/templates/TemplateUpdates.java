@@ -180,10 +180,20 @@ public final class TemplateUpdates {
      *                of a server which a project shares can't be written, which the user is told.
      */
     public static void ignore(@NotNull Project project, @NotNull TemplateUpdate update, @NotNull Runnable onDone) {
+        ignore(project, update, onDone, true);
+    }
+
+    private static void ignore(@NotNull Project project,
+                               @NotNull TemplateUpdate update,
+                               @NotNull Runnable onDone,
+                               boolean mayRetry) {
         if (update.isCurrent()) {
             try {
                 update.ignore();
             } catch (TemplateUpdate.NotSavedException e) {
+                if (mayRetry && e.retryOnceRefreshed(() -> ignore(project, update, onDone, false))) {
+                    return;
+                }
                 // The notification stays, to ignore it once the user saved the file, or loaded the pull
                 notify(project, NotificationType.ERROR, LanguageServerBundle.message(
                         "language.server.project.template.ignore.failed",
@@ -273,6 +283,19 @@ public final class TemplateUpdates {
                              @NotNull TemplateUpdate.Snapshot snapshot,
                              @NotNull Map<String, String> merged,
                              @NotNull Runnable onDone) {
+        save(project, update, snapshot, merged, onDone, true);
+    }
+
+    /**
+     * Saves the given values of the update, and once more once the IDE has read the folder of a server which a project
+     * shares, if it hadn't read it yet, as after a change made outside of the IDE and undone.
+     */
+    private static void save(@NotNull Project project,
+                             @NotNull TemplateUpdate update,
+                             @NotNull TemplateUpdate.Snapshot snapshot,
+                             @NotNull Map<String, String> merged,
+                             @NotNull Runnable onDone,
+                             boolean mayRetry) {
         // As a pull which loaded while a merge window showed: the merged values, or the base of the update, would be
         // written over what it brought
         if (!isCurrent(project, update, onDone)) {
@@ -307,6 +330,9 @@ public final class TemplateUpdates {
         try {
             changed = update.update(project, snapshot, merged);
         } catch (TemplateUpdate.NotSavedException e) {
+            if (mayRetry && e.retryOnceRefreshed(() -> save(project, update, snapshot, merged, onDone, false))) {
+                return;
+            }
             // As a file of the folder of a server which a project shares which has unsaved changes, or a folder which
             // changed since the action began: the notification stays, unless the server is gone
             String sharedFolder = update.getSharedFolder();

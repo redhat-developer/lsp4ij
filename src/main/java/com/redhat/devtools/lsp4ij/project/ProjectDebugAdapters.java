@@ -1239,7 +1239,8 @@ public final class ProjectDebugAdapters implements Disposable {
                 var failure = Objects.requireNonNull(result.failure());
                 throw new TemplateUpdate.NotSavedException(
                         failure.reason(StoredInRow.folderText(project, definition.getFolder())),
-                        !failure.notPutBack().isEmpty());
+                        !failure.notPutBack().isEmpty(),
+                        isRefreshing(result) ? retry -> writeOnceRefreshed(definition, retry) : null);
             }
             // Removed or replaced before the write, as while a dialog asked to check out a file: nothing was written
             case UNREGISTERED -> throw new TemplateUpdate.NotSavedException(
