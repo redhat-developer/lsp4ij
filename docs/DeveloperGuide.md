@@ -70,9 +70,17 @@ same version of LSP4J. The error is for example (shortened):
 java.lang.LinkageError: loader constraint violation: loader com.intellij.ide.plugins.cl.PluginClassLoader wants to load class org.eclipse.lsp4j.Diagnostic. A different class with the same name was previously loaded by com.intellij.util.lang.PathClassLoader.
 ```
 
-The error doesn't always come at once. A plugin which only starts its server, or only passes LSP4J objects on, can work
-with this setup. It can then fail after a small change, once its code calls a method of an LSP4J object, or uses the same
-LSP4J class for both clients.
+The error doesn't always come at once, as Java loads an LSP4J class for the plugin only when its code needs it. With
+optional dependencies, a plugin:
+
+* can work as long as it only starts its server, or only passes LSP4J objects on, for example when it overrides
+  `initializeParams(InitializeParams params)` and only calls `super`
+* can fail once it calls a method of an LSP4J object, for example `params.setLocale("en")`
+* can fail once it uses the same LSP4J class for both clients, for example when it overrides
+  `getTooltip(Diagnostic diagnostic)` for each of them
+
+So a plugin can seem to work with this setup, and fail after a small change. Most plugins get there, as customizing a
+client usually needs LSP4J.
 
 A content module has its own class loader, which gets LSP4J only from the client that the module depends on.
 
