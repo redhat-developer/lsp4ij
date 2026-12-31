@@ -91,9 +91,7 @@ final class RuntimesCollector {
     static @NotNull Runtimes collect(@NotNull Project project) {
         var collector = new RuntimesCollector(project);
         for (var definition : LanguageServersRegistry.getInstance().getServerDefinitions(project)) {
-            collector.add(definition.getDisplayName(), ServerKind.LANGUAGE_SERVER,
-                    () -> getInstaller(definition), () -> getTemplateInstaller(definition),
-                    () -> getStart(definition, project));
+            collector.add(definition);
         }
         for (var definition : DebugAdapterManager.getInstance().getDebugAdapterServers(project)) {
             collector.add(definition.getDisplayName(), ServerKind.DEBUG_ADAPTER,
@@ -107,6 +105,25 @@ final class RuntimesCollector {
                         .thenComparing(row -> Objects.requireNonNullElse(row.runtime().neededVersion(), "")))
                 .toList();
         return new Runtimes(rows, List.copyOf(collector.unknown));
+    }
+
+    /**
+     * Returns the runtimes of the given language server, in the order in which its installer checks them, or an empty
+     * list when none is known. It runs them, so not on the EDT.
+     *
+     * @throws ProcessCanceledException if the indicator of the thread is cancelled.
+     */
+    static @NotNull List<RuntimeLookup> collect(@NotNull LanguageServerDefinition definition,
+                                                @NotNull Project project) {
+        var collector = new RuntimesCollector(project);
+        collector.add(definition);
+        return List.copyOf(collector.servers.keySet());
+    }
+
+    private void add(@NotNull LanguageServerDefinition definition) {
+        add(definition.getDisplayName(), ServerKind.LANGUAGE_SERVER,
+                () -> getInstaller(definition), () -> getTemplateInstaller(definition),
+                () -> getStart(definition, project));
     }
 
     private void add(@NotNull String name,
