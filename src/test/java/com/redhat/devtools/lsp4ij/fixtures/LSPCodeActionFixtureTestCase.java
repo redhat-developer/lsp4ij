@@ -133,7 +133,7 @@ public abstract class LSPCodeActionFixtureTestCase extends LSPCodeInsightFixture
 
     /**
      * Returns whether the action is available, asked as the intention pass asks, in a read action off the EDT: the EDT
-     * never waits for the language server's code actions, which a lazy action is not available without.
+     * never waits for the language server's code actions, and answers from what it has.
      */
     private boolean isAvailable(@NotNull IntentionAction action) {
         try {

@@ -51,8 +51,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The EDT never waits for a textDocument/codeAction answer: IntelliJ asks the lazy intentions and quick fixes for their
- * text and availability there, when the lightbulb and the intention popup sort them. While the answer is pending they
- * are not available, and they are once it is in; the file's code actions then refresh through the
+ * text and availability there, when the lightbulb and the intention popup sort them. While the first answer is pending
+ * they are not available, and they are once it is in; the file's code actions then refresh through the
  * {@link com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager}, whose debounced restart of the file's
  * highlighting runs once for the answers that come together, unless the file changed meanwhile. The tests run on the
  * EDT, the mock server holds its answers until the test releases them, and the tests count the restarts that the

@@ -11,6 +11,7 @@ import com.intellij.codeInsight.hint.EditorHintListener;
 import com.intellij.codeInsight.hint.HintUtil;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.codeInsight.intention.IntentionActionDelegate;
+import com.intellij.codeInsight.intention.impl.ShowIntentionActionsHandler;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
@@ -27,6 +28,8 @@ import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.HintHint;
 import com.intellij.ui.LightweightHint;
+import com.intellij.util.FileContentUtilCore;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LSPFileSupport;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -34,9 +37,12 @@ import com.redhat.devtools.lsp4ij.client.features.LSPCodeActionFeature;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import org.eclipse.lsp4j.CodeAction;
+import org.eclipse.lsp4j.DeleteFile;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
+import org.eclipse.lsp4j.TextDocumentEdit;
 import org.eclipse.lsp4j.TextEdit;
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier;
 import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.NotNull;
@@ -45,7 +51,9 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.JComponent;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -134,7 +142,7 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
         try {
             // The EDT checks the intention again, for a new highlighting, and doesn't wait for the code actions
             reloadCodeActions();
-            assertFalse("The code actions are not loaded yet",
+            assertTrue("The intention still offers its code action, as the text is unchanged",
                     intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile()));
 
             invoke(intention);
@@ -211,6 +219,168 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
         assertEquals("world", document().getText());
     }
 
+    public void testAChosenCodeActionIsAppliedWhileTheCodeActionsLoadAgain() {
+        var intention = greetingIntention();
+        resolveTo("hello ");
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            // As when the IDE indexed a new file while the list of Show Context Actions is open (#3036)
+            reloadCodeActions();
+
+            choose(intention);
+        } finally {
+            replies.complete(null);
+        }
+        waitUntilTheResolvedEditIsAppliedOrRefused();
+
+        assertResolved(GREETING);
+        assertEquals("hello world", document().getText());
+    }
+
+    public void testAChosenCodeActionIsAppliedAfterTheFileIsParsedAgain() {
+        var intention = greetingIntention();
+        resolveTo("hello ");
+        var file = myFixture.getFile();
+        long fileStamp = file.getModificationStamp();
+        long textStamp = document().getModificationStamp();
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            // The answer is no longer valid, as after IntelliJ indexed, though the text is the same
+            FileContentUtilCore.reparseFiles(file.getVirtualFile());
+            assertTrue("The file must be parsed again",
+                    myFixture.getFile() != file || myFixture.getFile().getModificationStamp() != fileStamp);
+            assertEquals("The text must be the same", textStamp, document().getModificationStamp());
+
+            choose(intention);
+        } finally {
+            replies.complete(null);
+        }
+        waitUntilTheResolvedEditIsAppliedOrRefused();
+
+        assertResolved(GREETING);
+        assertEquals("hello world", document().getText());
+    }
+
+    public void testAChosenCodeActionIsAppliedWhileTheIdeIndexes() {
+        var intention = greetingIntention();
+        resolveTo("hello ");
+        int requests = codeActionRequests();
+
+        whileIndexing(() -> {
+            choose(intention);
+            waitUntilTheResolvedEditIsAppliedOrRefused();
+
+            assertResolved(GREETING);
+            assertEquals("hello world", document().getText());
+            assertEquals("No code actions are asked for while indexing", requests, codeActionRequests());
+        });
+    }
+
+    public void testACodeActionOfAnotherCaretOrTextIsNotAvailableWhileTheCodeActionsLoadAgain() {
+        var intention = greetingIntention();
+        var editor = myFixture.getEditor();
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            int offered = editor.getCaretModel().getOffset();
+            editor.getCaretModel().moveToOffset(1);
+            assertFalse("offered at another caret", isAvailableOnTheEdt(intention));
+            editor.getCaretModel().moveToOffset(offered);
+            reloadCodeActions();
+            assertTrue("offered here", isAvailableOnTheEdt(intention));
+            editor.getSelectionModel().setSelection(0, offered);
+            assertFalse("offered for the caret, not for a selection", isAvailableOnTheEdt(intention));
+            editor.getSelectionModel().removeSelection();
+
+            WriteCommandAction.runWriteCommandAction(myFixture.getProject(),
+                    () -> document().insertString(document().getTextLength(), "\n"));
+            PsiDocumentManager.getInstance(myFixture.getProject()).commitAllDocuments();
+            assertFalse("offered for another text", isAvailableOnTheEdt(intention));
+        } finally {
+            replies.complete(null);
+        }
+    }
+
+    public void testACodeActionWithItsEditIsAppliedWhileTheCodeActionsLoadAgain() throws Exception {
+        var intention = replacementIntention();
+        var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+        try {
+            reloadCodeActions();
+
+            choose(intention);
+        } finally {
+            replies.complete(null);
+        }
+
+        assertEquals("baz bar", document().getText());
+    }
+
+    public void testACodeActionWhichEditsAnotherFileTooIsNotAvailableWhileTheCodeActionsLoadAgain() throws Exception {
+        String other = LSPIJUtils.toUriAsString(myFixture.addFileToProject("other.greeting", "foo").getVirtualFile());
+        var text = new TextEdit(new Range(new Position(0, 0), new Position(0, 3)), "baz");
+        var ofChanges = new WorkspaceEdit(Map.of(other, List.of(text)));
+        var ofDocumentChanges = new WorkspaceEdit(List.of(Either.forLeft(new TextDocumentEdit(
+                new VersionedTextDocumentIdentifier(other, null), List.of(Either.forLeft(text))))));
+        var ofADeletedFile = new WorkspaceEdit(List.of(Either.forRight(new DeleteFile(other))));
+        for (var edit : List.of(ofChanges, ofDocumentChanges, ofADeletedFile)) {
+            myFixture.configureByText("test.greeting", "foo bar");
+            var intention = replacementIntention(edit);
+            var replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+            try {
+                reloadCodeActions();
+
+                assertFalse("The other file may have changed since: " + edit, isAvailableOnTheEdt(intention));
+            } finally {
+                replies.complete(null);
+            }
+        }
+    }
+
+    public void testACodeActionIsOfferedForTheCaretItWasAskedForAlsoIfTheCaretMovesMeanwhile() throws Exception {
+        var intention = greetingIntention();
+        waitUntilEditorsAreRefreshed(myFixture.getProject());
+        var editor = myFixture.getEditor();
+        var features = awaitLanguageServers(myFixture.getFile()).get(0).getClientFeatures();
+        var original = features.getCodeActionFeature();
+        var loading = new CountDownLatch(1);
+        var moved = new CountDownLatch(1);
+        // Holds the check between the answer of the language server and the offer of its code action
+        features.setCodeActionFeature(new LSPCodeActionFeature() {
+            @Override
+            public @Nullable String getText(@NotNull CodeAction codeAction) {
+                if (!ApplicationManager.getApplication().isDispatchThread()) {
+                    loading.countDown();
+                    try {
+                        assertTrue(moved.await(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+                return super.getText(codeAction);
+            }
+        });
+        CompletableFuture<Void> replies = null;
+        try {
+            reloadCodeActions();
+            var check = CompletableFuture.supplyAsync(() -> ReadAction.compute(() ->
+                            intention.isAvailable(myFixture.getProject(), editor, myFixture.getFile())),
+                    AppExecutorUtil.getAppExecutorService());
+            PlatformTestUtil.waitWithEventsDispatching("the check must load the code action",
+                    () -> loading.getCount() == 0, IN_MEMORY_TIMEOUT_SECONDS);
+            editor.getCaretModel().moveToOffset(1);
+            moved.countDown();
+            assertTrue(check.get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+
+            replies = MockLanguageServer.INSTANCE.getTextDocumentService().holdCodeActions();
+            assertFalse("It is the code action of the caret before", isAvailableOnTheEdt(intention));
+        } finally {
+            moved.countDown();
+            if (replies != null) {
+                replies.complete(null);
+            }
+            features.setCodeActionFeature(original);
+        }
+    }
+
     public void testACheckInAnotherEditorWhileTheIntentionLoadsItsCodeActionDoesNotFailTheCheck() throws Exception {
         var intention = greetingIntention();
         var shared = (LSPLazyCodeActionIntentionAction) IntentionActionDelegate.unwrap(intention);
@@ -248,10 +418,16 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
      */
     private IntentionAction replacementIntention() throws Exception {
         myFixture.configureByText("test.greeting", "foo bar");
+        return replacementIntention(
+                new WorkspaceEdit(Map.of(LSPIJUtils.toUriAsString(myFixture.getFile().getVirtualFile()),
+                        List.of(new TextEdit(new Range(new Position(0, 0), new Position(0, 3)), "baz")))));
+    }
+
+    /** Returns the intention of a code action with the given edit in the file of the editor. */
+    private IntentionAction replacementIntention(@NotNull WorkspaceEdit edit) throws Exception {
         var replacement = new CodeAction(REPLACEMENT);
         replacement.setKind("refactor");
-        replacement.setEdit(new WorkspaceEdit(Map.of(LSPIJUtils.toUriAsString(myFixture.getFile().getVirtualFile()),
-                List.of(new TextEdit(new Range(new Position(0, 0), new Position(0, 3)), "baz")))));
+        replacement.setEdit(edit);
         MockLanguageServer.INSTANCE.setCodeActions(List.of(Either.forRight(replacement)));
         var intention = assertFindIntentionByText(REPLACEMENT, myFixture.getAvailableIntentions());
         assertTrue(isAvailable(intention, myFixture.getEditor(), myFixture.getFile()));
@@ -292,6 +468,16 @@ public class CodeActionOfferedInItsEditorTest extends LSPCodeActionFixtureTestCa
                 .executeOnPooledThread(() -> ReadAction.compute(() ->
                         intention.isAvailable(myFixture.getProject(), editor, file)))
                 .get(IN_MEMORY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** Chooses the intention in the list of Show Context Actions: IntelliJ checks it on the EDT, and invokes it. */
+    private void choose(@NotNull IntentionAction intention) {
+        ShowIntentionActionsHandler.chooseActionAndInvoke(myFixture.getFile(), myFixture.getEditor(), intention,
+                GREETING);
+    }
+
+    private boolean isAvailableOnTheEdt(@NotNull IntentionAction intention) {
+        return intention.isAvailable(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile());
     }
 
     /** Invokes the intention in test.greeting, as IntelliJ does for one that starts in a write action, in a command. */

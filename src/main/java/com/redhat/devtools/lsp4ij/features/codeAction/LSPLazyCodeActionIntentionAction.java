@@ -49,8 +49,8 @@ import java.util.concurrent.TimeUnit;
  * The lazy IJ Quick fix / Intention.
  * <p>
  * It is {@link DumbAware}, so that IntelliJ 2025.3 and later offer it in files outside the project's content, which
- * they don't index. IntelliJ asks it while indexing too, when LSP features don't run: it is not available then, and it
- * loads no code action.
+ * they don't index. IntelliJ asks it while indexing too, when LSP features don't run: it loads no code action then, and
+ * is not available, except for an intention which the user chose while the editor still offers it (#3036).
  */
 public class LSPLazyCodeActionIntentionAction implements IntentionAction, PriorityAction, DumbAware {
 
