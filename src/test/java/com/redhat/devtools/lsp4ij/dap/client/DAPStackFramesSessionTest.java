@@ -122,8 +122,14 @@ public class DAPStackFramesSessionTest extends HeavyPlatformTestCase {
 
         // and the frames, when the debug adapter gives them
         server.failingThreads.clear();
-        var frames = new RecordingContainer(() -> false);
-        stack.computeStackFrames(0, frames);
+        // IntelliJ's Frames view asks for the frames of this stack too, when the session is suspended: a container which
+        // asks while its request is still failing shares the error. Only the requests which came until now fail
+        int failing = server.requestsOf(MAIN).size();
+        RecordingContainer frames;
+        do {
+            frames = new RecordingContainer(() -> false);
+            stack.computeStackFrames(0, frames);
+        } while (frames.awaitFailed() && failing-- > 0);
         assertEquals(List.of(100, 101, 102), frames.awaitFrameIds());
         assertEquals(100, ((DAPStackFrame) stack.getTopFrame()).getFrameId());
     }
@@ -374,6 +380,8 @@ public class DAPStackFramesSessionTest extends HeavyPlatformTestCase {
         @Override
         public void errorOccurred(@NotNull String errorMessage) {
             error.complete(errorMessage);
+            // So that a test which waits for the frames says which error it got, rather than that the wait took too long
+            frameIds.completeExceptionally(new AssertionError(errorMessage));
         }
 
         @Override
@@ -383,6 +391,14 @@ public class DAPStackFramesSessionTest extends HeavyPlatformTestCase {
 
         @NotNull List<Integer> awaitFrameIds() {
             return PlatformTestUtil.waitForFuture(frameIds, BOUND_SECONDS * 1000L);
+        }
+
+        /**
+         * Waits for all the frames, or for an error, and returns true if it is an error.
+         */
+        boolean awaitFailed() {
+            return PlatformTestUtil.waitForFuture(frameIds.handle((ids, failure) -> failure != null),
+                    BOUND_SECONDS * 1000L);
         }
 
         @NotNull String awaitError() {
