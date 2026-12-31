@@ -106,9 +106,10 @@ A run configuration created from a file, with `Current File` in the run widget o
 uses the debug adapter whose [mappings](#mappings-tab) match the file, with its first launch configuration, as when you
 choose it in `Debug adapter`, but always in the `Launch` debug mode, even for a debug adapter which has attach
 configurations only, unless it has no command either, as the one of the [Godot editor](./user-defined-dap/godot.md): it
-is then in the `Attach` debug mode, with its first attach configuration (since LSP4IJ 0.31.3). This is when no saved DAP run configuration matches the file: when one whose `File` is that file,
-and whose mappings, or those of its debug adapter, match it, is saved, `Debug` uses a copy of it, with its debug
-adapter, its debug configuration and its debug mode, which can be `Attach`. `Debug` in the editor's context menu also
+is then in the `Attach` debug mode, with its first attach configuration (since LSP4IJ 0.31.3). This is when no saved DAP
+run configuration matches the file: when one whose `File` is that file, and whose mappings, or those of its debug
+adapter, match it, is saved, `Debug` uses a copy of it, with its debug adapter, its debug configuration and its debug
+mode, which can be `Attach`. `Debug` in the editor's context menu also
 reuses a saved one without a `File`, which debugs the file of the editor, but not one which stores another file.
 
 A run configuration without a debug adapter doesn't run: its check says `No debug adapter is chosen`. Neither does one

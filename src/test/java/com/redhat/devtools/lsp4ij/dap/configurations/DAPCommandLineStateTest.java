@@ -61,12 +61,32 @@ public class DAPCommandLineStateTest extends HeavyPlatformTestCase {
         assertSame(adapter, startProcess(new Descriptor(DebugMode.ATTACH, adapter, false, true)));
     }
 
+    public void testAnAttachToARunningDebugAdapterSendsTheRequestOfItsParameters() throws Exception {
+        var attach = state(new Descriptor(DebugMode.ATTACH, null, false, false));
+
+        assertEquals(DebugMode.LAUNCH, attach.getRequest(Map.of("request", "launch")));
+        assertEquals(DebugMode.ATTACH, attach.getRequest(Map.of("request", "attach")));
+        assertEquals(DebugMode.ATTACH, attach.getRequest(Map.of()));
+    }
+
+    public void testAnAttachWhichStartsTheDebugAdapterAndALaunchSendTheRequestOfTheirDebugMode() throws Exception {
+        assertEquals(DebugMode.ATTACH, state(new Descriptor(DebugMode.ATTACH, null, false, true))
+                .getRequest(Map.of("request", "launch")));
+        assertEquals(DebugMode.LAUNCH, state(new Descriptor(DebugMode.LAUNCH, null, false, false))
+                .getRequest(Map.of("request", "attach")));
+    }
+
     private ProcessHandler startProcess(Descriptor descriptor) throws Exception {
+        return state(descriptor).startProcess();
+    }
+
+    private DAPCommandLineState state(Descriptor descriptor) throws Exception {
         var type = Arrays.stream(ConfigurationType.CONFIGURATION_TYPE_EP.getExtensions())
                 .filter(t -> t.getId().equals("DAPConfiguration")).findFirst().orElseThrow();
         var config = type.getConfigurationFactories()[0].createTemplateConfiguration(getProject());
         var environment = ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), config).build();
-        return new DAPCommandLineState(descriptor.withEnvironment(environment), new DAPRunConfigurationOptions(), environment).startProcess();
+        return new DAPCommandLineState(descriptor.withEnvironment(environment), new DAPRunConfigurationOptions(),
+                environment);
     }
 
     /**

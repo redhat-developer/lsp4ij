@@ -48,8 +48,9 @@ public class UserDefinedDebugAdapterDescriptorFactory extends DebugAdapterDescri
             if (configuration instanceof DAPRunConfiguration dapConfiguration) {
                 // The run configuration refers to the first launch configuration of the debug adapter, of the Launch
                 // debug mode which it is created in, as one created in the dialog does, and to the default one when it
-                // has none (#2482). It sets the debug configuration of its debug mode only (#2559), and copies
-                // nothing else: it uses the debug adapter as it is when it runs (#2556)
+                // has none (#2482), or to the first attach configuration when a launch can't work. It sets the debug
+                // configuration of its debug mode only (#2559), and copies nothing else: it uses the debug adapter as
+                // it is when it runs (#2556)
                 LaunchConfiguration launchConfiguration;
                 if (isAttachOnly()) {
                     dapConfiguration.setDebugMode(DebugMode.ATTACH);

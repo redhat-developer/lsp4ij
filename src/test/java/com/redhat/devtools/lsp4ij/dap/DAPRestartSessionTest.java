@@ -42,6 +42,7 @@ import org.eclipse.lsp4j.debug.StackTraceArguments;
 import org.eclipse.lsp4j.debug.StackTraceResponse;
 import org.eclipse.lsp4j.debug.StoppedEventArguments;
 import org.eclipse.lsp4j.debug.StoppedEventArgumentsReason;
+import org.eclipse.lsp4j.debug.TerminateArguments;
 import org.eclipse.lsp4j.debug.TerminatedEventArguments;
 import org.eclipse.lsp4j.debug.Thread;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
@@ -260,6 +261,10 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("the DAP server gets the restart request",
                 () -> server.restartArguments() != null, BOUND_SECONDS);
         assertEquals("the restart has the arguments of the launch", launch.get("arguments"), server.restartArguments());
+
+        session.stop();
+        PlatformTestUtil.waitWithEventsDispatching("Stop ends the program, as for a launch",
+                () -> !server.requestsRead("terminate").isEmpty(), BOUND_SECONDS);
     }
 
     public void testTheArgumentsOfALaunchSayWhetherItDebugs() {
@@ -507,6 +512,8 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
             var capabilities = new Capabilities();
             capabilities.setSupportsConfigurationDoneRequest(true);
             capabilities.setSupportsRestartRequest(supportsRestart);
+            // Only the stop of a launch sends it
+            capabilities.setSupportsTerminateRequest(true);
             return CompletableFuture.completedFuture(capabilities);
         }
 
@@ -563,6 +570,11 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
             var response = new ScopesResponse();
             response.setScopes(new Scope[0]);
             return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<Void> terminate(TerminateArguments args) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @Override

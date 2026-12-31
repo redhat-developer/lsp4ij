@@ -31,8 +31,8 @@ which has the `project.godot` file in your IDE.
 
 A second Godot editor can't use the same ports. Start it with other ones, as
 `godot --editor --lsp-port 6105 --dap-port 6106`, and set the `Port` of the language server to it, in the `Server` tab. To have both, create a language server for
-each project, with [Store in](../UserDefinedLanguageServer.md#new-language-server-dialog) `This project`. The port is also in the settings
-of the Godot editor, under `Network | Language Server`.
+each project, with [Store in](../UserDefinedLanguageServer.md#new-language-server-dialog) `This project`. The port is
+also in the settings of the Godot editor, under `Network | Language Server`.
 
 ## Debug
 
