@@ -11,7 +11,6 @@
 package com.redhat.devtools.lsp4ij.features.codeAction.intention;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.editor.Caret;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
@@ -37,6 +36,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * LSP {@link com.intellij.codeInsight.intention.IntentionAction} at given index.
@@ -92,7 +92,9 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         // Create parameters for the current caret position/selection: with the trigger kind Invoked while the user
         // asks for the code actions there, with Show Context Actions (#2824)
         var invocation = CodeActionInvocation.of(editor);
-        CodeActionParams params = createCodeActionParams(editor, file, invocation != null);
+        // The caret can move while the check waits for the code actions: they are those of the selection asked for
+        TextRange selection = getSelection(editor);
+        CodeActionParams params = createCodeActionParams(selection, file, invocation != null);
         if (!ApplicationManager.getApplication().isDispatchThread()) {
             if (getIndex() == 0) {
                 // The first intention of a check, as of the intention pass after the highlighting restarts, sends
@@ -116,7 +118,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
             // The code actions are loaded: the editor offers the one at this index, or none. A check which ends before
             // they are, as one which gives way to a write action, or is cancelled, leaves the one it offered before,
             // which is applied only as long as the text it was offered for is unchanged.
-            offer(editor, file, loaded);
+            offer(editor, file, selection, loaded);
             return isValidCodeAction(loaded);
         }
         return isStillOffered(editor, file);
@@ -127,12 +129,33 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      * given editor, for its text and its selection as they are now, and false otherwise.
      */
     private boolean isStillOffered(@Nullable Editor editor, @NotNull PsiFile file) {
-        if (editor == null || !ApplicationManager.getApplication().isDispatchThread()
-                || getOfferedCodeAction(editor, file) == null) {
+        if (editor == null || !ApplicationManager.getApplication().isDispatchThread()) {
             return false;
         }
-        var offer = offers(editor).get(getIndex());
-        return offer != null && offer.selection().equals(getSelection(editor));
+        var offer = getOffer(editor, file);
+        return offer != null && offer.selection().equals(getSelection(editor))
+                && !editsAnotherFile(offer.codeAction(), file);
+    }
+
+    /**
+     * Returns true if the given code action has an edit which changes, creates, renames or deletes another file than
+     * the given one. The offer knows only the text of its editor: another file may have changed since, which can be
+     * what the IDE indexes, and the edit would change the wrong text there.
+     */
+    private static boolean editsAnotherFile(@NotNull CodeActionData offered, @NotNull PsiFile file) {
+        var edit = offered.codeAction().isRight() ? offered.codeAction().getRight().getEdit() : null;
+        if (edit == null) {
+            // Its edit is resolved once it is chosen, for the files as they are then
+            return false;
+        }
+        // Looked up as when the edit is applied
+        Predicate<String> isAnotherFile = uri -> !file.getVirtualFile().equals(LSPIJUtils.findResourceFor(uri));
+        if (edit.getDocumentChanges() != null) {
+            return edit.getDocumentChanges().stream()
+                    .anyMatch(change -> change.isRight()
+                            || isAnotherFile.test(change.getLeft().getTextDocument().getUri()));
+        }
+        return edit.getChanges() != null && edit.getChanges().keySet().stream().anyMatch(isAnotherFile);
     }
 
     private static @NotNull TextRange getSelection(@NotNull Editor editor) {
@@ -143,11 +166,14 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      * Makes the given code action, which this intention loaded at its index, the one which it offers in the given
      * editor, or makes it offer none there if there is no code action at its index.
      */
-    private void offer(@NotNull Editor editor, @NotNull PsiFile file, @NotNull Either<CodeActionData, Boolean> loaded) {
+    private void offer(@NotNull Editor editor,
+                       @NotNull PsiFile file,
+                       @NotNull TextRange selection,
+                       @NotNull Either<CodeActionData, Boolean> loaded) {
         var offers = offers(editor);
         if (loaded.isLeft()) {
             offers.put(getIndex(),
-                    new Offer(file.getVirtualFile(), editor.getDocument().getModificationStamp(), getSelection(editor),
+                    new Offer(file.getVirtualFile(), editor.getDocument().getModificationStamp(), selection,
                             loaded.getLeft()));
         } else {
             offers.remove(getIndex());
@@ -160,6 +186,11 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      */
     @Override
     protected @Nullable CodeActionData getOfferedCodeAction(@Nullable Editor editor, @NotNull PsiFile file) {
+        var offer = getOffer(editor, file);
+        return offer != null ? offer.codeAction() : null;
+    }
+
+    private @Nullable Offer getOffer(@Nullable Editor editor, @NotNull PsiFile file) {
         var offers = editor != null ? editor.getUserData(OFFERS) : null;
         var offer = offers != null ? offers.get(getIndex()) : null;
         if (offer == null || !Objects.equals(offer.file(), file.getVirtualFile())) {
@@ -168,7 +199,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         // The ranges of the code action, and of its edit, are those of the text it was offered for, and a code action
         // that has its edit is applied as it is: one offered for a text which has changed since would change the
         // wrong text
-        return offer.stamp() == editor.getDocument().getModificationStamp() ? offer.codeAction() : null;
+        return offer.stamp() == editor.getDocument().getModificationStamp() ? offer : null;
     }
 
     private static @NotNull Map<Integer, Offer> offers(@NotNull Editor editor) {
@@ -186,22 +217,20 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
     }
 
     /**
-     * Create the LSP code action parameters for the current editor position.
+     * Create the LSP code action parameters for the given caret position or selection.
      * These parameters are used for the textDocument/codeAction request.
      *
-     * @param editor the editor containing the caret position
-     * @param file   the PSI file being edited
+     * @param selection the caret position or selection range of the editor
+     * @param file      the PSI file being edited
      * @return the LSP code action parameters with range, context, and document identifier
      */
-    private static CodeActionParams createCodeActionParams(@NotNull Editor editor,
+    private static CodeActionParams createCodeActionParams(@NotNull TextRange selection,
                                                            @NotNull PsiFile file,
                                                            boolean invoked) {
         // Get the current document
         Document document = LSPIJUtils.getDocument(file.getVirtualFile());
 
-        // Get the caret position or selection range
-        Caret caret = editor.getCaretModel().getPrimaryCaret();
-        Range range = LSPIJUtils.toRange(caret.getSelectionRange(), document);
+        Range range = LSPIJUtils.toRange(selection, document);
 
         // Create the context - empty diagnostics list since this is for intentions, not quick fixes
         CodeActionContext context = new CodeActionContext(Collections.emptyList());

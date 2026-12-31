@@ -18,8 +18,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * LSP intentions are DumbAware, as IntelliJ 2025.3 and later offer an intention which isn't only in files they index,
- * and they don't index a file outside the project's content. While indexing, an LSP intention is not available, and it
- * sends no request.
+ * and they don't index a file outside the project's content. While indexing, an LSP intention asks for no code actions,
+ * and the intention pass finds it not available. One which the user chose in the list is, see
+ * {@link CodeActionOfferedInItsEditorTest}.
  */
 public class CodeActionsWhileIndexingTest extends LSPCodeActionFixtureTestCase {
 
@@ -38,6 +39,8 @@ public class CodeActionsWhileIndexingTest extends LSPCodeActionFixtureTestCase {
         int requests = codeActionRequests();
 
         whileIndexing(() -> {
+            assertFalse("The intention pass offers no code action of before the indexing", isAvailable(intention));
+
             // a range which needs a new request
             myFixture.getEditor().getCaretModel().moveToOffset(2);
 
