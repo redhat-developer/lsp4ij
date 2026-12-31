@@ -147,7 +147,7 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
 
         PlatformTestUtil.waitWithEventsDispatching("a hint must be shown", () -> !hints.isEmpty(),
                 IN_MEMORY_TIMEOUT_SECONDS);
-        assertTrue(hints.toString(), hints.get(0).contains("was applied only in part"));
+        assertTrue(hints.toString(), hints.get(0).contains("was not fully applied"));
         assertFalse(MockLanguageServer.INSTANCE.getWorkspaceService().getExecutedCommand().isDone());
     }
 
