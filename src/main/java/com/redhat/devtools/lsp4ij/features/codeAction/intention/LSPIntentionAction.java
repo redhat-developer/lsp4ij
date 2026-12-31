@@ -120,7 +120,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
             // The code actions are loaded: the editor offers the one at this index, or none. A check which ends before
             // they are, as one which gives way to a write action, or is cancelled, leaves the one it offered before,
             // which is applied only as long as the text it was offered for is unchanged.
-            if (isAnswerOf(requested, getIndex(), loaded)) {
+            if (isAnswerOf(requested, intentionCodeActionSupport.isCurrentRequest(requested), getIndex(), loaded)) {
                 offer(editor, file, selection, loaded);
             }
             return isValidCodeAction(loaded);
@@ -134,11 +134,13 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
      * request of this one and send its own before this one loads the code action.
      */
     static boolean isAnswerOf(@NotNull CompletableFuture<List<CodeActionData>> requested,
+                              boolean current,
                               int index,
                               @NotNull Either<CodeActionData, Boolean> loaded) {
         if (!requested.isDone()) {
-            // The code actions of before the user asked for them, at the same caret
-            return true;
+            // The code actions of before the user asked for them, at the same caret. A request which another one
+            // replaced can stay pending: the code actions can be the answer to the other one then
+            return current;
         }
         if (requested.isCompletedExceptionally()) {
             return false;

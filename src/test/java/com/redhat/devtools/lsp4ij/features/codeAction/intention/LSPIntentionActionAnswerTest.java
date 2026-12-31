@@ -32,8 +32,8 @@ public class LSPIntentionActionAnswerTest {
     public void theCodeActionOfTheRequestIsOffered() {
         var requested = CompletableFuture.completedFuture(List.of(first, second));
 
-        assertTrue(LSPIntentionAction.isAnswerOf(requested, 1, Either.forLeft(second)));
-        assertTrue(LSPIntentionAction.isAnswerOf(requested, 2, Either.forRight(false)));
+        assertTrue(LSPIntentionAction.isAnswerOf(requested, true, 1, Either.forLeft(second)));
+        assertTrue(LSPIntentionAction.isAnswerOf(requested, true, 2, Either.forRight(false)));
     }
 
     @Test
@@ -42,17 +42,22 @@ public class LSPIntentionActionAnswerTest {
         var cancelled = new CompletableFuture<List<CodeActionData>>();
         cancelled.cancel(true);
 
-        assertFalse(LSPIntentionAction.isAnswerOf(cancelled, 0, Either.forLeft(first)));
-        assertFalse(LSPIntentionAction.isAnswerOf(cancelled, 0, Either.forRight(false)));
-        assertFalse(LSPIntentionAction.isAnswerOf(CompletableFuture.completedFuture(List.of(first)), 0,
+        assertFalse(LSPIntentionAction.isAnswerOf(cancelled, false, 0, Either.forLeft(first)));
+        assertFalse(LSPIntentionAction.isAnswerOf(cancelled, false, 0, Either.forRight(false)));
+        assertFalse(LSPIntentionAction.isAnswerOf(CompletableFuture.completedFuture(List.of(first)), false, 0,
                 Either.forLeft(codeAction("first"))));
-        assertFalse(LSPIntentionAction.isAnswerOf(CompletableFuture.completedFuture(List.of()), 0,
+        assertFalse(LSPIntentionAction.isAnswerOf(CompletableFuture.completedFuture(List.of()), false, 0,
                 Either.forLeft(first)));
     }
 
     @Test
     public void theCodeActionOfBeforeTheUserAskedIsOfferedWhileTheRequestIsPending() {
-        assertTrue(LSPIntentionAction.isAnswerOf(new CompletableFuture<>(), 0, Either.forLeft(first)));
+        assertTrue(LSPIntentionAction.isAnswerOf(new CompletableFuture<>(), true, 0, Either.forLeft(first)));
+    }
+
+    @Test
+    public void aRequestWhichAnotherOneReplacedOffersNothingWhileItIsPending() {
+        assertFalse(LSPIntentionAction.isAnswerOf(new CompletableFuture<>(), false, 0, Either.forLeft(first)));
     }
 
     private static @NotNull CodeActionData codeAction(@NotNull String title) {
