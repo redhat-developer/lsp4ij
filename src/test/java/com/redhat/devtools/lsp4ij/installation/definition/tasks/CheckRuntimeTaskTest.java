@@ -11,33 +11,47 @@
 package com.redhat.devtools.lsp4ij.installation.definition.tasks;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProgressManagerListener;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.PrintOutput;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.download.AssetFetcher;
 import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
+import com.redhat.devtools.lsp4ij.installation.download.NodejsInstallation;
+import com.redhat.devtools.lsp4ij.installation.download.Reporter;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
-import java.util.concurrent.atomic.AtomicReference;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,9 +59,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * A {@code checkRuntime} task checks that a runtime which the server needs runs (#2502): before a start, in the
@@ -449,7 +467,7 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         var context = ServerInstallerManager.createLookupContext(installer, getProject(), "server --stdio",
                 getTempDir().createDir().toString(), nodePath(path));
         return assertInstanceOf(installer.getStart(), CheckRuntimeTask.class)
-                .lookUp(context, new RuntimeLookup.Cache());
+                .lookUp(context, new RuntimeLookup.Cache(), true);
     }
 
     public void testTheCommandsOfAnInstallationFindTheInstalledNodejs() throws IOException {
@@ -473,6 +491,246 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         own.setEnvironment(nodePath(supported));
         assertFalse(ServerInstallerManager.getInstance().install(nodeInstaller(), own));
         assertNull(own.getRuntimePath());
+    }
+
+    public void testAStartWithoutNodejsOffersItsDownloadAndStartsTheServerAgain() throws Exception {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        List<String> questions = new CopyOnWriteArrayList<>();
+        var agree = new AtomicBoolean();
+        offerNodejs(questions, () -> {
+            if (agree.get()) {
+                installNode(runtimes, "26.15.1");
+            }
+            return agree.get();
+        });
+        var startedAgain = new CompletableFuture<@Nullable Void>();
+        var failure = startFailure(brokenNode(), "server --stdio", () -> startedAgain.complete(null));
+        var notification = failure.createNotification();
+        String download = LanguageServerBundle.message("runtimes.download.action");
+
+        // Not Now: the notification stays
+        var asked = invokeDownload(notification, download);
+        PlatformTestUtil.waitWithEventsDispatching("the question is answered",
+                () -> questions.size() == 1 && asked.isDone(), 30);
+        assertFalse(notification.isExpired());
+        assertFalse(startedAgain.isDone());
+
+        agree.set(true);
+        invokeDownload(notification, download);
+        PlatformTestUtil.waitWithEventsDispatching("the server starts again", startedAgain::isDone, 30);
+
+        assertTrue(notification.isExpired());
+        String question = "Download Node.js 26.15.1 from nodejs.org for LSP4IJ? / "
+                + LanguageServerBundle.message("runtimes.download.reason.missing",
+                nodeInstaller().getNameWithKind());
+        assertEquals(List.of(question, question), questions);
+        assertNull("the next start uses it", startPath(brokenNode(), "server --stdio").failure());
+        assertNoNotification();
+    }
+
+    public void testAnInstallationWhichFailedWithoutNodejsRunsAgainOnceItIsDownloaded() throws Exception {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        offerNodejs(new CopyOnWriteArrayList<>(), () -> {
+            installNode(runtimes, "26.15.1");
+            return true;
+        });
+        var runs = new AtomicInteger();
+        String type = "lsp4ijTestFailingRun";
+        ServerInstallerManager.getInstance().registerFactory(type, (json, descriptor) ->
+                new InstallerTask(null, "Fail", null, null, descriptor) {
+                    @Override
+                    public boolean run(@NotNull InstallerContext context) {
+                        runs.incrementAndGet();
+                        return false;
+                    }
+                });
+        Disposer.register(getTestRootDisposable(), () -> ServerInstallerManager.getInstance().unregisterFactory(type));
+        String installerJson = """
+                {
+                  "name": "%s",
+                  "check": { "%s": {} },
+                  "run": { "%s": {} },
+                  "start": {
+                    "checkRuntime": {
+                      "runtime": "Node.js",
+                      "program": "node",
+                      "command": "\\"${runtime.program}\\" --version",
+                      "version": ">=22"
+                    }
+                  }
+                }""".formatted(SERVER, type, type);
+        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, SERVER, null, null,
+                "server --stdio", null, Map.of(), false, null, false, null, null, null, null, installerJson, null);
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(getProject(), definition, List.of());
+        Disposer.register(getTestRootDisposable(), () -> registry.removeServerDefinition(getProject(), definition));
+        var installer = assertInstanceOf(definition.getServerInstaller(), ServerInstallerBase.class);
+        var first = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("the installation fails", first::isDone, 30);
+        int before = runs.get();
+        assertSame("a start doesn't install again by itself", first.get(), installer.checkInstallation().get());
+        assertEquals(before, runs.get());
+
+        var restarts = new AtomicInteger();
+        var failure = Objects.requireNonNull(installer.checkStart(getProject(), "server --stdio",
+                getTempDir().createDir().toString(), nodePath(brokenNode()),
+                restarts::incrementAndGet, runtimePath -> {
+                }));
+        var notification = failure.createNotification();
+        invokeDownload(notification, LanguageServerBundle.message("runtimes.download.action"));
+        PlatformTestUtil.waitWithEventsDispatching("the installation runs again, and then the server starts",
+                () -> LanguageServiceAccessor.getInstance(getProject()).getStartedServers().stream()
+                        .anyMatch(server -> server.getServerDefinition() == definition
+                                && server.getServerError() != null), 30);
+
+        assertTrue("the installation ran again: " + runs.get(), runs.get() > before);
+        assertEquals("a restart alone doesn't install the server", 0, restarts.get());
+        notifications.clear();
+    }
+
+    public void testNoDownloadIsOfferedWhenItWouldNotHelp() throws IOException {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path broken = brokenNode();
+        String download = LanguageServerBundle.message("runtimes.download.action");
+        assertTrue(hasAction(startFailure(broken, "server --stdio", null), download));
+
+        // The command says which one runs
+        String own = broken.resolve(SystemInfo.isWindows ? "node.cmd" : "node").toString();
+        assertFalse(hasAction(startFailure(broken, "\"" + own + "\" server.js", null), download));
+
+        // One is installed, and doesn't run either
+        script(installNode(runtimes, "26.15.1").resolve("node"), "exit 1", "@exit /b 1");
+        assertFalse(hasAction(startFailure(broken, "server --stdio", null), download));
+    }
+
+    public void testAnInstallationAsksForNodejsAndGoesOnWithIt() throws IOException {
+        for (Path path : List.of(brokenNode(), node(getTempDir().createDir(), "20.1.0"))) {
+            Path runtimes = getTempDir().createDir();
+            InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+            List<String> questions = new CopyOnWriteArrayList<>();
+            offerNodejs(questions, () -> {
+                script(installNode(runtimes, "26.15.1").resolve("lsp4ij-test-npm"), "exit 0", "@exit /b 0");
+                return true;
+            });
+
+            var context = installation(path, InstallerContext.InstallerAction.RUN);
+            assertTrue(ServerInstallerManager.getInstance().install(nodeInstaller(), context));
+
+            assertSize(1, questions);
+            assertTrue(Objects.requireNonNull(context.getRuntimePath()).startsWith(runtimes.toString()));
+        }
+        assertNoNotification();
+    }
+
+    public void testAnInstallationWithoutTheDownloadGoesOnAsBefore() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        List<String> questions = new CopyOnWriteArrayList<>();
+        offerNodejs(questions, () -> false);
+        Path broken = brokenNode();
+
+        var context = installation(broken, InstallerContext.InstallerAction.RUN);
+        assertFalse(ServerInstallerManager.getInstance().install(nodeInstaller(), context));
+        assertSize(1, questions);
+        assertNull(context.getRuntimePath());
+
+        // Neither a check nor a supported Node.js asks
+        ServerInstallerManager.getInstance().install(nodeInstaller(),
+                installation(broken, InstallerContext.InstallerAction.CHECK));
+        ServerInstallerManager.getInstance().install(nodeInstaller(),
+                installation(node(getTempDir().createDir(), "24.0.0"), InstallerContext.InstallerAction.RUN));
+        assertSize(1, questions);
+        assertNoNotification();
+    }
+
+    public void testAnInstallationWhichTheUserDidNotStartOffersTheDownloadOnlyInItsNotification() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        List<String> questions = new CopyOnWriteArrayList<>();
+        offerNodejs(questions, () -> false);
+
+        var context = installation(brokenNode(), InstallerContext.InstallerAction.RUN);
+        context.setUserInitiated(false);
+        assertFalse(ServerInstallerManager.getInstance().install(nodeInstaller(), context));
+
+        assertEmpty(questions);
+        assertEquals(LanguageServerBundle.message("runtimes.download.action"),
+                assertOneElement(context.getFailureNotificationActions()).getTemplateText());
+    }
+
+    private @NotNull InstallerContext installation(@NotNull Path path,
+                                                  @NotNull InstallerContext.InstallerAction action) {
+        var context = context(action);
+        context.setShowNotification(false);
+        context.setEnvironment(nodePath(path));
+        context.setUserInitiated(true);
+        return context;
+    }
+
+    /**
+     * Offers a release of Node.js, whose question the given answer gets, which installs it in place of the download.
+     */
+    private void offerNodejs(@NotNull List<String> questions,
+                             @NotNull ThrowableComputable<Boolean, IOException> answer) {
+        // No server listens there, so the question has no size
+        NodejsInstallation.set(range -> new AssetFetcher() {
+            @Override
+            public @Nullable String getDownloadUrl(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                   @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                   @NotNull Reporter reporter) {
+                return null;
+            }
+
+            @Override
+            public @NotNull FoundAsset findAsset(@NotNull Function<JsonObject, Boolean> releaseMatcher,
+                                                 @NotNull Function<JsonObject, Boolean> assetMatcher,
+                                                 @NotNull Reporter reporter) {
+                assertEquals(">=22", range);
+                return new FoundAsset("http://127.0.0.1:1/node.zip", "26.15.1", null, "0".repeat(64));
+            }
+        }, (question, reason) -> {
+            questions.add(question + " / " + reason);
+            try {
+                return answer.compute();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, getTestRootDisposable());
+    }
+
+    private @NotNull InstallerContext.StartFailure startFailure(@NotNull Path path,
+                                                                @NotNull String command,
+                                                                @Nullable Runnable startAgain) throws IOException {
+        return Objects.requireNonNull(ServerInstallerManager.checkStart(nodeInstaller(), getProject(), command,
+                getTempDir().createDir().toString(), nodePath(path), startAgain, runtimePath -> {
+                }, List::of));
+    }
+
+    private static boolean hasAction(@NotNull InstallerContext.StartFailure failure, @NotNull String text) {
+        return failure.actions().stream().anyMatch(action -> text.equals(action.getTemplateText()));
+    }
+
+    /**
+     * Downloads with the action of the notification, and returns a future which ends with its task.
+     */
+    private @NotNull CompletableFuture<@Nullable Void> invokeDownload(@NotNull Notification notification,
+                                                                      @NotNull String text) {
+        var done = new CompletableFuture<@Nullable Void>();
+        var connection = ApplicationManager.getApplication().getMessageBus().connect(getTestRootDisposable());
+        connection.subscribe(ProgressManagerListener.TOPIC, new ProgressManagerListener() {
+            @Override
+            public void afterTaskFinished(@NotNull Task task) {
+                if (task.getTitle().equals(LanguageServerBundle.message("runtimes.download.title"))) {
+                    connection.disconnect();
+                    done.complete(null);
+                }
+            }
+        });
+        var action = notification.getActions().stream()
+                .filter(candidate -> text.equals(candidate.getTemplateText())).findFirst().orElseThrow();
+        Notification.fire(notification, action, null);
+        return done;
     }
 
     /**

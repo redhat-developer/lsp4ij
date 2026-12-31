@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.settings.runtimes;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -23,12 +25,15 @@ import com.intellij.ui.ComponentUtil;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup.State;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
+import com.redhat.devtools.lsp4ij.installation.download.NodejsInstallation;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -46,6 +51,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -167,6 +173,136 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
 
         assertEquals("25.0.1", runtime.version());
         assertEquals(State.FOUND, runtime.state());
+    }
+
+    public void testNodejsCanBeDownloadedWhenNoServerFindsOneItSupports() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        Path old = getTempDir().createDir();
+        script(old.resolve("node"), "echo v20.1.0", "@echo v20.1.0");
+        Path supported = getTempDir().createDir();
+        script(supported.resolve("node"), "echo v24.0.0", "@echo v24.0.0");
+        String installer = installer(">=22", "").replace("fakeruntime", "node");
+        add(languageServer("Old", old, null, installer));
+        add(languageServer("Supported", supported, null, installer));
+        add(languageServer("Other runtime", old, null, installer(">=22", "")));
+
+        var downloadable = rows().stream().collect(Collectors.toMap(
+                row -> row.usedBy().get(0), row -> row.runtime().downloadable()));
+
+        assertEquals(Map.of("Old (language server)", true, "Supported (language server)", false,
+                "Other runtime (language server)", false), downloadable);
+    }
+
+    public void testAnInstalledNodejsWhichNoServerUsesShowsAndCanBeRemoved() throws IOException {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path home = runtimes.resolve("26.15.1");
+        Path program = home.resolve(SystemInfo.isWindows ? "node.exe" : "bin/node");
+        Files.createDirectories(program.getParent());
+        Files.createFile(program);
+        configurable.createComponent();
+        waitForRows();
+        var row = assertOneElement(installedRows());
+        assertEquals(List.of(), row.usedBy());
+        assertEquals("26.15.1", row.runtime().version());
+
+        List<String> questions = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            questions.add(message);
+            return questions.size() == 1 ? Messages.CANCEL : Messages.OK;
+        }, getTestRootDisposable());
+        configurable.remove(Objects.requireNonNull(row.installed()));
+        assertTrue("cancelled", Files.exists(home));
+
+        configurable.remove(row.installed());
+        waitForRows();
+
+        assertFalse(Files.exists(home));
+        assertEmpty(installedRows());
+        assertEquals(questions.get(0), questions.get(1));
+        assertFalse(questions.get(0), questions.get(0).contains("next start"));
+    }
+
+    public void testAServerWhoseInstallerHasNoCheckIsNotOfferedTheDownload() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        Path old = getTempDir().createDir();
+        script(old.resolve("node"), "echo v16.1.0", "@echo v16.1.0");
+        add(languageServer("typescript-language-server", "Before the check", old, null, "{\"name\": \"Test\"}"));
+        configurable.createComponent();
+        waitForRows();
+
+        var runtime = assertOneElement(Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .filter(row -> row.usedBy().contains("Before the check (language server)")).toList()).runtime();
+
+        assertEquals(State.TOO_OLD, runtime.state());
+        assertFalse(runtime.downloadable());
+        assertEquals(LanguageServerBundle.message("runtimes.problem.old.installer"), runtime.problem());
+    }
+
+    public void testTheRemovalNamesTheServersOfEachRow() throws IOException {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path home = runtimes.resolve("26.15.1");
+        Path bin = Files.createDirectories(SystemInfo.isWindows ? home : home.resolve("bin"));
+        script(bin.resolve("node"), "echo v26.15.1", "@echo v26.15.1");
+        if (SystemInfo.isWindows) {
+            Files.createFile(bin.resolve("node.exe"));
+        }
+        Path old = getTempDir().createDir();
+        script(old.resolve("node"), "echo v16.1.0", "@echo v16.1.0");
+        for (String range : List.of(">=18", ">=22")) {
+            String installer = installer(range, "").replace("fakeruntime", "node");
+            var definition = languageServer("Needs " + range, old, null, installer);
+            if (SystemInfo.isWindows) {
+                // The script is found before node.exe, which is no program here
+                Map<String, String> environment = new HashMap<>(definition.getUserEnvironmentVariables());
+                environment.put("PATHEXT", ".CMD;.EXE");
+                definition.setUserEnvironmentVariables(environment);
+            }
+            add(definition);
+        }
+        configurable.createComponent();
+        waitForRows();
+        var rows = installedRows();
+        assertSize(2, rows);
+
+        List<String> questions = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            questions.add(message);
+            return Messages.CANCEL;
+        }, getTestRootDisposable());
+        configurable.remove(Objects.requireNonNull(rows.get(0).installed()));
+
+        String question = assertOneElement(questions);
+        assertTrue(question, question.contains("Needs >=18 (language server), Needs >=22 (language server)"));
+    }
+
+    public void testAFailedDownloadShowsInFrontOfTheSettings() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        NodejsInstallation.set(range -> (releases, assets, reporter) -> {
+            reporter.addFailureReason("nodejs.org can't be reached");
+            return null;
+        }, (question, reason) -> {
+            throw new AssertionError("There is nothing to ask");
+        }, getTestRootDisposable());
+        List<String> errors = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            errors.add(message);
+            return Messages.OK;
+        }, getTestRootDisposable());
+        configurable.createComponent();
+        waitForRows();
+
+        configurable.download(new RuntimeRow(new RuntimeLookup("Node.js", State.MISSING, null, null, null, null,
+                ">=22", null, true), List.of("My server (language server)"), null));
+        waitForRows();
+
+        assertEquals(List.of("nodejs.org can't be reached"), errors);
+    }
+
+    private @NotNull List<RuntimeRow> installedRows() {
+        return Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .filter(row -> row.installed() != null).toList();
     }
 
     public void testAServerOfAPluginBuiltForAnotherLsp4ijDoesNotHideTheOthers() throws IOException {
