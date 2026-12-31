@@ -19,32 +19,35 @@ import com.intellij.json.codeinsight.JsonStandardComplianceInspection;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.module.ModuleManager;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.roots.ModuleRootModificationUtil;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VfsUtil;
-import com.intellij.testFramework.LeakHunter;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.UsefulTestCase;
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture;
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory;
+import com.intellij.util.ReflectionUtil;
 import com.jetbrains.jsonSchema.impl.inspections.JsonSchemaComplianceInspection;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.launching.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPJsonSchemaProviderFactory;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.VSCodeSettingsJsonSchemaManager;
+import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Tests {@code .vscode/settings.json} with the JSON module of the IDE (#2920): the completion and the validation of the
@@ -167,26 +170,45 @@ public class VSCodeSettingsJsonModuleTest extends UsefulTestCase {
         ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
     }
 
-    public void testAClosedProjectIsNotKept() throws Exception {
+    public void testAClosedProjectListensNoLonger() throws Exception {
+        // The project of the test listens before
+        assertTrue(hasProvider(fixture.getProject()));
+        long before = countListeners();
         var lifetime = Disposer.newDisposable();
-        String location;
         try {
-            var other = PlatformTestUtil.loadAndOpenProject(Files.createTempDirectory("vscode-settings"), lifetime);
-            location = other.getLocationHash();
-            assertTrue(new LSPJsonSchemaProviderFactory().getProviders(other).stream()
-                    .anyMatch(provider -> provider.getName().equals(PROVIDER)));
+            assertTrue(hasProvider(
+                    PlatformTestUtil.loadAndOpenProject(Files.createTempDirectory("vscode-settings"), lifetime)));
+            assertEquals("the project hears of the language servers and of their settings", before + 2,
+                    countListeners());
         } finally {
             Disposer.dispose(lifetime);
         }
-        for (Object root : List.of(LanguageServersRegistry.getInstance(), GlobalLanguageServerSettings.getInstance())) {
-            LeakHunter.checkLeak(root, VSCodeSettingsJsonSchemaManager.class,
-                    manager -> manager.getProject().getLocationHash().equals(location));
-        }
+        assertEquals(before, countListeners());
+    }
+
+    /**
+     * Counts the listeners of the schema of the file in the services of the IDE, which outlive a project. A search for
+     * the project from there also finds what the IDE itself still holds of it, as a timer of the highlighting.
+     */
+    private static long countListeners() {
+        return Stream.of(
+                        ReflectionUtil.getField(LanguageServersRegistry.class, LanguageServersRegistry.getInstance(),
+                                Collection.class, "listeners"),
+                        ReflectionUtil.getField(LanguageServerSettings.class,
+                                GlobalLanguageServerSettings.getInstance(), Collection.class, "listeners"))
+                .flatMap(listeners -> Stream.of(listeners.toArray()))
+                .filter(listener -> listener.getClass().getName()
+                        .startsWith(VSCodeSettingsJsonSchemaManager.class.getName()))
+                .count();
+    }
+
+    private static boolean hasProvider(@NotNull Project project) {
+        return new LSPJsonSchemaProviderFactory().getProviders(project).stream()
+                .anyMatch(provider -> provider.getName().equals(PROVIDER));
     }
 
     public void testTheDefaultProjectHasNoSettingsFile() {
-        assertFalse(new LSPJsonSchemaProviderFactory().getProviders(ProjectManager.getInstance().getDefaultProject())
-                .stream().anyMatch(provider -> provider.getName().equals(PROVIDER)));
+        assertFalse(hasProvider(ProjectManager.getInstance().getDefaultProject()));
     }
 
     public void testAnotherSettingsFileHasNoCompletion() throws Exception {
