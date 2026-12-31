@@ -23,7 +23,7 @@ nothing when `biome` on your PATH works.
 
 The template sets `biome.requireConfiguration`, so that Biome does nothing in a project without a configuration file, such
 as `biome.json`. Without this setting, it lints and formats every project with its default rules. To create the file, run
-`biome init` in the project.
+`npx @biomejs/biome init` in the project, which also works when `biome` isn't on your PATH.
 
 ## Use the version of the project
 
