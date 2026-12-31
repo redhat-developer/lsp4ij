@@ -57,6 +57,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration;
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterServerListener;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.DebugAdapterServerView;
 import com.redhat.devtools.lsp4ij.dap.settings.ui.NewDebugAdapterServerDialogs;
@@ -70,6 +71,7 @@ import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.StoredInRow;
+import com.redhat.devtools.lsp4ij.server.definition.ServerMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ServerGroupConfigurable;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -1359,6 +1361,32 @@ public class DebugAdapterListProjectGroupsTest extends ProjectDebugAdaptersTestC
                 "language.server.action.copy.to.project.failed", "IDE adapter",
                 DAPBundle.message("dap.project.create.taken", "Project adapter"))), messages.get(1));
         assertFalse("no other folder is written", Files.exists(folder(getProject(), "IDE adapter")));
+    }
+
+    public void testMoveToIdeOfTheIdOfADebugAdapterOfAPluginSaysWhy() {
+        String serverId = UUID.randomUUID().toString();
+        var projectAdapter = create(serverId, "Project adapter");
+        // Added since the project registered its debug adapter, as by a plugin installed meanwhile
+        var pluginAdapter = addIdeAdapter(new DebugAdapterServerDefinition(serverId, "Plugin adapter") {
+            @Override
+            protected @NotNull DebugAdapterDescriptorFactory createFactory() {
+                return new DebugAdapterDescriptorFactory() {
+                };
+            }
+
+            @Override
+            protected @Nullable List<ServerMapping> getServerMappings() {
+                return List.of();
+            }
+        });
+        var messages = answerEach(Messages.OK, Messages.OK);
+
+        assertNull(DebugAdapterStoreActions.moveToIde(getProject(), projectAdapter));
+
+        assertEquals(FolderWriteFailure.asSentence(DAPBundle.message("debug.adapter.action.move.to.ide.plugin",
+                "Project adapter", "Plugin adapter")), messages.get(1));
+        assertSame(pluginAdapter, DebugAdapterManager.getInstance().getDebugAdapterServerById(serverId));
+        assertTrue("the folder stays", Files.exists(projectAdapter.getFolder()));
     }
 
     public void testMoveToIdeOfAFolderWhichCantBeDeletedChangesNothingInTheIde() throws Exception {

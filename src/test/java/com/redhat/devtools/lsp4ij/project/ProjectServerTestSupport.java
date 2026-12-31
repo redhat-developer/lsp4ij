@@ -28,6 +28,7 @@ import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
@@ -35,6 +36,7 @@ import com.intellij.openapi.vfs.newvfs.BulkFileListener;
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
 import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
@@ -42,6 +44,8 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.project.ProjectServersLoader.LoadState;
+import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.NotNull;
@@ -380,6 +384,48 @@ public final class ProjectServerTestSupport {
             // .lsp4ij too, which may be new, or gone
             VfsUtil.markDirtyAndRefresh(false, true, true, parent);
         }
+    }
+
+    /**
+     * Has the VFS see a change of the given file which is undone on disk since, as by a tool outside of the IDE, which
+     * the VFS hasn't seen yet: the folder on disk has the revision of its model, and a write waits until the VFS does.
+     */
+    static void changeInTheVfsAndUndoOnDisk(@NotNull Path path) throws IOException {
+        VirtualFile file = Objects.requireNonNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path));
+        byte[] written = file.contentsToByteArray();
+        String changed = "{\"changed\": true}";
+        WriteAction.run(() -> file.setBinaryContent(changed.getBytes(StandardCharsets.UTF_8)));
+        // The IDE writes it in the background since 2026.3
+        awaitOnDisk(path, changed::equals, "the change");
+        Files.write(path, written);
+    }
+
+    /**
+     * Has the VCS of the given project refuse to check out any file, for the given reason, until the given parent is
+     * disposed.
+     */
+    static void refuseToCheckOut(@NotNull Project project, @NotNull String reason, @NotNull Disposable parent) {
+        ServiceContainerUtil.replaceService(project, ReadonlyStatusHandler.class, new ReadonlyStatusHandler() {
+            @Override
+            public @NotNull OperationStatus ensureFilesWritable(@NotNull Collection<? extends VirtualFile> files) {
+                return new OperationStatus() {
+                    @Override
+                    public VirtualFile @NotNull [] getReadonlyFiles() {
+                        return files.toArray(VirtualFile.EMPTY_ARRAY);
+                    }
+
+                    @Override
+                    public boolean hasReadonlyFiles() {
+                        return true;
+                    }
+
+                    @Override
+                    public @NotNull String getReadonlyFilesMessage() {
+                        return reason;
+                    }
+                };
+            }
+        }, parent);
     }
 
     /**

@@ -68,11 +68,13 @@ import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTempl
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.assertNoReload;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.assertRevisionOnDisk;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.awaitOnDisk;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.changeInTheVfsAndUndoOnDisk;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.fire;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.keepFromBeingPutBack;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.loadTheChanges;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordFailureNotifications;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refuseToCheckOut;
 
 /**
  * The updates from their templates (#2589) of the language servers which a project shares in {@code .lsp4ij/lsp/}
@@ -592,6 +594,65 @@ public class ProjectLanguageServerTemplateUpdateTest extends ProjectLanguageServ
         assertFalse("offered still, to try again", notification.isExpired());
         assertSame("nothing is written", revision, projectServer.getRevision());
         assertJson("{\"lint\": \"strict\"}", Files.readString(projectServer.getFolder().resolve(SETTINGS_FILE_NAME)));
+    }
+
+    public void testApplyWhileTheIdeIsStillReadingTheFolderWritesOnceItHasReadIt() throws Exception {
+        var oldTemplate = template("0.31.1", CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_CONFIGURATION));
+        var projectServer = pull(model(LanguageServerTemplateBase.of(oldTemplate), CONFIGURATION));
+        var notification = checked(getProject()).get(0);
+        changeInTheVfsAndUndoOnDisk(projectServer.getFolder().resolve(TEMPLATE_FILE_NAME));
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        fire(notification, LanguageServerBundle.message("template.update.action.apply"));
+
+        PlatformTestUtil.waitWithEventsDispatching("the update must be written once the VFS has read the folder",
+                notification::isExpired, 30);
+        assertEquals("the user isn't told of a write which is made", List.of(), failures);
+        assertEquals("0.31.2", projectServer.getTemplateBase().getTemplateVersion());
+        assertRevisionOnDisk(projectServer.getRevision(), projectServer.getFolder(),
+                FolderRevision.Format.LANGUAGE_SERVER);
+    }
+
+    public void testIgnoreWhileTheIdeIsStillReadingTheFolderWritesOnceItHasReadIt() throws Exception {
+        var oldTemplate = template("0.31.1", CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_CONFIGURATION));
+        var projectServer = pull(model(LanguageServerTemplateBase.of(oldTemplate), CONFIGURATION));
+        var notification = checked(getProject()).get(0);
+        changeInTheVfsAndUndoOnDisk(projectServer.getFolder().resolve(TEMPLATE_FILE_NAME));
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        fire(notification, LanguageServerBundle.message("template.update.action.ignore"));
+
+        PlatformTestUtil.waitWithEventsDispatching("the update must be written once the VFS has read the folder",
+                notification::isExpired, 30);
+        assertEquals("the user isn't told of a write which is made", List.of(), failures);
+        assertEquals("0.31.2", projectServer.getIgnoredTemplateVersion());
+        assertRevisionOnDisk(projectServer.getRevision(), projectServer.getFolder(),
+                FolderRevision.Format.LANGUAGE_SERVER);
+    }
+
+    public void testAnUpdateOfReadOnlyFilesSavesNothingAndSaysWhy() throws Exception {
+        var oldTemplate = template("0.31.1", CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_CONFIGURATION));
+        var projectServer = pull(model(LanguageServerTemplateBase.of(oldTemplate), CONFIGURATION));
+        var notification = checked(getProject()).get(0);
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+        refuseToCheckOut(getProject(), "locked by a teammate", getTestRootDisposable());
+        String reason = StringUtil.escapeXmlEntities(LanguageServerBundle.message(
+                "language.server.project.failure.readOnly", "locked by a teammate"));
+
+        fire(notification, LanguageServerBundle.message("template.update.action.apply"));
+        fire(notification, LanguageServerBundle.message("template.update.action.ignore"));
+
+        assertEquals(List.of(
+                LanguageServerBundle.message("template.update.failed", "Project server", reason),
+                LanguageServerBundle.message("language.server.project.template.ignore.failed", "Project server",
+                        reason)),
+                failures);
+        assertFalse("offered still", notification.isExpired());
+        assertEquals("0.31.1", projectServer.getTemplateBase().getTemplateVersion());
+        assertNull(projectServer.getIgnoredTemplateVersion());
     }
 
     public void testApplyKeepsTheVersionWhichATeammateWithALaterLsp4ijIgnored() throws Exception {

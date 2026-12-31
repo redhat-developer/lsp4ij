@@ -64,10 +64,12 @@ import static com.redhat.devtools.lsp4ij.project.LanguageServerFolderContent.BAS
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.assertNoReload;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.assertRevisionOnDisk;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.awaitOnDisk;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.changeInTheVfsAndUndoOnDisk;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.fire;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.loadTheChanges;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.recordFailureNotifications;
 import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refreshItsFolder;
+import static com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.refuseToCheckOut;
 
 /**
  * The updates from their templates (#2589) of the debug adapters which a project shares in {@code .lsp4ij/dap/} (G23
@@ -304,6 +306,65 @@ public class ProjectDebugAdapterTemplateUpdateTest extends ProjectDebugAdaptersT
         assertJson(later, Files.readString(projectAdapter.getFolder().resolve(LAUNCH_FILE)));
         assertEquals(List.of(LanguageServerBundle.message("template.update.failed", "Project adapter",
                 LanguageServerBundle.message("template.update.updatedMeanwhile"))), failures);
+    }
+
+    public void testApplyWhileTheIdeIsStillReadingTheFolderWritesOnceItHasReadIt() throws Exception {
+        var oldTemplate = template("0.31.1", LAUNCH_CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_LAUNCH_CONFIGURATION));
+        var projectAdapter = pull(model(DAPTemplateBase.of(oldTemplate), LAUNCH_CONFIGURATION));
+        var notification = checked().get(0);
+        changeInTheVfsAndUndoOnDisk(projectAdapter.getFolder().resolve(TEMPLATE_FILE));
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        fire(notification, LanguageServerBundle.message("template.update.action.apply"));
+
+        PlatformTestUtil.waitWithEventsDispatching("the update must be written once the VFS has read the folder",
+                notification::isExpired, 30);
+        assertEquals("the user isn't told of a write which is made", List.of(), failures);
+        assertEquals("0.31.2", projectAdapter.getTemplateBase().getTemplateVersion());
+        assertRevisionOnDisk(projectAdapter.getRevision(), projectAdapter.getFolder(),
+                FolderRevision.Format.DEBUG_ADAPTER);
+    }
+
+    public void testIgnoreWhileTheIdeIsStillReadingTheFolderWritesOnceItHasReadIt() throws Exception {
+        var oldTemplate = template("0.31.1", LAUNCH_CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_LAUNCH_CONFIGURATION));
+        var projectAdapter = pull(model(DAPTemplateBase.of(oldTemplate), LAUNCH_CONFIGURATION));
+        var notification = checked().get(0);
+        changeInTheVfsAndUndoOnDisk(projectAdapter.getFolder().resolve(TEMPLATE_FILE));
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+
+        fire(notification, LanguageServerBundle.message("template.update.action.ignore"));
+
+        PlatformTestUtil.waitWithEventsDispatching("the update must be written once the VFS has read the folder",
+                notification::isExpired, 30);
+        assertEquals("the user isn't told of a write which is made", List.of(), failures);
+        assertEquals("0.31.2", projectAdapter.getIgnoredTemplateVersion());
+        assertRevisionOnDisk(projectAdapter.getRevision(), projectAdapter.getFolder(),
+                FolderRevision.Format.DEBUG_ADAPTER);
+    }
+
+    public void testAnUpdateOfReadOnlyFilesSavesNothingAndSaysWhy() throws Exception {
+        var oldTemplate = template("0.31.1", LAUNCH_CONFIGURATION);
+        useTemplate(template("0.31.2", UPDATED_LAUNCH_CONFIGURATION));
+        var projectAdapter = pull(model(DAPTemplateBase.of(oldTemplate), LAUNCH_CONFIGURATION));
+        var notification = checked().get(0);
+        var failures = recordFailureNotifications(getProject(), getTestRootDisposable());
+        refuseToCheckOut(getProject(), "locked by a teammate", getTestRootDisposable());
+        String reason = StringUtil.escapeXmlEntities(LanguageServerBundle.message(
+                "language.server.project.failure.readOnly", "locked by a teammate"));
+
+        fire(notification, LanguageServerBundle.message("template.update.action.apply"));
+        fire(notification, LanguageServerBundle.message("template.update.action.ignore"));
+
+        assertEquals(List.of(
+                LanguageServerBundle.message("template.update.failed", "Project adapter", reason),
+                LanguageServerBundle.message("language.server.project.template.ignore.failed", "Project adapter",
+                        reason)),
+                failures);
+        assertFalse("offered still", notification.isExpired());
+        assertEquals("0.31.1", projectAdapter.getTemplateBase().getTemplateVersion());
+        assertNull(projectAdapter.getIgnoredTemplateVersion());
     }
 
     public void testApplyKeepsTheVersionWhichATeammateWithALaterLsp4ijIgnored() throws Exception {
