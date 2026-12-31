@@ -259,21 +259,14 @@ public class CheckRuntimeTask extends InstallerTask {
         }
         checkCanceled();
         Map<String, String> environment = context.getEnvironment();
-        String path = CommandUtils.getVariable(environment, "PATH");
-        String runtimePath = installed.binDirectory()
-                + (path != null && !path.isEmpty() ? File.pathSeparator + path : "");
-        Map<String, String> runtimeEnvironment = new HashMap<>(environment);
-        if (SystemInfo.isWindows) {
-            // As Path
-            runtimeEnvironment.keySet().removeIf("PATH"::equalsIgnoreCase);
-        }
-        runtimeEnvironment.put("PATH", runtimePath);
-        context.setEnvironment(runtimeEnvironment);
+        String runtimePath = getRuntimePath(installed, environment);
+        context.setEnvironment(withPath(environment, runtimePath));
         putRuntimeProgram(context);
         var again = exec.runWithoutLock(context);
         var foundAgain = findVersion(again);
         if (again.succeeded() && foundAgain != null && foundAgain.text().equals(installed.version().text())) {
             context.setRuntimePath(runtimePath);
+            context.print("Node.js " + installed.version().text() + " in " + installed.home() + " is used.");
             context.log(Level.INFO, "using Node.js " + installed.version().text() + " in " + installed.home()
                     + ", as the one of the PATH " + (outcome.succeeded() ? "is " + found.text() : "doesn't run"));
             return again;
@@ -281,6 +274,23 @@ public class CheckRuntimeTask extends InstallerTask {
         context.setEnvironment(environment);
         putRuntimeProgram(context);
         return outcome;
+    }
+
+    private static @NotNull String getRuntimePath(@NotNull InstalledRuntimes.InstalledRuntime installed,
+                                                  @NotNull Map<String, String> environment) {
+        String path = CommandUtils.getVariable(environment, "PATH");
+        return installed.binDirectory() + (path != null && !path.isEmpty() ? File.pathSeparator + path : "");
+    }
+
+    private static @NotNull Map<String, String> withPath(@NotNull Map<String, String> environment,
+                                                         @NotNull String path) {
+        Map<String, String> result = new HashMap<>(environment);
+        if (SystemInfo.isWindows) {
+            // As Path
+            result.keySet().removeIf("PATH"::equalsIgnoreCase);
+        }
+        result.put("PATH", path);
+        return result;
     }
 
     /**
@@ -344,6 +354,28 @@ public class CheckRuntimeTask extends InstallerTask {
      * @return what is found.
      */
     @NotNull RuntimeLookup lookUp(@NotNull InstallerContext context, @NotNull RuntimeLookup.Cache cache) {
+        var lookup = lookUpInEnvironment(context, cache);
+        var installed = switch (lookup.state()) {
+            case MISSING, DOES_NOT_RUN, TOO_OLD, TOO_NEW -> findInstalledRuntime();
+            case FOUND, NOT_CHECKED -> null;
+        };
+        if (installed == null) {
+            return lookup;
+        }
+        // The one which the server then starts with
+        Map<String, String> environment = context.getEnvironment();
+        context.setEnvironment(withPath(environment, getRuntimePath(installed, environment)));
+        try {
+            var again = lookUpInEnvironment(context, cache);
+            return again.state() == RuntimeLookup.State.FOUND
+                    && installed.version().text().equals(again.version()) ? again : lookup;
+        } finally {
+            context.setEnvironment(environment);
+        }
+    }
+
+    private @NotNull RuntimeLookup lookUpInEnvironment(@NotNull InstallerContext context,
+                                                       @NotNull RuntimeLookup.Cache cache) {
         putRuntimeProgram(context);
         // Not the timeout of the task, as servers which run the same command share what it says
         var exec = createExec(LOOKUP_TIMEOUT_MILLIS);

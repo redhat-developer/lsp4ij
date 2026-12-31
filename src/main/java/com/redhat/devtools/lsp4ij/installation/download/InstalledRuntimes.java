@@ -22,6 +22,8 @@ import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.util.SystemProperties;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersion;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionRange;
+import java.nio.file.FileSystemException;
+import java.util.concurrent.locks.ReentrantLock;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -59,6 +61,10 @@ public final class InstalledRuntimes {
     private static final String TEMP_PREFIX = ".installing-";
     private static final int RUN_TIMEOUT_MILLIS = 30_000;
     private static final int LOCK_POLL_MILLIS = 200;
+    // How long Windows may refuse to move the folder, as while a virus scanner reads the files which were just written
+    private static final long MOVE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(20);
+    // One installation at a time in this IDE, as the lock of a file is the one of the whole process
+    private static final ReentrantLock INSTALLATION = new ReentrantLock();
 
     /**
      * An installed version of Node.js.
@@ -173,15 +179,15 @@ public final class InstalledRuntimes {
         if (version == null || !VERSION.matcher(version).matches() || sha256 == null) {
             throw new IOException("The release has no version or no checksum: " + asset);
         }
-        // One at a time in this IDE, as a lock of a file is the one of the whole process
-        synchronized (InstalledRuntimes.class) {
+        lockInThisIde(indicator);
+        try {
             Files.createDirectories(directory);
             try (FileChannel channel = FileChannel.open(directory.resolve(".lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                  FileLock ignored = lock(channel, indicator)) {
                 var installed = new InstalledRuntime(RuntimeVersion.of(version), directory.resolve(version));
                 if (Files.isRegularFile(installed.program())) {
-                    // As by the IDE which held the lock
+                    // As by the installation which held the lock
                     return installed;
                 }
                 deleteLeftovers();
@@ -193,6 +199,8 @@ public final class InstalledRuntimes {
                 }
                 return installed;
             }
+        } finally {
+            INSTALLATION.unlock();
         }
     }
 
@@ -220,7 +228,7 @@ public final class InstalledRuntimes {
         runCheck.check(new InstalledRuntime(installed.version(), root), indicator);
         // A folder without its node, as after a removal which failed
         NioFiles.deleteRecursively(installed.home());
-        Files.move(root, installed.home());
+        move(root, installed.home(), indicator);
         LOGGER.info("Installed Node.js {} from {} in {}", installed.version().text(), url, installed.home());
     }
 
@@ -249,6 +257,49 @@ public final class InstalledRuntimes {
         }
     }
 
+    private static void move(@NotNull Path from,
+                             @NotNull Path to,
+                             @NotNull ProgressIndicator indicator) throws IOException {
+        long start = System.nanoTime();
+        while (true) {
+            try {
+                Files.move(from, to);
+                return;
+            } catch (FileSystemException e) {
+                if (!SystemInfo.isWindows) {
+                    throw e;
+                }
+                if (System.nanoTime() - start > MOVE_TIMEOUT_NANOS) {
+                    throw new IOException("Another program uses the files of " + from + ", so it can't be moved to "
+                            + to + ": " + e.getMessage(), e);
+                }
+                LOGGER.debug("Cannot move {} yet", from, e);
+            }
+            indicator.checkCanceled();
+            sleep();
+        }
+    }
+
+    private static void sleep() {
+        try {
+            TimeUnit.MILLISECONDS.sleep(LOCK_POLL_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ProcessCanceledException(e);
+        }
+    }
+
+    private static void lockInThisIde(@NotNull ProgressIndicator indicator) {
+        try {
+            do {
+                indicator.checkCanceled();
+            } while (!INSTALLATION.tryLock(LOCK_POLL_MILLIS, TimeUnit.MILLISECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ProcessCanceledException(e);
+        }
+    }
+
     private static @NotNull FileLock lock(@NotNull FileChannel channel,
                                           @NotNull ProgressIndicator indicator) throws IOException {
         while (true) {
@@ -262,12 +313,7 @@ public final class InstalledRuntimes {
                 // This process holds it, as another copy of this class after an update of the plugin without a restart
                 LOGGER.debug("The lock is held by this IDE", e);
             }
-            try {
-                TimeUnit.MILLISECONDS.sleep(LOCK_POLL_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ProcessCanceledException(e);
-            }
+            sleep();
         }
     }
 

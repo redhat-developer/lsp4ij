@@ -21,7 +21,11 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionRa
 import com.redhat.devtools.lsp4ij.installation.download.AssetFetcher.FoundAsset;
 import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes.InstalledRuntime;
 import com.redhat.devtools.lsp4ij.installation.download.LocalHttpServer.Response;
+import java.io.FileInputStream;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -197,6 +202,68 @@ public class InstalledRuntimesTest {
         assertThrows(ProcessCanceledException.class, () -> cancelled.install(asset, indicator));
 
         assertEquals(List.of(".lock"), content());
+    }
+
+    @Test
+    void anInstallationWhichWaitsForAnotherOneOfThisIdeCanBeCancelled() throws Exception {
+        var asset = asset("26.15.1", "echo v26.15.1");
+        var indicator = new ProgressIndicatorBase();
+        var waited = new AtomicReference<Throwable>();
+        // The other one waits meanwhile, as this one checks that it runs
+        var installing = new InstalledRuntimes(directory, (runtime, progress) -> {
+            var other = new Thread(() -> {
+                try {
+                    runtimes.install(asset, indicator);
+                } catch (Throwable e) {
+                    waited.set(e);
+                }
+            });
+            other.start();
+            indicator.cancel();
+            try {
+                other.join(TimeUnit.SECONDS.toMillis(30));
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        installing.install(asset, new ProgressIndicatorBase());
+
+        assertInstanceOf(ProcessCanceledException.class, waited.get());
+        assertEquals(1, runtimes.list().size());
+    }
+
+    @Test
+    void aFolderWhoseFilesAreReadIsMovedOnceTheyAreClosed() throws Exception {
+        // As by a virus scanner: Windows doesn't move it before
+        var opened = new AtomicReference<FileInputStream>();
+        ProgressIndicator indicator = new AbstractProgressIndicatorBase() {
+            @Override
+            public void checkCanceled() {
+                super.checkCanceled();
+                close(opened.get());
+            }
+        };
+        var scanned = new InstalledRuntimes(directory,
+                (runtime, progress) -> opened.set(new FileInputStream(runtime.program().toFile())));
+
+        try {
+            assertEquals("26.15.1",
+                    scanned.install(asset("26.15.1", "echo v26.15.1"), indicator).version().text());
+        } finally {
+            close(opened.get());
+        }
+        assertEquals(List.of(".lock", "26.15.1"), content());
+    }
+
+    private static void close(@Nullable FileInputStream input) {
+        try {
+            if (input != null) {
+                input.close();
+            }
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private @NotNull List<String> content() throws IOException {

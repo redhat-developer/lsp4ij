@@ -426,6 +426,32 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertTrue(started.failure().content(), started.failure().content().contains("is in your PATH"));
     }
 
+    public void testTheListOfTheRuntimesHasTheNodejsWhichTheServerStartsWith() throws IOException {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path none = brokenNode();
+        assertEquals(RuntimeLookup.State.DOES_NOT_RUN, lookUpNode(none).state());
+
+        Path bin = installNode(runtimes, "26.15.1");
+
+        for (Path path : List.of(none, node(getTempDir().createDir(), "20.1.0"))) {
+            var installed = lookUpNode(path);
+            assertEquals(RuntimeLookup.State.FOUND, installed.state());
+            assertEquals("26.15.1", installed.version());
+            assertEquals(bin, installed.path().getParent());
+        }
+        assertEquals("the user's comes first", "24.0.0",
+                lookUpNode(node(getTempDir().createDir(), "24.0.0")).version());
+    }
+
+    private @NotNull RuntimeLookup lookUpNode(@NotNull Path path) throws IOException {
+        var installer = nodeInstaller();
+        var context = ServerInstallerManager.createLookupContext(installer, getProject(), "server --stdio",
+                getTempDir().createDir().toString(), nodePath(path));
+        return assertInstanceOf(installer.getStart(), CheckRuntimeTask.class)
+                .lookUp(context, new RuntimeLookup.Cache());
+    }
+
     public void testTheCommandsOfAnInstallationFindTheInstalledNodejs() throws IOException {
         Path none = brokenNode();
         Path supported = node(getTempDir().createDir(), "24.0.0");
