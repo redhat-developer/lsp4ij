@@ -359,6 +359,26 @@ You can also easily test the plugin. Just run the following command:
 ./gradlew runIde
 ```
 
+#### Running the tests
+
+`./gradlew check` runs the tests and writes the coverage report of Kover to `build/reports/kover/report.xml`. To run one
+test class again, also when nothing changed:
+
+```bash
+./gradlew test --tests '*CompletionWhileTypingTest' --rerun
+```
+
+These options change what a run does:
+
+| Option                                       | Effect                                                                                     | Default                                      |
+|----------------------------------------------|--------------------------------------------------------------------------------------------|----------------------------------------------|
+| `-PplatformType=IU -PplatformVersion=2026.3` | runs on another version of IntelliJ IDEA                                                   | the version in `gradle.properties`           |
+| `-PtestForks=<n>`                            | runs the test classes in `n` JVMs at once                                                  | depends on the CPUs of the machine           |
+| `-PtestShard=<k>/<n>`                        | runs only part `k` of `n` of the test classes, as CI does on macOS                         | all test classes                             |
+| `-PbuildSearchableOptions=false`             | doesn't build the searchable options of the plugin, which no test needs                    | `true`                                       |
+| `-Pcoverage=false`                           | runs without Kover, as every CI job but the one which uploads the coverage                 | `true`                                       |
+| `-Pjacoco=true`                              | measures the coverage with JaCoCo too, and writes its report to `build/reports/jacoco/test` | `false`                                      |
+
 #### Testing the CI builds
 
 You can also download and install CI builds of the latest commits or a specific pull request:
