@@ -21,8 +21,10 @@ import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.ui.ColoredTableCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
@@ -36,6 +38,8 @@ import com.intellij.util.ui.ListTableModel;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
+import com.redhat.devtools.lsp4ij.installation.download.NodejsInstallation;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
@@ -50,6 +54,7 @@ import javax.swing.JComponent;
 import javax.swing.JTable;
 import javax.swing.table.TableCellRenderer;
 import java.awt.Dimension;
+import java.io.IOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -61,8 +66,9 @@ import java.util.stream.Stream;
 import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
 
 /**
- * The page Runtimes below the one of the language servers: a list, to read only, of the runtimes, as Node.js, which the
- * language servers and debug adapters need, with their versions, and where they are found (#3007).
+ * The page Runtimes below the one of the language servers: the runtimes, as Node.js, which the language servers and
+ * debug adapters need, with their versions, and where they are found (#3007). LSP4IJ can download Node.js, and remove
+ * what it downloaded (#3017).
  */
 @ApiStatus.Internal
 public class RuntimesConfigurable implements SearchableConfigurable, Configurable.NoScroll {
@@ -140,6 +146,8 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                         .disableAddAction()
                         .disableRemoveAction()
                         .disableUpDownActions()
+                        .addExtraAction(new DownloadAction())
+                        .addExtraAction(new RemoveAction())
                         .addExtraAction(new RefreshAction())
                         .createPanel())
                 .addToBottom(unknownServers);
@@ -154,7 +162,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
 
     @Override
     public void apply() {
-        // Nothing to apply: the list is to read only
+        // Nothing to apply: a download and a removal are done at once
     }
 
     @Override
@@ -320,6 +328,139 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                     setToolTipText(getTooltip(valueOf(row), row.runtime()));
                 }
             };
+        }
+    }
+
+    private @Nullable RuntimeRow getSelectedRow() {
+        return table != null ? table.getSelectedObject() : null;
+    }
+
+    /**
+     * Downloads the runtime of the given row, after a question, and shows it. The question and the progress are in
+     * front of the settings.
+     */
+    @VisibleForTesting
+    void download(@NotNull RuntimeRow row) {
+        String reason = row.usedBy().isEmpty() ? null
+                : LanguageServerBundle.message("runtimes.download.reason.servers", String.join(", ", row.usedBy()));
+        String title = LanguageServerBundle.message("runtimes.download.title");
+        new Task.Modal(project, title, true) {
+            private @Nullable String error;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                NodejsInstallation.askAndInstall(row.runtime().neededVersion(), reason, project, indicator,
+                        failure -> error = failure);
+            }
+
+            @Override
+            public void onFinished() {
+                if (error != null) {
+                    // The settings hide a notification
+                    Messages.showErrorDialog(project, error, title);
+                }
+                refresh();
+            }
+        }.queue();
+    }
+
+    /**
+     * Removes the given version, after a question which names the servers that use it.
+     */
+    @VisibleForTesting
+    void remove(@NotNull InstalledRuntimes.InstalledRuntime installed) {
+        // It has a row for each range of its servers
+        List<String> usedBy = table == null ? List.of() : table.getItems().stream()
+                .filter(row -> installed.equals(row.installed()))
+                .flatMap(row -> row.usedBy().stream())
+                .distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+        String version = installed.version().text();
+        String title = LanguageServerBundle.message("runtimes.remove.title", version);
+        String question = usedBy.isEmpty()
+                ? LanguageServerBundle.message("runtimes.remove.question", version, installed.home())
+                : LanguageServerBundle.message("runtimes.remove.question.used", version, installed.home(),
+                String.join(", ", usedBy));
+        if (Messages.showOkCancelDialog(project, question, title, LanguageServerBundle.message("runtimes.remove.ok"),
+                Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) {
+            return;
+        }
+        new Task.Modal(project, title, true) {
+            private @Nullable String error;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    InstalledRuntimes.getInstance().remove(installed, indicator);
+                } catch (IOException e) {
+                    LOGGER.warn("Cannot remove {}", installed.home(), e);
+                    error = Objects.requireNonNullElse(e.getMessage(), e.toString());
+                }
+            }
+
+            @Override
+            public void onFinished() {
+                if (error != null) {
+                    Messages.showErrorDialog(project,
+                            LanguageServerBundle.message("runtimes.remove.failed", version, error), title);
+                }
+                refresh();
+            }
+        }.queue();
+    }
+
+    private final class DownloadAction extends DumbAwareAction {
+
+        DownloadAction() {
+            super(LanguageServerBundle.message("runtimes.download.action"),
+                    LanguageServerBundle.message("runtimes.download.description"), AllIcons.Actions.Download);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            var row = getSelectedRow();
+            if (row != null && row.runtime().downloadable()) {
+                download(row);
+            }
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            var row = getSelectedRow();
+            e.getPresentation().setEnabled(row != null && row.runtime().downloadable() && !isLookingUp());
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+    }
+
+    private final class RemoveAction extends DumbAwareAction {
+
+        RemoveAction() {
+            super(LanguageServerBundle.message("runtimes.remove.action"),
+                    LanguageServerBundle.message("runtimes.remove.description"), AllIcons.General.Remove);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            var row = getSelectedRow();
+            if (row != null && row.installed() != null) {
+                remove(row.installed());
+            }
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            var row = getSelectedRow();
+            e.getPresentation().setEnabled(row != null && row.installed() != null && !isLookingUp());
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
         }
     }
 

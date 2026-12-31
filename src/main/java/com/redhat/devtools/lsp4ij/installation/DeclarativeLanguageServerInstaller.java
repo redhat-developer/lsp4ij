@@ -16,6 +16,7 @@ package com.redhat.devtools.lsp4ij.installation;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.project.Project;
+import com.redhat.devtools.lsp4ij.LanguageServerManager;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
@@ -216,8 +217,17 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
                                                              @Nullable Map<String, String> environment,
                                                              @Nullable Runnable startAgain,
                                                              @NotNull Consumer<String> runtimePath) {
+        // Once the runtime runs, an installation which failed without it, as npm install, runs again before the start
+        Runnable installAndStartAgain = startAgain == null ? null : () -> {
+            if (hasRunFailed()) {
+                // A restart alone doesn't install the server
+                installAgain(project);
+            } else {
+                startAgain.run();
+            }
+        };
         return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
-                environment, startAgain, runtimePath, this::getConsoleProviders);
+                environment, installAndStartAgain, runtimePath, this::getConsoleProviders);
     }
 
     /**
@@ -240,10 +250,26 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         if (installationContext != null) {
             context.setNotificationListener(installationContext.getNotificationListener());
             context.setNotificationPreparer(installationContext.getNotificationPreparer());
+            context.setUserInitiated(installationContext.isUserInitiated());
         }
         // A successful run keeps the releases that it downloaded, for the check of a newer release (#2835)
         context.setInstalledServerKey(getInstalledServerKey());
+        // Once the runtime which it needs is downloaded, from the notification of its failure (#3017)
+        context.setStartAgain(() -> installAgain(context.getProject()));
         return context;
+    }
+
+    /**
+     * Installs the language server, and starts it in the given project, on the request of the user.
+     */
+    private void installAgain(@Nullable Project project) {
+        var serverDefinition = getServerDefinition();
+        if (serverDefinition != null && project != null && !project.isDisposed()) {
+            LanguageServerManager.getInstance(project).install(serverDefinition, new ServerInstallationContext()
+                    .setForceInstall(true)
+                    .setStartServerAfterInstallation(true)
+                    .setUserInitiated(true));
+        }
     }
 
     /**

@@ -604,6 +604,11 @@ the last lines that it printed, and how to make the runtime run there. Before a 
 [showMessage](#task-showmessage) without `actions` does: the installation shows no notification of its own, and a debug
 adapter whose `run` fails at it doesn't start the debug session.
 
+Since LSP4IJ 0.31.3, a `checkRuntime` whose `program` has `node` can use the Node.js which LSP4IJ
+[downloads after asking](./UserGuide.md#download-of-nodejs), when the one of the `PATH` doesn't run or isn't in the
+`version`. The message of a failed start offers the download, and the `run` of the installer finds the same Node.js and
+its `npm`. This needs the `checkRuntime` as the first task of the `start`.
+
 When the program of the command is a shim of a version manager that `versionManagers` names, and that version manager
 has a version of the tool installed, the message has an action, as *Set Node.js 22.11.0 for This Project*, which sets the
 newest of them for the project: it runs `mise use node@22.11.0`, which writes it in the `mise.toml` of the directory of

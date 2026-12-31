@@ -1,0 +1,64 @@
+{
+  "id": "biome",
+  "name": "Biome",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "exec": {
+      "name": "Trying current command",
+      "command": "${server.command}",
+      "timeout": 2000,
+      "onSuccess": {
+        "initialize": {
+          "name": "Check that its language server starts"
+        }
+      }
+    }
+  },
+  "run": {
+    "exec": {
+      "name": "Create the package.json of Biome",
+      "workingDir": "${serverDist}",
+      "ignoreStderr": true,
+      "command": {
+        "windows": "npm.cmd init -y --init-module=.none --workspaces=false",
+        "default": "npm init -y --init-module=.none --workspaces=false"
+      },
+      "onSuccess": {
+        "exec": {
+          "name": "Install Biome",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
+          "command": {
+            "windows": "npm.cmd install @biomejs/biome@latest --force --workspaces=false",
+            "default": "npm install @biomejs/biome@latest --force --workspaces=false"
+          },
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure Biome command",
+              "command": {
+                "windows": "\"${serverDist}/node_modules/.bin/biome.cmd\" lsp-proxy",
+                "default": "\"${serverDist}/node_modules/.bin/biome\" lsp-proxy"
+              },
+              "update": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Node.js runs where biome starts",
+      "runtime": "Node.js",
+      "url": "https://nodejs.org/",
+      "version": ">=14.21.3",
+      "program": ["node", "nodejs"],
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "node",
+        "asdf": "nodejs"
+      }
+    }
+  }
+}

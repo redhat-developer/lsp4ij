@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescrip
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor.ServerKind;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
@@ -98,8 +99,17 @@ final class RuntimesCollector {
                     () -> getInstaller(definition), () -> getTemplateInstaller(definition),
                     () -> getStart(definition, project));
         }
+        // Those which LSP4IJ installed and no server uses, so that they can be removed (#3017)
+        for (var installed : InstalledRuntimes.getInstance().list()) {
+            if (collector.servers.keySet().stream().noneMatch(
+                    runtime -> runtime.path() != null && runtime.path().startsWith(installed.home()))) {
+                collector.servers.put(new RuntimeLookup("Node.js", RuntimeLookup.State.FOUND,
+                        installed.version().text(), installed.program(), null, null, null, null), Set.of());
+            }
+        }
         var rows = collector.servers.entrySet().stream()
-                .map(entry -> new RuntimeRow(entry.getKey(), List.copyOf(entry.getValue())))
+                .map(entry -> new RuntimeRow(entry.getKey(), List.copyOf(entry.getValue()),
+                        InstalledRuntimes.getInstance().findByProgram(entry.getKey().path()).orElse(null)))
                 .sorted(Comparator.comparing((RuntimeRow row) -> row.runtime().runtime(), String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(row -> Objects.toString(row.runtime().path(), ""))
                         .thenComparing(row -> Objects.requireNonNullElse(row.runtime().neededVersion(), "")))
@@ -139,7 +149,8 @@ final class RuntimesCollector {
                 return;
             }
             var installer = getInstaller.get();
-            if (!checksRuntime(installer)) {
+            boolean checkedAtStart = checksRuntime(installer);
+            if (!checkedAtStart) {
                 // As the one of a server created before its template had a check (#3010)
                 installer = getTemplateInstaller.get();
             }
@@ -149,7 +160,7 @@ final class RuntimesCollector {
             }
             var context = ServerInstallerManager.createLookupContext(installer, project, start.command(),
                     start.directory(), start.environment());
-            for (var runtime : RuntimeLookup.of(installer, context, cache)) {
+            for (var runtime : RuntimeLookup.of(installer, context, cache, checkedAtStart)) {
                 servers.computeIfAbsent(runtime, key -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER))
                         .add(nameWithKind);
             }

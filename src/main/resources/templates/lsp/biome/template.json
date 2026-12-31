@@ -1,0 +1,160 @@
+{
+  "id": "biome",
+  "name": "Biome",
+  "language": "JavaScript, TypeScript, JSON, CSS",
+  "type": "Biome",
+  "description": "Lints and formats JavaScript, TypeScript, JSON, CSS, HTML and more, in projects with a biome.json",
+  "lastChanged": "0.31.3",
+  "promotable": false,
+  "programArgs": {
+    "windows": "biome.cmd lsp-proxy",
+    "default": "biome lsp-proxy"
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "JavaScript",
+        "patterns": [
+          "*.js",
+          "*.mjs",
+          "*.cjs"
+        ]
+      },
+      "languageId": "javascript"
+    },
+    {
+      "fileType": {
+        "name": "JavaScript-React",
+        "patterns": [
+          "*.jsx"
+        ]
+      },
+      "languageId": "javascriptreact"
+    },
+    {
+      "fileType": {
+        "name": "TypeScript",
+        "patterns": [
+          "*.ts",
+          "*.mts",
+          "*.cts"
+        ]
+      },
+      "languageId": "typescript"
+    },
+    {
+      "fileType": {
+        "name": "TypeScript-React",
+        "patterns": [
+          "*.tsx"
+        ]
+      },
+      "languageId": "typescriptreact"
+    },
+    {
+      "fileType": {
+        "name": "JSON",
+        "patterns": [
+          "*.json"
+        ]
+      },
+      "languageId": "json"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.jsonc"
+        ]
+      },
+      "languageId": "jsonc"
+    },
+    {
+      "fileType": {
+        "name": "CSS",
+        "patterns": [
+          "*.css"
+        ]
+      },
+      "languageId": "css"
+    },
+    {
+      "fileType": {
+        "name": "SCSS",
+        "patterns": [
+          "*.scss"
+        ]
+      },
+      "languageId": "scss"
+    },
+    {
+      "fileType": {
+        "name": "HTML",
+        "patterns": [
+          "*.html"
+        ]
+      },
+      "languageId": "html"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.vue"
+        ]
+      },
+      "languageId": "vue"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.svelte"
+        ]
+      },
+      "languageId": "svelte"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.astro"
+        ]
+      },
+      "languageId": "astro"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.graphql",
+          "*.gql"
+        ]
+      },
+      "languageId": "graphql"
+    },
+    {
+      "fileType": {
+        "patterns": [
+          "*.grit"
+        ]
+      },
+      "languageId": "grit"
+    },
+    {
+      "fileType": {
+        "name": "Markdown",
+        "patterns": [
+          "*.md"
+        ]
+      },
+      "languageId": "markdown"
+    },
+    {
+      "fileType": {
+        "name": "YAML",
+        "patterns": [
+          "*.yaml",
+          "*.yml"
+        ]
+      },
+      "languageId": "yaml"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/biome/settings.schema.json",
+  "title": "LSP4IJ Biome settings JSON schema",
+  "description": "JSON schema for the settings of the language server of Biome 2.6.12, which it asks for in its biome section.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "biome.requireConfiguration": {
+      "type": "boolean",
+      "default": false,
+      "description": "Lints and formats only in a project with a Biome configuration file, such as `biome.json`. The template sets it."
+    },
+    "biome.configurationPath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "The path of a configuration file to use instead of the `biome.json` of the project."
+    },
+    "biome.goToDefinition": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enables the navigation to definitions. Biome then scans the whole project."
+    },
+    "biome.experimental.rename": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enables the rename of symbols, which is experimental."
+    },
+    "biome.inlineConfig": {
+      "type": "object",
+      "description": "Settings in the form of a `biome.json`, which are merged over those of the project.",
+      "additionalProperties": true
+    }
+  }
+}

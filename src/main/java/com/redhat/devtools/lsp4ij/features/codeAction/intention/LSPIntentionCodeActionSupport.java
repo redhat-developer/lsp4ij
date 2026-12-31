@@ -155,6 +155,13 @@ public class LSPIntentionCodeActionSupport extends AbstractLSPDocumentFeatureSup
     }
 
     /**
+     * Returns true if the given future, which {@link #getCodeActions} returned, is still the one of the last request.
+     */
+    synchronized boolean isCurrentRequest(@NotNull CompletableFuture<List<CodeActionData>> requested) {
+        return requested == getFuture();
+    }
+
+    /**
      * Check if the code action parameters have changed since the last request.
      * Used to determine if we should cancel the previous request and start a new one.
      * The trigger kind says why a request is sent, not what it asks for: the answer to an automatic request stays for

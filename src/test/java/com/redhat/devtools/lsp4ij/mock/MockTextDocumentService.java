@@ -24,6 +24,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either3;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.TextDocumentService;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.net.URI;
@@ -137,6 +138,7 @@ public class MockTextDocumentService implements TextDocumentService {
     // The errors which the next textDocument/codeAction requests are answered with, one for each, in order
     private final Queue<ResponseError> codeActionErrors = new ConcurrentLinkedQueue<>();
     private Function<CompletionItem, CompletableFuture<CompletionItem>> resolveCompletionItemProcessor;
+    private volatile Function<CodeAction, CompletableFuture<CodeAction>> resolveCodeActionProcessor;
 
     public <U> MockTextDocumentService(Function<U, CompletableFuture<U>> futureFactory) {
         this._futureFactory = futureFactory;
@@ -469,7 +471,9 @@ public class MockTextDocumentService implements TextDocumentService {
     public CompletableFuture<CodeAction> resolveCodeAction(CodeAction unresolved) {
         resolveCodeActionRequests.incrementAndGet();
         codeActionsToResolve.add(unresolved);
-        return CompletableFuture.completedFuture(mockResolvedCodeAction);
+        var processor = resolveCodeActionProcessor;
+        return processor != null ? processor.apply(unresolved)
+                : CompletableFuture.completedFuture(mockResolvedCodeAction);
     }
 
     public void setMockCompletionList(CompletionList completionList) {
@@ -610,6 +614,7 @@ public class MockTextDocumentService implements TextDocumentService {
         this.codeActionRequests.set(0);
         this.resolveCodeActionRequests.set(0);
         this.codeActionsToResolve.clear();
+        this.resolveCodeActionProcessor = null;
         this.lastCodeActionParams = null;
         this.codeActionGate = CompletableFuture.completedFuture(null);
         this.codeActionErrors.clear();
@@ -624,6 +629,11 @@ public class MockTextDocumentService implements TextDocumentService {
         this.mockInlayHints = null;
         this.inlayHintResolveProcessor = null;
         this.inlayHintResolveRequests.clear();
+    }
+
+    /** Answers the next codeAction/resolve requests with the given function, or null for the mock code action. */
+    public void setResolveCodeActionProcessor(@Nullable Function<CodeAction, CompletableFuture<CodeAction>> processor) {
+        this.resolveCodeActionProcessor = processor;
     }
 
     public void setResolveCompletionItemProcessor(Function<CompletionItem, CompletableFuture<CompletionItem>> resolveCompletionItemProcessor) {

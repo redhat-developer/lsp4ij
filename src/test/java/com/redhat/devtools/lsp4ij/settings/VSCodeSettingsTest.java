@@ -798,6 +798,11 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         }
 
         @Override
+        public boolean sendAllFoldersOnInitialization() {
+            return true;
+        }
+
+        @Override
         public @NotNull List<WorkspaceFolder> getWorkspaceFolders(@NotNull Project project,
                                                                   @NotNull FileUriSupport fileUriSupport) {
             return List.of();

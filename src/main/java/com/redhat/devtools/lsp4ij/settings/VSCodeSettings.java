@@ -164,8 +164,8 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Remembers what the language server of the given client gets from the file, right before its whole configuration is
-     * created and sent: a change of the file in between is sent twice then, rather than never.
+     * Remembers what the language server of the given client gets from the file, right before its whole configuration
+     * is created and sent: a change of the file in between is sent twice then, rather than never.
      *
      * @param client the client of a running user-defined language server, until {@link #forget(LanguageClientImpl)}.
      */
@@ -496,8 +496,8 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Returns true if the configuration of the language server of the given client isn't the one which it was sent last,
-     * as the file, its use, or the sections of the language server changed since.
+     * Returns true if the configuration of the language server of the given client isn't the one which it was sent
+     * last, as the file, its use, or the sections of the language server changed since.
      */
     public boolean isOutdated(@NotNull LanguageClientImpl client) {
         var definition = client.getServerDefinition();
