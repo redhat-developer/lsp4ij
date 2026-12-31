@@ -35,7 +35,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * The tab Configuration of the page Language Servers (LSP4IJ), next to the tab Servers with the list of language
+ * The tab Configuration of the page Servers, next to the tab Servers with the list of language
  * servers: the settings for all of them, the file operations timeout and the GitHub token of the installers (#2383), and
  * the templates whose suggestion the user dismissed in the banner of a file, which it can make the banner suggest again
  * (#1173).

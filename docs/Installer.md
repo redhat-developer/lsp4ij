@@ -198,7 +198,7 @@ installation is checked at the first start of the language server in each IDE se
 
 The installer also runs on request:
 
-* `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console, or in the toolbar and context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`,
+* `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console, or in the toolbar and context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`,
   runs the `check`, and the `run` if the check fails.
 * `Reinstall`, in the same menus, runs the `run` without the `check`, as to get the latest version. On the settings page, both actions are available once pending edits to the selected server are applied.
 * The links of the `Installer` tab of the LSP console run the JSON of the tab: `Check Installation` the `check`,
@@ -251,7 +251,7 @@ adapter which a debug session installs, it also has `Show Installer Tab`, which 
 Since LSP4IJ 0.31.2, the notification which says how the installation of a language server ended, whether it failed or
 not, has `Show Installer Output`, after the links of its message, if any, and before *View logs*. It shows what the installation printed, as each step and the output of its
 commands, as which version `npm install` installed, in a window over the one it was started from, which stays usable.
-After `Install if Needed` or `Reinstall` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ)`, it is a
+After `Install if Needed` or `Reinstall` in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`, it is a
 link of the balloon of the page, which still fades after a success, and the window opens over the Settings dialog,
 which hides the LSP console. The LSP
 console has the output of an installation only once it shows the language server, while the window has it in any case.
@@ -970,7 +970,7 @@ LSP4IJ takes the first of these that has a token, at each request to the GitHub 
    for the commands of `exec` tasks: set in the shell that starts the IDE, or, for an IDE started from the Dock on macOS,
    in the profile of the login shell, as `~/.zprofile` or `~/.zshrc`, which the IDE reads when it starts. After setting
    it, restart the IDE.
-2. **The GitHub token of the LSP4IJ settings**, in *Settings | Languages & Frameworks | Language Servers (LSP4IJ)*, tab *Configuration*. It
+2. **The GitHub token of the LSP4IJ settings**, in *Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers*, tab *Configuration*. It
    is kept in the IDE's Password Safe, for all the projects, never in a settings file, and the field doesn't show it.
    Emptying the field removes it.
 
@@ -1008,7 +1008,7 @@ too, as the console does, and so does the notification of a download of the late
 > Installation of rust-analyzer (language server) failed.
 >
 > GitHub API rate limit reached: 60 requests an hour (HTTP 403). It resets at 15:35:07 (local time). A GitHub token in
-> Settings | Languages & Frameworks | Language Servers (LSP4IJ), tab Configuration, or in the environment variable GITHUB_TOKEN of the
+> Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers, tab Configuration, or in the environment variable GITHUB_TOKEN of the
 > IDE, raises the limit to 5,000 requests an hour.
 
 ![The notification of an installation which the rate limit of the GitHub API stopped](./images/user-defined-ls/GitHubRateLimitNotification.png)

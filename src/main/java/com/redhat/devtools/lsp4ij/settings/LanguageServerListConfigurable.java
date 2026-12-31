@@ -133,7 +133,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * UI settings which show:
+ * The settings page {@code Servers}, below {@code Language Servers (LSP4IJ)}, which shows:
  *
  * <ul>
  *     <li>list of language server as master on the left</li>
@@ -143,7 +143,7 @@ import java.util.stream.Stream;
 public class LanguageServerListConfigurable extends MasterDetailsComponent implements SearchableConfigurable {
 
     @NonNls
-    private static final String ID = "LanguageServers";
+    static final String ID = "LanguageServers.Servers";
     private String displayNodeName = null;
     private @Nullable String displayNodeId = null;
 
@@ -235,7 +235,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     @Override
     public @NlsContexts.ConfigurableName String getDisplayName() {
-        return LanguageServerBundle.message("language.servers");
+        return LanguageServerBundle.message("language.servers.servers");
     }
 
     @Nullable

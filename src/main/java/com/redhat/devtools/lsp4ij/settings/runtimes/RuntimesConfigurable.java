@@ -70,7 +70,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimesConfigurable.class);
 
     @NonNls
-    static final String ID = "LanguageServers.Runtimes";
+    public static final String ID = "LanguageServers.Runtimes";
 
     // Those of the columns before the path, in their order, which their texts need
     private static final int[] COLUMN_WIDTHS = {80, 78, 88, 104};

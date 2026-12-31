@@ -134,7 +134,8 @@ public class SecretRedactorTest {
                         + "requests an hour (HTTP 403).",
                 "Setting the environment variable GITHUB_TOKEN of the IDE to a GitHub token raises the limit.",
                 "GitHub API rate limit reached (HTTP 403). A GitHub token in Settings | Languages & Frameworks | "
-                        + "Language Servers (LSP4IJ), or in the environment variable GITHUB_TOKEN of the IDE, raises "
+                        + "Language Servers (LSP4IJ) | Servers, or in the environment variable GITHUB_TOKEN of the "
+                        + "IDE, raises "
                         + "the limit.",
                 "> Loading GitHub releases: https://api.github.com/repos/owner/repo/releases?per_page=100 "
                         + "(with the token of the LSP4IJ settings)",

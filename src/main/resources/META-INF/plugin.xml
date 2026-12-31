@@ -55,6 +55,7 @@
       <li><code>Settings | Languages &amp; Frameworks | Language Servers (LSP4IJ) | Runtimes</code> lists the runtimes which your language servers and debug adapters need, as Node.js or Java, with the version and the path which LSP4IJ finds for them, the servers which use them, and whether one is missing or too old. The <code>checkRuntime</code> of an <code>installer.json</code> can say which versions the server supports, with <code>version</code>, as <code>&gt;=25</code>, which only this list compares (#3007)</li>
       <li>The <code>Runtimes</code> page also lists the runtimes of the servers which were added from a template before it had a runtime check, as those before 0.31.0, and names the servers whose runtime isn't known (#3010)</li>
       <li>The details of a language server show the runtime which it needs, with its version, or that it is missing or too old, as a link to the <code>Runtimes</code> page (#3011)</li>
+      <li><code>Settings | Languages &amp; Frameworks | Language Servers (LSP4IJ)</code> shows links to the settings of LSP4IJ. The list of the language servers, which it showed before, is now the page <code>Servers</code> below it, beside <code>Runtimes</code>. The links and actions of LSP4IJ which open the list, as <code>Edit Server</code>, open it there (#3012)</li>
       <li>The notifications which say how an installation or a check of a server ended, and why it can't start, name the kind of the server too, as <code>Installation of Ruby Debug (debug adapter) failed.</code>, and are translated to Chinese (#3014)</li>
       <li>The <code>download</code> task of an <code>installer.json</code> checks the file with a <code>sha256</code>, and downloads Node.js for the OS and the architecture with <code>nodejs</code>, whose checksum it always checks. A file with another checksum isn't installed (#3017)</li>
       <li><code>Apply</code> and <code>Ignore this version</code> of the notification about a newer template, for a language server or debug adapter which a project shares in <code>.lsp4ij</code>, save once the IDE has read the folder, if it hadn't read a change of its files yet, rather than say so and leave it to you to try again (#2774)</li>
@@ -936,6 +937,15 @@
                 bundle="messages.LanguageServerBundle"
                 nonDefaultProject="true"
                 key="language.servers"
+                instance="com.redhat.devtools.lsp4ij.settings.LanguageServersConfigurable"/>
+        <!-- The list of the language servers, the first page below the one of the links (#3012) -->
+        <projectConfigurable
+                parentId="LanguageServers"
+                id="LanguageServers.Servers"
+                groupWeight="10"
+                bundle="messages.LanguageServerBundle"
+                nonDefaultProject="true"
+                key="language.servers.servers"
                 instance="com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable"/>
         <!-- The runtimes which the language servers and debug adapters need, a list to read only (#3007) -->
         <projectConfigurable
