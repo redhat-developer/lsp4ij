@@ -16,6 +16,7 @@ import com.intellij.util.containers.ContainerUtil;
 import com.intellij.xdebugger.frame.XExecutionStack;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import org.eclipse.lsp4j.debug.StackFrame;
 import org.eclipse.lsp4j.debug.StackTraceArguments;
@@ -210,7 +211,7 @@ public class DAPExecutionStack extends XExecutionStack {
                     if (error != null) {
                         if (endRequest(container, request)) {
                             container.errorOccurred(DAPBundle.message("dap.frames.failed",
-                                    DAPClient.getCause(error).getMessage()));
+                                    DAPErrors.getMessage(error)));
                         }
                         return;
                     }

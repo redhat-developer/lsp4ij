@@ -61,6 +61,7 @@
       <li>The notifications which say how an installation or a check of a server ended, and why it can't start, name the kind of the server too, as <code>Installation of Ruby Debug (debug adapter) failed.</code>, and are translated to Chinese (#3014)</li>
       <li>The <code>download</code> task of an <code>installer.json</code> checks the file with a <code>sha256</code>, and downloads Node.js for the OS and the architecture with <code>nodejs</code>, whose checksum it always checks. A file with another checksum isn't installed (#3017)</li>
       <li><code>Apply</code> and <code>Ignore this version</code> of the notification about a newer template, for a language server or debug adapter which a project shares in <code>.lsp4ij</code>, save once the IDE has read the folder, if it hadn't read a change of its files yet, rather than say so and leave it to you to try again (#2774)</li>
+      <li>Debugging (DAP): when a debug adapter refuses a request, as the start of the program, the <code>Console</code>, the function and data breakpoints and the <code>Variables</code> show its message for the user, rather than its short error code after the names of Java classes, as <code>java.util.concurrent.ExecutionException: ... wrong_path</code>. An <code>Attach</code> which can't connect says to which address (#3027)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 

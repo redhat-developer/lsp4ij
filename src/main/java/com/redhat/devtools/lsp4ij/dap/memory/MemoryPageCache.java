@@ -11,16 +11,15 @@
 package com.redhat.devtools.lsp4ij.dap.memory;
 
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import org.eclipse.lsp4j.debug.ReadMemoryResponse;
-import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
@@ -298,13 +297,9 @@ final class MemoryPageCache {
     }
 
     /**
-     * Returns the message of the given error of a request, as the debug adapter gave it.
+     * Returns the message of the given error of a request, as the user sees it.
      */
     static @NotNull String messageOf(@NotNull Throwable error) {
-        var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-        if (cause instanceof ResponseErrorException responseError) {
-            return responseError.getResponseError().getMessage();
-        }
-        return cause.getMessage() != null ? cause.getMessage() : cause.toString();
+        return DAPErrors.getMessage(error);
     }
 }

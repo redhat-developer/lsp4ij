@@ -21,6 +21,7 @@ import com.intellij.openapi.ui.MessageType;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.xdebugger.XSourcePosition;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient;
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -31,7 +32,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 
 /**
  * IntelliJ action of the Variables and Watches views, "Jump to Value Source", which opens the source of the selected
@@ -118,7 +118,7 @@ public class DAPJumpToValueSourceAction extends AnAction implements DumbAware {
                 .thenComposeAsync(location -> open(client, name, location), AppExecutorUtil.getAppExecutorService())
                 .exceptionally(error -> {
                     report(client, DAPBundle.message("dap.variables.valueSource.failed", name,
-                            getCause(error).getMessage()));
+                            DAPErrors.getMessage(error)));
                     return null;
                 });
     }
@@ -159,9 +159,5 @@ public class DAPJumpToValueSourceAction extends AnAction implements DumbAware {
 
     private static void report(@NotNull DAPClient client, @NotNull @Nls String message) {
         client.getSession().reportMessage(message, MessageType.WARNING);
-    }
-
-    private static @NotNull Throwable getCause(@NotNull Throwable error) {
-        return error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
     }
 }

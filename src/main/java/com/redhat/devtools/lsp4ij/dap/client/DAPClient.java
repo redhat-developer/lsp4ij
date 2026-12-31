@@ -37,6 +37,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.TracingMessageConsumer;
 import com.redhat.devtools.lsp4ij.dap.DAPAdapterProcessHandler;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.DebugMode;
 import com.redhat.devtools.lsp4ij.dap.TransportStreams;
 import com.redhat.devtools.lsp4ij.dap.breakpoints.BreakpointInternalSupport;
@@ -736,7 +737,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                     this);
         } catch (RuntimeException e) {
             // The session has no connection to the debug adapter
-            String message = StringUtils.isNotBlank(e.getMessage()) ? e.getMessage() : e.toString();
+            String message = DAPErrors.getMessage(e);
             debugProcess.print(message, ConsoleViewContentType.LOG_ERROR_OUTPUT);
             return CompletableFuture.failedFuture(new ResponseErrorException(
                     new ResponseError(ResponseErrorCode.RequestFailed, message, null)));
@@ -746,8 +747,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
             if (error != null && !client.disposed.get()) {
                 // The debug adapter refused the start of the child session: it says why, and the session ends as after
                 // 'terminated', rather than keep the debug process running (#2939)
-                var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-                debugProcess.print(cause.getMessage(), ConsoleViewContentType.LOG_ERROR_OUTPUT);
+                debugProcess.print(DAPErrors.getMessage(error), ConsoleViewContentType.LOG_ERROR_OUTPUT);
                 client.terminated(null);
             }
         });
@@ -942,7 +942,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                         // The program stopped all the same: the session is suspended, and the Frames view asks for the
                         // frames again, and shows the error if they fail again (#2836)
                         LOGGER.warn("The debug adapter gave no stack frames of the thread {} which stopped: {}",
-                                threadId, getCause(error).getMessage());
+                                threadId, DAPErrors.getMessage(error));
                         return null;
                     })
                     .thenAcceptAsync(frames -> suspend(server, args, stopEpoch, threadRunStates, continued,
@@ -1381,7 +1381,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
     private @Nullable Void reportBreakpointFailure(@NotNull Throwable error) {
         // e.g. the session could not be told of the stop, before the program was resumed: say so instead of leaving it
         // stopped silently
-        debugProcess.print("Cannot handle the breakpoint: " + getCause(error).getMessage(), ConsoleViewContentType.ERROR_OUTPUT);
+        debugProcess.print("Cannot handle the breakpoint: " + DAPErrors.getMessage(error),
+                ConsoleViewContentType.ERROR_OUTPUT);
         return null;
     }
 
@@ -1519,7 +1520,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         return server.evaluate(args)
                 .handle((response, error) -> {
                     if (error != null) {
-                        return "Cannot evaluate '" + expression + "': " + getCause(error).getMessage();
+                        return "Cannot evaluate '" + expression + "': " + DAPErrors.getMessage(error);
                     }
                     return response != null ? response.getResult() : null;
                 });
@@ -2181,7 +2182,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                                    @Nullable XSuspendContext context,
                                    @NotNull Throwable error,
                                    @NotNull @PropertyKey(resourceBundle = DAPBundle.BUNDLE) String failedKey) {
-        debugProcess.print(DAPBundle.message(failedKey, error.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+        debugProcess.print(DAPBundle.message(failedKey, DAPErrors.getMessage(error)),
+                ConsoleViewContentType.ERROR_OUTPUT);
         updateThreadRunStates(states -> states.resumeRefused(resuming.before(), resuming.resumed()));
         if (executionEpoch.resumeRefused(resuming.endedEpoch()) && context != null) {
             // "Run to Cursor" ends at this stop, as at any other, rather than at a later one
@@ -2521,7 +2523,8 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         });
         return resumeWhenAnswered(accepted, session, sessionChanges, context, stoppedOrContinued, error -> {
             executionEpoch.resumeRefused(ended);
-            debugProcess.print(DAPBundle.message(failedKey, error.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
+            debugProcess.print(DAPBundle.message(failedKey, DAPErrors.getMessage(error)),
+                    ConsoleViewContentType.ERROR_OUTPUT);
         });
     }
 
@@ -3102,7 +3105,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
         }
         return terminateThreads(server, threadIds, AppExecutorUtil.getAppExecutorService())
                 .exceptionally(error -> {
-                    debugProcess.print(DAPBundle.message("dap.threads.terminate.failed", getCause(error).getMessage()),
+                    debugProcess.print(DAPBundle.message("dap.threads.terminate.failed", DAPErrors.getMessage(error)),
                             ConsoleViewContentType.ERROR_OUTPUT);
                     return null;
                 });
@@ -3428,7 +3431,7 @@ public class DAPClient implements IDebugProtocolClient, Disposable {
                 error -> {
                     reverseResumed = reverse;
                     resumeRefused(ended);
-                    debugProcess.print(DAPBundle.message("dap.session.restart.failed", error.getMessage()),
+                    debugProcess.print(DAPBundle.message("dap.session.restart.failed", DAPErrors.getMessage(error)),
                             ConsoleViewContentType.ERROR_OUTPUT);
                 }).thenRun(() -> {
             if (!request.isCompletedExceptionally()) {

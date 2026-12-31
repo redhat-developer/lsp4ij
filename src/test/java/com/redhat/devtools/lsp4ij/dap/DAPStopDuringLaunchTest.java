@@ -166,7 +166,11 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
 
         waitForTheEnd();
         waitForConsole(PendingLaunchAdapter.LAUNCH_ERROR);
-        assertFalse(consoleText.get(), consoleText.get().contains("DAP shutdown"));
+        String console = consoleText.get();
+        assertFalse(console, console.contains("DAP shutdown"));
+        // The message for the user only (#3027)
+        assertFalse(console, console.contains(PendingLaunchAdapter.LAUNCH_ERROR_CODE));
+        assertFalse(console, console.contains("Exception"));
     }
 
     public void testALaunchWhichIsRefusedAfterTheConfigurationIsReportedToo() throws Exception {
@@ -213,6 +217,7 @@ public class DAPStopDuringLaunchTest extends HeavyPlatformTestCase {
         assertFalse(console, console.contains("forcing termination"));
         // The debug adapter fails 'launch' because of the stop: the start didn't fail
         assertFalse(console, console.contains(PendingLaunchAdapter.LAUNCH_ERROR));
+        assertFalse(console, console.contains(PendingLaunchAdapter.LAUNCH_ERROR_CODE));
         assertEquals(console, 0, exitCode());
     }
 

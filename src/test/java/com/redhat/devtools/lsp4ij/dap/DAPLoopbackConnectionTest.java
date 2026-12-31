@@ -56,6 +56,8 @@ public class DAPLoopbackConnectionTest {
             var failure = assertThrows(RuntimeException.class,
                     () -> new TransportStreams.SocketTransportStreams("127.0.0.1", ipv6Only.port()));
             assertInstanceOf(ConnectException.class, failure.getCause());
+            assertEquals("Cannot connect to the debug adapter at 127.0.0.1:" + ipv6Only.port() + ": "
+                    + failure.getCause().getMessage(), DAPErrors.getMessage(failure));
         }
     }
 

@@ -122,9 +122,7 @@ public final class DAPAdapterProcessHandler extends ColoredProcessHandler {
                 stopAction.get().get(closeMillis, TimeUnit.MILLISECONDS);
                 closed = true;
             } catch (Exception e) {
-                Throwable failure = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null
-                        ? e.getCause() : e;
-                message(DAPBundle.message("dap.shutdown.failed", failure.toString()), true);
+                message(DAPBundle.message("dap.shutdown.failed", DAPErrors.getMessage(e)), true);
             }
             if (socketTransport) {
                 // Its session has ended: end it as before, at once and without an error, as it has no EOF to wait for
