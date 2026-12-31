@@ -69,7 +69,8 @@ LSP4IJ provides built-in tasks:
 * [replaceTemplateCommand](#task-replacetemplatecommand) to set the launch command while the server still has the
   command of its template,
 * [setInput](#task-setinput) to set an input of the launch command, which it takes as `${input:id}`, instead of the
-  whole command.
+  whole command,
+* [textMateBundle](#task-textmatebundle) to install the TextMate grammars for the colors of the files.
 
 LSP4IJ runs installers since 0.14.0, with almost all of their tasks and keys. `fileExists` works since 0.30.0,
 `initialize`, `replaceTemplateCommand` and a few keys since 0.30.2, and `setInput` since 0.30.3: see
@@ -1260,6 +1261,49 @@ for a template whose command takes the input, which the installer fills in:
 * The settings of the language server show the value, which the user can still change. An input which only the
   installer sets is `"filledBy": "installer"` in the template, so that the settings don't ask the user for it.
 
+## Task textMateBundle
+
+**Since LSP4IJ 0.31.3.** An earlier version ignores the task.
+
+A file of a language which the IDE doesn't know has no syntax colors without a TextMate bundle, unless its language
+server has semantic tokens. This task installs the grammars of a VS Code extension:
+
+```json5
+{
+  "start": {
+    "checkRuntime": {
+      // ...
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Expert TextMate grammars",
+          "bundle": "elixir",
+          "files": ["*.ex", "*.exs"],
+          "url": "https://open-vsx.org/api/ExpertLSP/expert/0.8.0/file/ExpertLSP.expert-0.8.0.vsix",
+          "sha256": "7e4d46677851a52ae5cbe632082a526826c3e9a6017095fc6ddfef872022cd31"
+        }
+      }
+    }
+  }
+}
+```
+
+* `bundle` is the name of their folder, `~/.lsp4ij/textmate/<bundle>`.
+* `url` is the archive of the extension. Its path ends with `.vsix` or `.zip`, and its `package.json` has the `grammars`. LSP4IJ runs
+  nothing of the extension. It leaves out the `configuration` of a language, as its comments and brackets, which
+  IntelliJ can't read.
+* `sha256` is the checksum of the archive. With another `sha256`, as of a newer version, LSP4IJ installs that one. It
+  keeps the previous one, which another IDE with another version of LSP4IJ can use.
+* `files` are the files which the grammars color. LSP4IJ installs nothing if the IDE has colors for one of them, as of a
+  plugin or of a TextMate bundle of the user, unless it replaces an earlier version of its own. A bundle which the user adds later in
+  `Settings | Editor | TextMate Bundles` replaces the one of LSP4IJ.
+
+The task runs in the background and always succeeds, as the server works without colors. If it fails, a notification
+says why, and the next start of the IDE tries again. Use it in the `start`, after the `checkRuntime`, so that it also
+runs for a server which was installed otherwise. It does nothing when the TextMate plugin of the IDE is disabled.
+
+The colors stay when the server is removed. To remove them too, delete the folder after the server, and restart the IDE:
+while the server is there, its next start installs them again.
+
 ## Compatibility with earlier versions of LSP4IJ
 
 LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of this page. An earlier version ignores
@@ -1286,6 +1330,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.31.3 | [`sha256`](#checksum) of a `download` | ignores it: it installs the file unchecked |
 | 0.31.3 | [`nodejs`](#nodejs-download) of a `download` | ignores it: it downloads the `url`, and fails without one |
 | 0.31.3 | the [`version`](#supported-versions-of-the-runtime) of a `checkRuntime` | ignores it: it has no list of the runtimes |
+| 0.31.3 | the [`textMateBundle`](#task-textmatebundle) task | ignores it: the files have no colors |
 
 ### What an earlier version does with what it doesn't know
 

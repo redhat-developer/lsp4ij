@@ -59,9 +59,10 @@ Expert writes its log and what it compiles into the `.expert` folder of the proj
 
 ## Syntax highlighting
 
-Expert has none, and IntelliJ has no TextMate grammar for Elixir, so an Elixir file opens as plain text. For colors, add
-[vscode-expert](https://github.com/expert-lsp/vscode-expert), which has the grammars, in
-`Settings | Editor | TextMate Bundles`.
+Expert has none, and IntelliJ has no TextMate grammar for Elixir. At the first start of Expert, the installer therefore
+[installs the grammars](../Installer.md#task-textmatebundle) of
+[vscode-expert](https://github.com/expert-lsp/vscode-expert) into `$USER_HOME$/.lsp4ij/textmate/elixir`, unless your IDE
+has colors for Elixir, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`.
 
 ## Debugging
 

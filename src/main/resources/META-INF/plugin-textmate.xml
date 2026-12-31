@@ -3,6 +3,11 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <textmate.bundleProvider implementation="com.redhat.devtools.lsp4ij.dap.disassembly.DisassemblyTextMateBundleProvider"/>
+        <!-- The grammars which the installers of the servers installed (#3045) -->
+        <textmate.bundleProvider implementation="com.redhat.devtools.lsp4ij.textmate.InstalledTextMateBundleProvider"/>
+        <applicationService
+                serviceInterface="com.redhat.devtools.lsp4ij.textmate.TextMateSupport"
+                serviceImplementation="com.redhat.devtools.lsp4ij.textmate.TextMateSupportImpl"/>
         <!--
          We have to explicitly register textmate as the highlight provider because of a bug in how jetbrains textmate
          works (and it's incredibly poorly documented). See jetbrains-plugin-fss for prior art

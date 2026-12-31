@@ -81,6 +81,15 @@
       "versionManagers": {
         "mise": "elixir",
         "asdf": "elixir"
+      },
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Expert TextMate grammars",
+          "bundle": "elixir",
+          "files": ["*.ex", "*.exs", "*.eex", "*.leex", "*.heex"],
+          "url": "https://open-vsx.org/api/ExpertLSP/expert/0.8.0/file/ExpertLSP.expert-0.8.0.vsix",
+          "sha256": "7e4d46677851a52ae5cbe632082a526826c3e9a6017095fc6ddfef872022cd31"
+        }
       }
     }
   }

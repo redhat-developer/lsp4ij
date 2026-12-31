@@ -54,6 +54,7 @@
       <li>Debugging (DAP): each run configuration keeps the exception breakpoints, and their conditions, which you choose in its debug sessions. Before, all run configurations with the same debug adapter, one which you added in the settings or one of a plugin, shared a single choice, so changing it in one changed it in all. Now two of them can stop at different exceptions, and a run configuration which you share with your team brings its choice along. A run configuration in which you haven't chosen any yet still starts with your last choice for that debug adapter (#2774)</li>
       <li>An open page of a language server or of a debug adapter which the project shares in <code>.lsp4ij</code> shows at once a pull which changes only its URL, or only the name of its folder, rather than at its next <code>Apply</code> (#2774)</li>
       <li>When the debug adapter says why the program stopped, as that the condition of a breakpoint cannot be evaluated, the <code>Frames</code> view and the <code>Threads</code> tab show it beside the thread which stopped, whatever the reason of the stop. Before, it was shown only for exceptions and data breakpoints (#2978)</li>
+      <li>An installer can install the TextMate grammars for the colors of the files of its server, with the task <code>textMateBundle</code>, unless the IDE has colors for them. Elixir files get theirs so with <code>Expert</code> (#3045)</li>
       <li>Two templates for <a href="https://godotengine.org/">Godot</a>, which connect to the language server and the debug adapter of its running editor, for GDScript (#3021)</li>
       <li>Debugging (DAP): with <code>"request": "launch"</code> in its DAP parameters, an <code>Attach</code> run configuration has a debug adapter which runs already start the program, as the one of the Godot editor starts a scene. It sent <code>attach</code> before. <code>Debug</code> in the context menu of a file creates an <code>Attach</code> run configuration for a debug adapter which has only attach configurations and no command, which failed before (#3021)</li>
       <li>For plugin developers: the getters of a DAP run configuration which give the value that a run uses, its own one or else the one of its debug adapter, are no longer deprecated, as nothing replaces them: <code>getCommand</code>, <code>getServerName</code>, <code>getServerUrl</code>, <code>getServerMappings</code>, <code>getDebugServerWaitStrategy</code>, <code>getConnectTimeout</code> and <code>getDebugServerReadyPattern</code> of <code>DAPRunConfiguration</code> and <code>DAPRunConfigurationOptions</code>, <code>getEnvData</code> of the first and <code>getCommandLine</code> of the second (#2989)</li>
@@ -253,6 +254,9 @@
         <installerTaskFactory
                 type="checkRuntime"
                 factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.CheckRuntimeTaskFactory"/>
+        <installerTaskFactory
+                type="textMateBundle"
+                factoryClass="com.redhat.devtools.lsp4ij.installation.definition.tasks.TextMateBundleTaskFactory"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.intellij">
@@ -268,6 +272,9 @@
                 serviceImplementation="com.redhat.devtools.lsp4ij.installation.download.GitHubAssetFetcherManager"/>
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.installation.download.MavenArtifactFetcherManager"/>
+        <!-- The TextMate grammars which the installers installed, for the colors of the files (#3045) -->
+        <applicationService
+                serviceImplementation="com.redhat.devtools.lsp4ij.textmate.InstalledTextMateBundles"/>
         <!-- The releases which the installers downloaded, for the check of a newer release (#2835) -->
         <applicationService
                 serviceImplementation="com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases"/>
