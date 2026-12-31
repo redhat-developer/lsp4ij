@@ -60,9 +60,13 @@ public final class TextMateSupportImpl implements TextMateSupport {
             if (reader == null) {
                 return false;
             }
-            // The sequences read the files only when they are iterated
-            reader.readGrammars().iterator().forEachRemaining(grammar -> {
-            });
+            // The sequences read the files only when they are iterated, and a grammar its own only when it is asked
+            // for. It is empty if its file isn't there or is broken
+            for (var grammars = reader.readGrammars().iterator(); grammars.hasNext(); ) {
+                if (grammars.next().getPlist().getValue().entries().isEmpty()) {
+                    return false;
+                }
+            }
             reader.readPreferences().iterator().forEachRemaining(preferences -> {
             });
             reader.readSnippets().iterator().forEachRemaining(snippet -> {

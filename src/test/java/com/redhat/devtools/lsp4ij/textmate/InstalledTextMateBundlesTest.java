@@ -425,6 +425,23 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
         assertEquals(List.of(), bundles.list());
     }
 
+    public void testAnArchiveWithABrokenGrammarInstallsNothing() throws Exception {
+        var files = files("source.lsptm", "one");
+        Path archive = base.resolve("broken.zip");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            put(zip, "extension/package.json", files.get("package.json"));
+            put(zip, "extension/syntaxes/a.json", "{ \"scopeName\": \"source.lsptm\", \"patterns\": [");
+        }
+        try {
+            install(new Bundle("lsptm", archive.toUri().toString(), DownloadUtils.sha256(archive),
+                    List.of("*.lsptm")));
+            fail("the grammar is broken");
+        } catch (ExecutionException e) {
+            assertEquals("The IDE can't read the grammars", e.getCause().getCause().getMessage());
+        }
+        assertEquals(List.of(), bundles.list());
+    }
+
     public void testTheTaskReadsTheBundle() {
         assertEquals(new Bundle("elixir", "https://example.com/a.vsix", "a".repeat(64), List.of("*.ex", "*.exs")),
                 task("""
