@@ -46,11 +46,11 @@ debug adapter which runs already (see [Attach](../UserGuide.md#attach)).
 
 The `Console` tab of the debug session shows one of these errors:
 
-- `Connection refused`: nothing listens on port 6006. Start the Godot editor with the project.
-- `wrong_path`: the Godot editor has another project open than the one of
+- `Cannot connect to the debug adapter at 127.0.0.1:6006`: start the Godot editor with the project.
+- `The editor and client are working on different paths`: the Godot editor has another project open than the one of
   `project`. If the `project.godot` file is in a folder of your project, set `project` to that folder, as
   `"${workspaceFolder}/game"`.
-- `not_running`: there is no scene to attach to. Start the scene in the Godot editor first, or choose
+- `Can't attach to a running session since there isn't one`: start the scene in the Godot editor first, or choose
   `Run the main scene`.
 
 The port is in the settings of the Godot editor, under `Network | Debug Adapter`, and `godot --editor --dap-port 6106`
