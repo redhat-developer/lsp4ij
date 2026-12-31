@@ -333,8 +333,9 @@ public final class VSCodeSettingsJson {
             return false;
         }
         List<String> rest = after(key, path);
-        // A value which isn't an object replaces all which is below it
-        return rest.isEmpty() || !(object.get(key) instanceof JsonObject child) || has(child, rest);
+        // A value which isn't an object replaces all which is below it. An object is merged over the value of the file,
+        // which may replace an object of the lower configuration
+        return !(object.get(key) instanceof JsonObject child) || !rest.isEmpty() && has(child, rest);
     }
 
     /**

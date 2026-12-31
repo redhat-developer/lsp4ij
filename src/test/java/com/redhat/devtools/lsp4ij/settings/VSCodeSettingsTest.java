@@ -53,6 +53,8 @@ import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.Use;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.UseState;
 import com.redhat.devtools.lsp4ij.settings.ui.VSCodeSettingsHint;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.eclipse.lsp4j.ConfigurationItem;
+import org.eclipse.lsp4j.ConfigurationParams;
 import org.eclipse.lsp4j.DidChangeConfigurationParams;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -67,6 +69,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -273,6 +276,27 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         awaitChange(sent);
         assertSent("it is trusted", wrapper, sent, WITH_FILE);
         assertEquals(Use.USED, settings().getUse(definition));
+    }
+
+    public void testARequestOfOneSectionDoesNotCountAsTheConfiguration() throws Exception {
+        writeFile(FILE);
+        open();
+        LanguageServerWrapper wrapper;
+        int sent;
+        try (var ignored = ProjectServerTestSupport.distrust(project)) {
+            wrapper = start();
+            sent = changes().size();
+        }
+        // The request finds that the project is trusted, and is answered before the event dispatch thread, which waits
+        // here, compares the settings with those which the language server has
+        var section = new ConfigurationItem();
+        section.setSection("server.level");
+        var client = wrapper.getLanguageClient();
+        assertNotNull(client);
+        assertEquals(List.of(json("1")), client.configuration(new ConfigurationParams(List.of(section)))
+                .get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        awaitChange(sent);
+        assertSent("the request had one section only", wrapper, sent, WITH_FILE);
     }
 
     public void testAChangeWhileTheProjectIsNotTrustedIsReadOnceItIs() throws Exception {

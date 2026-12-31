@@ -125,7 +125,8 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     private volatile @Nullable String brokenContent;
     // The sections of each language server, by its id, with what they were read from
     private final Map<String, Sections> sections = new ConcurrentHashMap<>();
-    // The settings of the file which each language server got last, by its id, without those which got none
+    // The settings of the file in the whole configuration which each language server was sent last, by its id, without
+    // those which got none. A request of the language server doesn't count, as it can be for one section only
     private final Map<String, JsonObject> given = new ConcurrentHashMap<>();
     private final List<Runnable> changeListeners = ContainerUtil.createConcurrentList();
 
@@ -153,16 +154,30 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
      * @return its settings, as the file writes them, or null if it gets none.
      */
     public @Nullable JsonObject getSettingsToSend(@NotNull LanguageServerDefinition definition) {
-        JsonObject found = !state.turnedOff && canRead() ? find(definition, read()) : null;
-        if (found == null) {
-            given.remove(definition.getId());
-            return null;
-        }
-        given.put(definition.getId(), found);
-        if (!state.notified && isConfigurationChanged(definition, null, found)) {
+        JsonObject found = findToSend(definition);
+        if (found != null && !state.notified && isConfigurationChanged(definition, null, found)) {
             notifyOnce(definition);
         }
         return found;
+    }
+
+    /**
+     * Remembers what the given language server gets from the file, right before its whole configuration is created and
+     * sent: a change of the file in between is sent twice then, rather than never.
+     *
+     * @param definition the language server.
+     */
+    public void beforeConfigurationSent(@NotNull LanguageServerDefinition definition) {
+        JsonObject found = findToSend(definition);
+        if (found != null) {
+            given.put(definition.getId(), found);
+        } else {
+            given.remove(definition.getId());
+        }
+    }
+
+    private @Nullable JsonObject findToSend(@NotNull LanguageServerDefinition definition) {
+        return !state.turnedOff && canRead() ? find(definition, read()) : null;
     }
 
     /**
@@ -473,8 +488,8 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Returns true if the configuration of the given language server isn't the one which it got last, as the file, its
-     * use, or the sections of the language server changed since.
+     * Returns true if the configuration of the given language server isn't the one which it was sent last, as the file,
+     * its use, or the sections of the language server changed since.
      */
     public boolean isOutdated(@NotNull LanguageServerDefinition definition) {
         JsonObject current = settings;

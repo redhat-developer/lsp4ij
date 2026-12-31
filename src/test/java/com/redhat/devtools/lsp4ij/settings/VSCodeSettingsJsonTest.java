@@ -165,6 +165,11 @@ public class VSCodeSettingsJsonTest extends TestCase {
                     "{\"s.log.level\": 2, \"s.x\": 2}", "{\"s\": {\"log\": {\"file\": 3}}}", expand);
             assertMerged("a value of the upper one replaces all below it", "{\"s\": {\"log\": false}}",
                     null, "{\"s.log.level\": 2}", "{\"s\": {\"log\": false}}", expand);
+            for (String value : List.of("null", "false", "[1]")) {
+                assertMerged("a value of the file replaces an object below it, also under an object of the upper one",
+                        "{\"s\": {\"log\": {\"level\": 3}}}", "{\"s\": {\"log\": {\"old\": 1}}}",
+                        "{\"s.log\": " + value + "}", "{\"s\": {\"log\": {\"level\": 3}}}", expand);
+            }
         }
     }
 

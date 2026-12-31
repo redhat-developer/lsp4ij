@@ -667,6 +667,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
         if (languageServer == null) {
             return;
         }
+        rememberVSCodeSettings();
         Object settings = createSettings();
         if (settings == null || settings instanceof JsonNull) {
             // LSP DidChangeConfigurationParams requires a non-null settings, and a JSON null, as a configuration of all
@@ -680,6 +681,24 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
             ls.getWorkspaceService().didChangeConfiguration(params);
             return ls;
         });
+    }
+
+    private void rememberVSCodeSettings() {
+        var definition = getServerDefinition();
+        var project = getProject();
+        if (!(definition instanceof UserDefinedLanguageServerDefinition) || project.isDisposed()) {
+            return;
+        }
+        try {
+            VSCodeSettings.getInstance(project).beforeConfigurationSent(definition);
+        } catch (RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+            // createSettings(), which reads them again, reports the error
+            LOGGER.debug("The settings of .vscode/settings.json for the language server '{}' can't be remembered",
+                    definition.getId(), e);
+        }
     }
 
 
