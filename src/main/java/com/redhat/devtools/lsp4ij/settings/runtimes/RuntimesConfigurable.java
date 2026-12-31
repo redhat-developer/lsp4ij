@@ -28,10 +28,12 @@ import com.intellij.ui.ColoredTableCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.table.TableView;
 import com.intellij.util.ui.ColumnInfo;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.ListTableModel;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import org.jetbrains.annotations.ApiStatus;
@@ -47,6 +49,7 @@ import javax.swing.Icon;
 import javax.swing.JComponent;
 import javax.swing.JTable;
 import javax.swing.table.TableCellRenderer;
+import java.awt.Dimension;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -76,6 +79,8 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
 
     private final @NotNull Project project;
     private @Nullable TableView<RuntimeRow> table;
+    // Below the table: the servers whose runtime isn't known (#3010)
+    private @Nullable JBTextArea unknownServers;
     // The lookup which runs, whose result shows; only on the EDT
     private @Nullable ProgressIndicator lookup;
     private @NotNull Future<?> lookupTask = CompletableFuture.completedFuture(null);
@@ -114,6 +119,21 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                 tableColumn.setPreferredWidth(JBUI.scale(WIDE_COLUMN_WIDTH));
             }
         }
+        // It wraps the names, and stays visible also without a text, as it needs its width to know its height
+        unknownServers = new JBTextArea() {
+            @Override
+            public Dimension getMinimumSize() {
+                // Not its current width, as it wraps: the tree of the settings could then not be made wider
+                return new Dimension(0, super.getMinimumSize().height);
+            }
+        };
+        unknownServers.setEditable(false);
+        unknownServers.setLineWrap(true);
+        unknownServers.setWrapStyleWord(true);
+        unknownServers.setOpaque(false);
+        unknownServers.setBorder(JBUI.Borders.empty());
+        unknownServers.setFont(JBUI.Fonts.label());
+        unknownServers.setForeground(UIUtil.getContextHelpForeground());
         var panel = JBUI.Panels.simplePanel(0, JBUI.scale(8))
                 .addToTop(new JBLabel(LanguageServerBundle.message("runtimes.description")))
                 .addToCenter(ToolbarDecorator.createDecorator(table)
@@ -121,7 +141,8 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                         .disableRemoveAction()
                         .disableUpDownActions()
                         .addExtraAction(new RefreshAction())
-                        .createPanel());
+                        .createPanel())
+                .addToBottom(unknownServers);
         refresh();
         return panel;
     }
@@ -140,6 +161,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
     public void disposeUIResources() {
         cancelLookup();
         table = null;
+        unknownServers = null;
     }
 
     private void cancelLookup() {
@@ -163,9 +185,10 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
         table.setPaintBusy(true);
         table.getEmptyText().setText(LanguageServerBundle.message("runtimes.looking.up"));
         lookupTask = ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            List<RuntimeRow> rows = null;
+            RuntimesCollector.Runtimes runtimes = null;
             try {
-                rows = ProgressManager.getInstance().runProcess(() -> RuntimesCollector.collect(project), indicator);
+                runtimes = ProgressManager.getInstance()
+                        .runProcess(() -> RuntimesCollector.collect(project), indicator);
             } catch (ProcessCanceledException e) {
                 if (indicator.isCanceled()) {
                     // The page is closed, or looks up again
@@ -175,20 +198,23 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
             } catch (RuntimeException | LinkageError e) {
                 LOGGER.warn("Cannot look up the runtimes", e);
             }
-            var found = rows;
+            var found = runtimes;
             // Any modality: the page is in a modal dialog, and only its own table changes
             ApplicationManager.getApplication().invokeLater(() -> show(found, indicator), ModalityState.any());
         });
     }
 
-    private void show(@Nullable List<RuntimeRow> rows, @NotNull ProgressIndicator indicator) {
-        if (table == null || lookup != indicator) {
+    private void show(@Nullable RuntimesCollector.Runtimes runtimes, @NotNull ProgressIndicator indicator) {
+        if (table == null || unknownServers == null || lookup != indicator) {
             return;
         }
         lookup = null;
         table.setPaintBusy(false);
-        table.getEmptyText().setText(LanguageServerBundle.message(rows != null ? "runtimes.empty" : "runtimes.failed"));
-        table.getListTableModel().setItems(rows != null ? rows : List.of());
+        table.getEmptyText().setText(LanguageServerBundle.message(
+                runtimes != null ? "runtimes.empty" : "runtimes.failed"));
+        table.getListTableModel().setItems(runtimes != null ? runtimes.rows() : List.of());
+        unknownServers.setText(runtimes != null && !runtimes.unknown().isEmpty()
+                ? LanguageServerBundle.message("runtimes.unknown", String.join(", ", runtimes.unknown())) : "");
     }
 
     @VisibleForTesting
@@ -207,6 +233,11 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
     @VisibleForTesting
     @Nullable TableView<RuntimeRow> getTable() {
         return table;
+    }
+
+    @VisibleForTesting
+    @NotNull String getUnknownServersText() {
+        return unknownServers != null ? unknownServers.getText() : "";
     }
 
     @VisibleForTesting

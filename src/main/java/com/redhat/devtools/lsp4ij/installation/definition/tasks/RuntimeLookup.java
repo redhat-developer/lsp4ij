@@ -106,4 +106,16 @@ public record RuntimeLookup(@NotNull String runtime,
         }
         return runtimes;
     }
+
+    /**
+     * Returns true if the {@code start} of the given installer checks a runtime, which {@link #of} would look up.
+     */
+    public static boolean isDeclaredBy(@NotNull ServerInstallerDescriptor installer) {
+        for (InstallerTask task = installer.getStart(); task != null; task = task.getOnSuccess()) {
+            if (task instanceof CheckRuntimeTask) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

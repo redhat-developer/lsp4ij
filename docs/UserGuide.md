@@ -283,9 +283,13 @@ run configuration can give it another one. `Refresh` looks everything up again, 
 of your system shows only once the IDE restarts.
 
 The list has the servers whose installer checks a runtime [before each start](./Installer.md#before-each-start), as
-those of most templates do. A server of a plugin can be missing, when its installer is known only once it starts. For
-.NET, it shows the newest runtime which is installed, and for Erlang the version of its emulator, as 16.1, rather than
-the one of OTP.
+those of most templates do. When the installer of a server checks none, as when you added the server before its template
+had a check, the list takes the one of the current template; the server starts as before. Below the list, the page names
+the servers for which neither says a runtime: a native program needs none, and the installer of a plugin's server can be
+known only once it starts.
+
+For .NET, the list shows the newest runtime which is installed, and for Erlang the version of its emulator, as 16.1,
+rather than the one of OTP.
 
 ### Configuration of a project
 

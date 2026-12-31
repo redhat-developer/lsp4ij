@@ -10,6 +10,7 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings.runtimes;
 
+import com.google.gson.JsonParser;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.project.ProjectUtil;
 import com.intellij.openapi.util.Disposer;
@@ -19,21 +20,25 @@ import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
+import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup.State;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.awt.Component;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -169,6 +174,91 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         addLanguageServer("My server", bin, null);
 
         assertEquals(List.of("My server (language server)"), assertOneElement(rows()).usedBy());
+        assertUnknown("Broken (language server)", true);
+    }
+
+    public void testAServerWithoutACheckGetsTheOneOfItsTemplate() throws IOException {
+        Path bin = getTempDir().createDir();
+        script(bin.resolve("node"), "echo v99.1.2", "@echo v99.1.2");
+        String withoutCheck = "{\"name\": \"Test\"}";
+        add(languageServer("typescript-language-server", "Old", bin, null, withoutCheck));
+        add(languageServer("typescript-language-server", "Without installer", bin, null, ""));
+        addDebugAdapter("Old adapter", "vscode-js-debug", bin, withoutCheck);
+
+        rows();
+
+        var usedBy = Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .filter(row -> "99.1.2".equals(row.runtime().version()))
+                .peek(row -> assertEquals("Node.js", row.runtime().runtime()))
+                .flatMap(row -> row.usedBy().stream())
+                .sorted()
+                .toList();
+        assertEquals(List.of("Old (language server)", "Old adapter (debug adapter)",
+                "Without installer (language server)"), usedBy);
+        usedBy.forEach(name -> assertUnknown(name, false));
+    }
+
+    public void testTheCheckOfTheServerComesBeforeTheOneOfItsTemplate() throws IOException {
+        Path bin = getTempDir().createDir();
+        printing(bin, "v22.11.0");
+        script(bin.resolve("node"), "echo v99.1.2", "@echo v99.1.2");
+        add(languageServer("typescript-language-server", "My server", bin, null, installer(null, "")));
+
+        assertEquals(List.of("My server (language server)"), assertOneElement(rows()).usedBy());
+        assertFalse(Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .anyMatch(row -> "99.1.2".equals(row.runtime().version())));
+    }
+
+    public void testEachTemplateWithACheckGivesItToItsOldServers() throws IOException {
+        Path bin = getTempDir().createDir();
+        List<String> names = new ArrayList<>();
+        for (var template : LanguageServerTemplateManager.getInstance().getTemplates()) {
+            String installer = template.getInstallerConfiguration();
+            // basedpyright has one, but only where it installs
+            var start = installer != null
+                    ? JsonParser.parseString(installer).getAsJsonObject().getAsJsonObject("start") : null;
+            if (start != null && start.has("checkRuntime")) {
+                String name = "Old " + template.getId();
+                add(languageServer(template.getId(), name, bin, null, "{\"name\": \"Test\"}"));
+                names.add(name + " (language server)");
+            }
+        }
+        assertNotEmpty(names);
+
+        rows();
+
+        names.forEach(name -> assertUnknown(name, false));
+    }
+
+    public void testThePageCanBecomeNarrower() throws IOException {
+        add(languageServer("Without template", getTempDir().createDir(), null, ""));
+        var page = configurable.createComponent();
+        waitForRows();
+
+        page.setSize(900, 600);
+        UIUtil.uiTraverser(page).forEach(Component::doLayout);
+
+        assertTrue("the text area has its width", page.getComponent(2).getWidth() > 800);
+        assertTrue("the minimum is not the current width", page.getMinimumSize().width < 800);
+    }
+
+    public void testAServerWhoseRuntimeIsNotKnownIsNamed() throws IOException {
+        Path bin = getTempDir().createDir();
+        printing(bin, "v22.11.0");
+        addLanguageServer("Known", bin, null);
+        add(languageServer("Without template", bin, null, ""));
+        // A native program, whose template checks no runtime
+        add(languageServer("rust-analyzer", "Native", bin, null, ""));
+        add(languageServer("no-such-template", "Removed template", bin, null, ""));
+        addDebugAdapter("My adapter", null, bin, "");
+
+        assertSize(1, rows());
+
+        assertUnknown("Known (language server)", false);
+        for (String name : List.of("Without template (language server)", "Native (language server)",
+                "Removed template (language server)", "My adapter (debug adapter)")) {
+            assertUnknown(name, true);
+        }
     }
 
     public void testAShimIsShownWithTheProgramWhichItRuns() throws IOException {
@@ -311,6 +401,11 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         assertInstanceOf(page.createConfigurable(), RuntimesConfigurable.class);
     }
 
+    private void assertUnknown(@NotNull String nameWithKind, boolean expected) {
+        String text = configurable.getUnknownServersText();
+        assertEquals(nameWithKind + " in: " + text, expected, text.contains(nameWithKind));
+    }
+
     /**
      * Writes a runtime which adds a line to the file {@code runs} beside it, and then waits for the file {@code go}.
      */
@@ -374,17 +469,31 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
                                                                                @NotNull Path bin,
                                                                                @Nullable String directory,
                                                                                @NotNull String installer) {
-        return new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, name, null, null,
+        return languageServer(null, name, bin, directory, installer);
+    }
+
+    private static @NotNull UserDefinedLanguageServerDefinition languageServer(@Nullable String templateId,
+                                                                               @NotNull String name,
+                                                                               @NotNull Path bin,
+                                                                               @Nullable String directory,
+                                                                               @NotNull String installer) {
+        return new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), templateId, name, null, null,
                 "no-such-server --stdio", directory, path(bin), true, null, false, null, null, null, null, installer,
                 null);
     }
 
     private void addDebugAdapter(@NotNull String name, @NotNull Path bin, @Nullable String range) {
+        addDebugAdapter(name, null, bin, installer(range, ""));
+    }
+
+    private void addDebugAdapter(@NotNull String name, @Nullable String templateId, @NotNull Path bin,
+                                 @NotNull String installer) {
         var definition = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(), name,
                 "no-such-adapter", List.of(), List.of());
         definition.setUserEnvironmentVariables(path(bin));
         definition.setIncludeSystemEnvironmentVariables(true);
-        definition.setInstallerConfiguration(installer(range, ""));
+        definition.setTemplateId(templateId);
+        definition.setInstallerConfiguration(installer);
         var manager = DebugAdapterManager.getInstance();
         manager.addDebugAdapterServer(definition);
         Disposer.register(getTestRootDisposable(), () -> manager.removeDebugAdapterServer(definition));
