@@ -36,6 +36,7 @@ import java.util.Map;
  *   "url": "https://nodejs.org/",
  *   "program": "node",
  *   "command": "\"${runtime.program}\" --version",
+ *   "version": ">=22",
  *   "versionManagers": {
  *     "mise": "node",
  *     "asdf": "nodejs"
@@ -49,7 +50,9 @@ import java.util.Map;
  * OS. {@code workingDir} and {@code timeout}, in milliseconds, are optional, as for an {@code exec}; without a {@code workingDir}, the
  * command runs where the server starts, in the {@code start} of an installer, and in the directory of the project
  * otherwise. {@code versionManagers} gives the name of the tool for each version manager which can set its version for
- * the project, as asdf names Node.js {@code nodejs} where mise names it {@code node}.
+ * the project, as asdf names Node.js {@code nodejs} where mise names it {@code node}. {@code version}, which is
+ * optional, is the range of the versions which the server supports, as {@code >=22}, {@code >=22 <25} or {@code <25},
+ * which only the list of the runtimes compares: a start doesn't (#3007).
  */
 public class CheckRuntimeTaskFactory extends InstallerTaskFactoryBase {
 
@@ -61,6 +64,7 @@ public class CheckRuntimeTaskFactory extends InstallerTaskFactoryBase {
     private static final String WORKING_DIR_JSON_PROPERTY = "workingDir";
     private static final String TIMEOUT_JSON_PROPERTY = "timeout";
     private static final String VERSION_MANAGERS_JSON_PROPERTY = "versionManagers";
+    private static final String VERSION_JSON_PROPERTY = "version";
 
     @Override
     protected @NotNull InstallerTask create(@Nullable String id,
@@ -77,6 +81,7 @@ public class CheckRuntimeTaskFactory extends InstallerTaskFactoryBase {
                 JSONUtils.getString(json, WORKING_DIR_JSON_PROPERTY),
                 JSONUtils.getInteger(json, TIMEOUT_JSON_PROPERTY),
                 getVersionManagers(json),
+                getVersion(json),
                 serverInstallerDeclaration);
     }
 
@@ -109,6 +114,24 @@ public class CheckRuntimeTaskFactory extends InstallerTaskFactoryBase {
 
     private static boolean isName(@NotNull JsonElement name) {
         return name.isJsonPrimitive() && name.getAsJsonPrimitive().isString() && !name.getAsString().isBlank();
+    }
+
+    /**
+     * Returns the range of the versions which the server supports, as it is written, or null if there is none. One
+     * which isn't valid stays, so that the list of the runtimes shows it, and the log says so, for the author of the
+     * installer.
+     */
+    private static @Nullable String getVersion(@NotNull JsonObject json) {
+        JsonElement version = json.get(VERSION_JSON_PROPERTY);
+        if (version == null || version.isJsonNull()) {
+            return null;
+        }
+        String range = version.isJsonPrimitive() ? version.getAsString() : version.toString();
+        if (RuntimeVersionRange.parse(range) == null) {
+            LOGGER.warn("The version of a checkRuntime task is no range such as '>=22', '>=22 <25' or '<25': {}",
+                    version);
+        }
+        return range;
     }
 
     private static @NotNull Map<String, String> getVersionManagers(@NotNull JsonObject json) {

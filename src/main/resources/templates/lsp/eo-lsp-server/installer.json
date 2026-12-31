@@ -54,6 +54,7 @@
       "url": "https://nodejs.org/",
       "program": ["node", "nodejs"],
       "command": "\"${runtime.program}\" --version",
+      "version": ">=14",
       "versionManagers": {
         "mise": "node",
         "asdf": "nodejs"

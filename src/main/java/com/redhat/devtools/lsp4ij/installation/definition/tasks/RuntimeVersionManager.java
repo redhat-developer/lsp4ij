@@ -18,6 +18,7 @@ import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil;
 import com.intellij.execution.process.CapturingProcessHandler;
 import com.intellij.execution.process.ProcessOutput;
+import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.SystemProperties;
 import com.intellij.util.ThreeState;
@@ -293,13 +294,28 @@ enum RuntimeVersionManager {
                            @NotNull Path shim,
                            @NotNull Path directory,
                            @NotNull Map<String, String> environment) {
+        return which(executable, shim, directory, environment, TIMEOUT_MILLIS, null);
+    }
+
+    /**
+     * Returns the file of the program which the given shim runs, as {@link #which(Path, Path, Path, Map)} does, or null
+     * if the version manager doesn't say it in the given time, or before the given indicator is cancelled.
+     */
+    @Nullable String which(@NotNull Path executable,
+                           @NotNull Path shim,
+                           @NotNull Path directory,
+                           @NotNull Map<String, String> environment,
+                           int timeoutMillis,
+                           @Nullable ProgressIndicator indicator) {
         String name = shim.getFileName().toString();
         if (SystemInfo.isWindows) {
             // As ruby-lsp of ruby-lsp.cmd
             name = name.replaceFirst("(?i)\\.(exe|cmd|bat)$", "");
         }
-        var output = run(List.of(executable.toString(), "which", name), directory, environment);
-        return output == null || output.isTimeout() || output.getExitCode() != 0 || output.getStdout().isBlank()
+        var output = run(List.of(executable.toString(), "which", name), directory, environment, timeoutMillis,
+                indicator);
+        return output == null || output.isTimeout() || output.isCancelled() || output.getExitCode() != 0
+                || output.getStdout().isBlank()
                 ? null : output.getStdout().strip();
     }
 
@@ -471,12 +487,26 @@ enum RuntimeVersionManager {
                                        @NotNull Path directory,
                                        @NotNull Map<String, String> environment,
                                        int timeoutMillis) {
+        return run(command, directory, environment, timeoutMillis, null);
+    }
+
+    /**
+     * Runs the given command as {@link #run(List, Path, Map, int)} does, until the given indicator, if there is one, is
+     * cancelled.
+     */
+    private static @Nullable ProcessOutput run(@NotNull List<String> command,
+                                               @NotNull Path directory,
+                                               @NotNull Map<String, String> environment,
+                                               int timeoutMillis,
+                                               @Nullable ProgressIndicator indicator) {
         var commandLine = new GeneralCommandLine(command)
                 .withEnvironment(environment)
                 .withCharset(StandardCharsets.UTF_8)
                 .withWorkingDirectory(directory);
         try {
-            return new CapturingProcessHandler(commandLine).runProcess(timeoutMillis);
+            var handler = new CapturingProcessHandler(commandLine);
+            return indicator != null ? handler.runProcessWithProgressIndicator(indicator, timeoutMillis)
+                    : handler.runProcess(timeoutMillis);
         } catch (ExecutionException e) {
             LOGGER.info("'" + String.join(" ", command) + "' couldn't run in " + directory + ": " + e.getMessage());
             return null;

@@ -43,6 +43,7 @@
         "windows": "python --version",
         "default": "python3 --version"
       },
+      "version": ">=3.9",
       "versionManagers": {
         "mise": "python",
         "asdf": "python"

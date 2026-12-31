@@ -25,6 +25,7 @@
       "url": "https://www.ruby-lang.org/en/downloads/",
       "program": "ruby",
       "command": "\"${runtime.program}\" --version",
+      "version": ">=2.7",
       "versionManagers": {
         "mise": "ruby",
         "asdf": "ruby"

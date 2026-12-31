@@ -4,7 +4,7 @@
   "language": "XML",
   "type": "LemMinX",
   "description": "The XML language server of Eclipse, to test the support of XML files by LSP4IJ",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "dev": true,
   "programArgs": {
     "default": "java -classpath \"$USER_HOME$/.lsp4ij/lsp/lemminx/org.eclipse.lemminx-uber.jar\" org.eclipse.lemminx.XMLServerLauncher"
