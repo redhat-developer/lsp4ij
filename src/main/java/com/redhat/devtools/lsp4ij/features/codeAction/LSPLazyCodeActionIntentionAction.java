@@ -46,6 +46,8 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -168,7 +170,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                 var snapshot = getSnapshot(languageServer);
                 ApplicationManager.getApplication().invokeLater(() ->
                         applyResolved(codeAction, snapshot, project, file, editor, languageServer), project.getDisposed());
-            } else {
+            } else if (!isNothingToApply(codeAction, editor, languageServer)) {
                 apply(codeAction, file, editor, languageServer);
             }
         } else {
@@ -177,8 +179,8 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
     }
 
     /**
-     * Resolves the given code action. The returned future is cancelled if the language server doesn't run and can't
-     * start, or if it stops before it answers.
+     * Resolves the given code action. The returned future is cancelled if the language server is disabled, or stops
+     * before it answers, and fails with the error of its start if it can't start.
      */
     private static @NotNull CompletableFuture<CodeAction> resolve(@NotNull CodeAction codeAction,
                                                                   @NotNull LanguageServerItem languageServer) {
@@ -207,13 +209,41 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                     codeAction.getTitle(), name));
             return;
         }
-        LOGGER.warn("Error while resolving the code action '{}' with the language server '{}'", codeAction.getTitle(),
+        LOGGER.debug("Error while resolving the code action '{}' with the language server '{}'", codeAction.getTitle(),
                 languageServer.getServerDefinition().getId(), cause);
         showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.resolve.error",
                 codeAction.getTitle(), name, cause.getMessage() != null ? cause.getMessage() : cause.toString()));
     }
 
+    /**
+     * Returns true if the given code action, as the language server gave it, has no change and no command, and tells
+     * the user so, rather than do nothing.
+     */
+    private static boolean isNothingToApply(@NotNull CodeAction codeAction,
+                                            @NotNull Editor editor,
+                                            @NotNull LanguageServerItem languageServer) {
+        if (codeAction.getCommand() != null || !isEmpty(codeAction.getEdit())) {
+            return false;
+        }
+        showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.empty",
+                codeAction.getTitle(), languageServer.getServerDefinition().getDisplayName()));
+        return true;
+    }
+
+    private static boolean isEmpty(@Nullable WorkspaceEdit edit) {
+        if (edit == null) {
+            return true;
+        }
+        if (edit.getDocumentChanges() != null) {
+            return edit.getDocumentChanges().stream()
+                    .allMatch(change -> change.isLeft() && change.getLeft().getEdits().isEmpty());
+        }
+        return edit.getChanges() == null || edit.getChanges().values().stream().allMatch(List::isEmpty);
+    }
+
     private static void showErrorHint(@NotNull Editor editor, @NotNull String text) {
+        // Logged too: IntelliJ shows no hint in an editor which is hidden by then
+        LOGGER.warn(text);
         if (!editor.isDisposed()) {
             HintManager.getInstance().showErrorHint(editor, StringUtil.escapeXmlEntities(text));
         }
@@ -254,7 +284,7 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                                @NotNull PsiFile file,
                                @NotNull Editor editor,
                                @NotNull LanguageServerItem languageServer) {
-        if (project.isDisposed()) {
+        if (project.isDisposed() || isNothingToApply(resolved, editor, languageServer)) {
             return;
         }
         CodeAction toApply = resolved;
@@ -290,14 +320,15 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                        @NotNull Editor editor,
                        @NotNull LanguageServerItem languageServerItem) {
         if (codeaction != null) {
-            if (codeaction.getEdit() == null && codeaction.getCommand() == null) {
-                // Nothing to apply: the intention says so, rather than do nothing
-                showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.empty",
-                        codeaction.getTitle(), languageServerItem.getServerDefinition().getDisplayName()));
-                return;
-            }
             if (codeaction.getEdit() != null) {
-                LSPIJUtils.applyWorkspaceEdit(codeaction.getEdit(), codeaction.getTitle());
+                String failure = LSPIJUtils.applyWorkspaceEdit(codeaction.getEdit(), codeaction.getTitle(), true,
+                        new LinkedHashSet<>());
+                if (failure != null) {
+                    // The changes before the failed one stay applied, but the command is for the whole edit
+                    showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.edit.failed",
+                            codeaction.getTitle(), failure));
+                    return;
+                }
             }
             if (codeaction.getCommand() != null) {
                 executeCommand(codeaction.getCommand(), file, editor, languageServerItem);

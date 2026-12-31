@@ -18,18 +18,25 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.HintHint;
 import com.intellij.ui.LightweightHint;
+import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.commands.CommandExecutor;
 import com.redhat.devtools.lsp4ij.commands.LSPCommandContext;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeActionFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.Command;
+import org.eclipse.lsp4j.RenameFile;
+import org.eclipse.lsp4j.WorkspaceEdit;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
+import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -116,8 +123,55 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
         assertHint(LanguageServerBundle.message("lsp.intention.code.action.empty", TITLE, serverName()));
     }
 
-    public void testACommandOfALanguageServerWhichCannotStartNamesIt() {
+    public void testAnEmptyEditIsShown() {
+        for (var edit : List.of(new WorkspaceEdit(), new WorkspaceEdit(Map.of()), new WorkspaceEdit(List.of()),
+                new WorkspaceEdit(Map.of("file:///test.failure", List.of())))) {
+            hints.clear();
+            var intention = intention();
+            resolveTo(edit, null);
+
+            invoke(intention);
+
+            assertHint(LanguageServerBundle.message("lsp.intention.code.action.empty", TITLE, serverName()));
+        }
+    }
+
+    public void testAnEditWhichFailsIsShownAndItsCommandIsNotExecuted() {
+        var intention = intention();
+        String existing = LSPIJUtils.toUriAsString(
+                myFixture.addFileToProject("existing.failure", "").getVirtualFile());
+        resolveTo(new WorkspaceEdit(List.of(Either.forRight(new RenameFile(uri(), existing)))),
+                new Command("Run", MockLanguageServer.SUPPORTED_COMMAND_ID));
+
+        invoke(intention);
+
+        PlatformTestUtil.waitWithEventsDispatching("a hint must be shown", () -> !hints.isEmpty(),
+                IN_MEMORY_TIMEOUT_SECONDS);
+        assertTrue(hints.toString(), hints.get(0).contains("was applied only in part"));
+        assertFalse(MockLanguageServer.INSTANCE.getWorkspaceService().getExecutedCommand().isDone());
+    }
+
+    public void testACommandOfADisabledLanguageServerNamesIt() {
         intention();
+        server.getServerWrapper().stopAndDisable();
+
+        assertCommandNamesTheLanguageServer(server);
+    }
+
+    public void testACommandOfALanguageServerWhichFailsToStartNamesIt() {
+        intention();
+
+        // As in the pause after a restart which failed
+        assertCommandNamesTheLanguageServer(new LanguageServerItem(server.getServer(), server.getServerWrapper()) {
+            @Override
+            public @NotNull CompletableFuture<LanguageServer> getInitializedServer() {
+                return CompletableFuture.failedFuture(new LanguageServerException("No such program"));
+            }
+        });
+    }
+
+    /** Asserts that the notification for a command of the given language server, which doesn't run, names it. */
+    private void assertCommandNamesTheLanguageServer(@NotNull LanguageServerItem server) {
         var notifications = new CopyOnWriteArrayList<Notification>();
         myFixture.getProject().getMessageBus().connect(getTestRootDisposable())
                 .subscribe(Notifications.TOPIC, new Notifications() {
@@ -128,7 +182,6 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
                 });
         String command = MockLanguageServer.SUPPORTED_COMMAND_ID;
         assertTrue(server.supportsCommand(new Command("Run", command)));
-        server.getServerWrapper().stopAndDisable();
 
         CommandExecutor.executeCommand(new LSPCommandContext(new Command("Run", command), myFixture.getFile(),
                 LSPCommandContext.ExecutedBy.CODE_ACTION, myFixture.getEditor(), server));
@@ -148,6 +201,19 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
                 IntentionActionKind.INTENTION_ONLY, "world<caret>", List.of(codeAction), TITLE));
         server = awaitLanguageServers(myFixture.getFile()).get(0);
         return intention;
+    }
+
+    private void resolveTo(@NotNull WorkspaceEdit edit, @Nullable Command command) {
+        MockLanguageServer.INSTANCE.getTextDocumentService().setResolveCodeActionProcessor(codeAction -> {
+            var resolved = new CodeAction(TITLE);
+            resolved.setEdit(edit);
+            resolved.setCommand(command);
+            return CompletableFuture.completedFuture(resolved);
+        });
+    }
+
+    private @NotNull String uri() {
+        return LSPIJUtils.toUriAsString(myFixture.getFile().getVirtualFile());
     }
 
     private void invoke(@NotNull IntentionAction intention) {

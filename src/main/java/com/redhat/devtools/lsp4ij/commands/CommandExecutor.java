@@ -176,10 +176,16 @@ public class CommandExecutor {
         }
         // Server can handle command
         CompletableFuture<Object> result = languageServerFuture
+                .exceptionally(error -> {
+                    // The language server can't start: told below, as for one which is disabled
+                    LOGGER.warn("Cannot execute the command '{}': its language server can't start",
+                            command.getCommand(), error);
+                    return null;
+                })
                 .thenComposeAsync(item -> {
                     LanguageServer server = item != null ? item.getServer() : null;
                     if (server == null && languageServer != null) {
-                        // The language server which gave the command doesn't run, and can't start
+                        // The language server which gave the command is disabled, or can't start
                         ServerMessageHandler.showMessage(languageServer.getServerDefinition().getDisplayName(),
                                 new MessageParams(MessageType.Error, LanguageServerBundle.message(
                                         "lsp.command.error.ls.stopped.content", command.getCommand())), project);
