@@ -170,7 +170,8 @@ public final class InstallerDescriptorInventory {
         }
         JsonObject obj = element.getAsJsonObject();
         for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
-            if ("download".equals(entry.getKey()) && entry.getValue().isJsonObject()) {
+            if (("download".equals(entry.getKey()) || "textMateBundle".equals(entry.getKey()))
+                    && entry.getValue().isJsonObject()) {
                 out.add(entry.getValue().getAsJsonObject());
             }
             collectDownloadTasks(entry.getValue(), out);

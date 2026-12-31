@@ -151,7 +151,7 @@ public class BundledInstallerSchemaTest extends BasePlatformTestCase {
                 "{\n  \"run\": {\n    <caret>\n  }\n}");
         assertContainsElements(completeKeys(),
                 "exec", "download", "checkRuntime", "initialize", "fileExists", "configureServer",
-                "replaceTemplateCommand", "setInput", "showMessage");
+                "replaceTemplateCommand", "setInput", "showMessage", "textMateBundle");
     }
 
     public void testTheSchemaHasEveryKeyWhichTheLoaderReads() throws Exception {
