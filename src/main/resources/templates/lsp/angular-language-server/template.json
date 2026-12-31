@@ -1,0 +1,33 @@
+{
+  "id": "angular-language-server",
+  "name": "Angular Language Server",
+  "language": "Angular",
+  "description": "The templates of Angular components, in HTML and TypeScript files",
+  "lastChanged": "0.31.3",
+  "promotable": false,
+  "programArgs": {
+    "windows": "ngserver.cmd --stdio --ngProbeLocations \"$USER_HOME$/.lsp4ij/lsp/angular-language-server\" --tsProbeLocations \"$USER_HOME$/.lsp4ij/lsp/angular-language-server\" --includeCompletionsWithSnippetText --includeAutomaticOptionalChainCompletions",
+    "default": "ngserver --stdio --ngProbeLocations \"$USER_HOME$/.lsp4ij/lsp/angular-language-server\" --tsProbeLocations \"$USER_HOME$/.lsp4ij/lsp/angular-language-server\" --includeCompletionsWithSnippetText --includeAutomaticOptionalChainCompletions"
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "HTML",
+        "patterns": [
+          "*.html"
+        ]
+      },
+      "languageId": "html"
+    },
+    {
+      "fileType": {
+        "name": "TypeScript",
+        "patterns": [
+          "*.ts"
+        ]
+      },
+      "languageId": "typescript"
+    }
+  ]
+}

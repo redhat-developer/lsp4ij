@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/angular-language-server/settings.schema.json",
+  "title": "LSP4IJ Angular settings JSON schema",
+  "description": "JSON schema for the settings which Angular Language Server 22.3.4 asks for.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "angular.documentSymbols.enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable Angular-specific document symbols in the Outline view and breadcrumbs. Shows control flow blocks (`@if`, `@for`, `@defer`), elements, variables, and structural directives."
+    },
+    "angular.documentSymbols.showImplicitForVariables": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show all implicit `@for` loop variables (`$index`, `$count`, `$first`, `$last`, `$even`, `$odd`) in document symbols. When disabled (default), only explicitly aliased variables like `let i = $index` are shown."
+    },
+    "angular.inlayHints.bindingHints.pipeOutputTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for pipe output types."
+    },
+    "angular.inlayHints.bindingHints.propertyBindingTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for property/input bindings."
+    },
+    "angular.inlayHints.bindingHints.requiredInputIndicator": {
+      "type": "string",
+      "enum": [
+        "none",
+        "asterisk",
+        "exclamation"
+      ],
+      "default": "none",
+      "description": "Visual indicator for required inputs. `'asterisk'` shows `*`, `'exclamation'` shows `!` after the type."
+    },
+    "angular.inlayHints.bindingHints.twoWayBindingSignalTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show signal type hints for two-way bindings."
+    },
+    "angular.inlayHints.controlFlowHints.deferTriggerTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for `@defer` `when` trigger expressions. The expression is evaluated by truthiness, so its type is not always `boolean`."
+    },
+    "angular.inlayHints.controlFlowHints.switchExpressionTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for `@switch` expression types."
+    },
+    "angular.inlayHints.eventHints.hostListenerArgumentTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for host listener handler arguments."
+    },
+    "angular.inlayHints.eventHints.parameterTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for event binding `$event` parameter."
+    },
+    "angular.inlayHints.functionTypes.arrowFunctionParameterTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for arrow function parameters in templates."
+    },
+    "angular.inlayHints.functionTypes.arrowFunctionReturnTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show return type hints for arrow functions in templates."
+    },
+    "angular.inlayHints.interaction.interactiveInlayHints": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enable interactive inlay hints that navigate to definitions when clicked. With this enabled, hint parts can be navigated."
+    },
+    "angular.inlayHints.parameterHints.nameHints": {
+      "type": "string",
+      "enum": [
+        "none",
+        "literals",
+        "all"
+      ],
+      "default": "all",
+      "description": "Show parameter name hints for function/method calls. `'literals'` shows hints only for literal arguments."
+    },
+    "angular.inlayHints.variableTypes.forLoopVariableTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for `@for` loop variables."
+    },
+    "angular.inlayHints.variableTypes.ifAliasTypes": {
+      "type": [
+        "boolean",
+        "string"
+      ],
+      "enum": [
+        true,
+        false,
+        "complex"
+      ],
+      "default": false,
+      "description": "Show type hints for `@if` alias variables. Set to `'complex'` to only show hints for complex expressions."
+    },
+    "angular.inlayHints.variableTypes.letDeclarationTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for `@let` declarations."
+    },
+    "angular.inlayHints.variableTypes.referenceVariableTypes": {
+      "type": "boolean",
+      "default": false,
+      "description": "Show type hints for template reference variables."
+    },
+    "angular.inlayHints.parameterHints.suppressWhenArgumentMatchesName": {
+      "type": "boolean",
+      "default": true,
+      "description": "Suppress parameter name hints when argument name matches parameter name. When enabled, suppresses hints where argument text already conveys the same name."
+    },
+    "angular.inlayHints.variableTypes.suppressWhenTypeMatchesName": {
+      "type": "boolean",
+      "default": false,
+      "description": "Suppress variable type hints when variable name matches type name (case-insensitive). When enabled, suppresses `/* : User */` for names like `user: User`."
+    }
+  }
+}

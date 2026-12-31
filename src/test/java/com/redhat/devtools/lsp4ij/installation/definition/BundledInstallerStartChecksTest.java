@@ -56,6 +56,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("vscode-js-debug", "Node.js"),
             Map.entry("vscode-css-language-server", "Node.js"),
             Map.entry("vscode-eslint-language-server", "Node.js"),
+            Map.entry("angular-language-server", "Node.js"),
             Map.entry("astro-ls", "Node.js"),
             Map.entry("candor-lsp", "Node.js"),
             Map.entry("eo-lsp-server", "Node.js"),

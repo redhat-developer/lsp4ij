@@ -48,6 +48,7 @@ it up. Most templates install their language server the first time it starts.
 | Template                                                                                       | For                                                        |
 |------------------------------------------------------------------------------------------------|------------------------------------------------------------|
 | [Ada Language Server](./user-defined-ls/ada-language-server.md)                                | Ada                                                        |
+| [Angular Language Server](./user-defined-ls/angular-language-server.md)                        | Angular templates, in HTML and TypeScript files            |
 | [Astro Language Server](./user-defined-ls/astro-ls.md)                                         | Astro                                                      |
 | [basedpyright](./user-defined-ls/basedpyright.md)                                              | Python, and the Python cells of Jupyter notebooks          |
 | [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)                        | C#                                                         |

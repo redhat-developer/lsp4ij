@@ -36,6 +36,7 @@ import com.redhat.devtools.lsp4ij.settings.contributors.ServerConfigurationContr
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerExperimentalContributor;
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerInitializationOptionsContributor;
 import org.eclipse.lsp4j.WorkspaceFolder;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -310,6 +311,11 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @Override
     public @NotNull LanguageClientImpl createLanguageClient(@NotNull Project project) {
         return new UserDefinedLanguageClient(this, project);
+    }
+
+    @Override
+    public @NotNull Class<? extends LanguageServer> getServerInterface() {
+        return UserDefinedLanguageServer.class;
     }
 
     @Override

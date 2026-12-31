@@ -1237,6 +1237,16 @@ references at that position, and shows them as `editor.action.showReferences` do
 The [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md) uses it for the reference count of its
 `Codelens`.
 
+#### angular.goToComponentWithTemplateFile
+
+[GoToAngularComponentAction.java](https://github.com/redhat-developer/lsp4ij/blob/main/src/main/java/com/redhat/devtools/lsp4ij/commands/editor/GoToAngularComponentAction.java) emulates the `angular.goToComponentWithTemplateFile` command of the Angular extension of Visual Studio Code.
+It has no arguments: LSP4IJ asks the language server for the components which use the HTML template of the editor, with
+its request `angular/getComponentsWithTemplateFile`, and opens the component, or shows them in a popup when there are
+several.
+
+The [Angular Language Server](./user-defined-ls/angular-language-server.md) uses it for the `Go to component` `Codelens`
+of an HTML template. The action works for user-defined language servers only, not for one which a plugin contributes.
+
 ### Execute a command
 
 If you need to `execute an LSP org.eclipse.lsp4j.Command` of your language server in e.g a `View` or a regular IntelliJ `AnAction`, you can use `CommandExecutor` like this:
