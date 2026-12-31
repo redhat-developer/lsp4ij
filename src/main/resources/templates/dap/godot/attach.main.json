@@ -1,0 +1,7 @@
+{
+  "type": "godot",
+  "name": "Run the main scene",
+  "request": "launch",
+  "project": "${workspaceFolder}",
+  "scene": "main"
+}

@@ -1,0 +1,7 @@
+{
+  "type": "godot",
+  "name": "Run the current scene of the Godot editor",
+  "request": "launch",
+  "project": "${workspaceFolder}",
+  "scene": "current"
+}

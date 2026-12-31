@@ -1,0 +1,29 @@
+{
+  "id": "godot",
+  "name": "Godot Language Server",
+  "language": "GDScript",
+  "type": "Godot",
+  "description": "The language server of the Godot editor for GDScript, which runs while the editor has the project open",
+  "lastChanged": "0.31.3",
+  "socket": {
+    "mode": "attach",
+    "host": "127.0.0.1",
+    "port": 6005
+  },
+  "transports": [
+    {
+      "mode": "attach"
+    }
+  ],
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "GDScript",
+        "patterns": [
+          "*.gd"
+        ]
+      },
+      "languageId": "gdscript"
+    }
+  ]
+}

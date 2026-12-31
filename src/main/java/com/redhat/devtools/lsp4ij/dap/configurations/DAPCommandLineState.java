@@ -93,6 +93,24 @@ public class DAPCommandLineState extends CommandLineState implements CommandLine
         return serverDescriptor.getDebugMode();
     }
 
+    /**
+     * Returns the request which starts the session, {@code launch} or {@code attach}: the one of the debug mode. An
+     * attach which connects to a Debug Adapter that runs sends {@code launch} when its DAP parameters have
+     * {@code "request": "launch"}, as for the Debug Adapter of the Godot editor, which runs already and starts the
+     * scene itself (#3021). As in VS Code, where {@code request} is what a debug configuration sends.
+     *
+     * @param dapParameters the DAP parameters of the session.
+     * @return the request which starts the session.
+     */
+    @ApiStatus.Internal
+    public @NotNull DebugMode getRequest(@NotNull Map<String, Object> dapParameters) {
+        DebugMode debugMode = getDebugMode();
+        return debugMode == DebugMode.ATTACH
+                && !serverDescriptor.isServerStartedForAttach()
+                && "launch".equals(dapParameters.get("request"))
+                ? DebugMode.LAUNCH : debugMode;
+    }
+
     public ServerTrace getServerTrace() {
         if (options instanceof ServerTraceConfigurable serverTraceConfigurable) {
             ServerTrace serverTrace = serverTraceConfigurable.getServerTrace();

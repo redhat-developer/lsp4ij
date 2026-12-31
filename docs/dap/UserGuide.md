@@ -105,7 +105,8 @@ were meant for the debug adapter it used before, are dropped when you apply the 
 A run configuration created from a file, with `Current File` in the run widget or `Debug` in the editor's context menu,
 uses the debug adapter whose [mappings](#mappings-tab) match the file, with its first launch configuration, as when you
 choose it in `Debug adapter`, but always in the `Launch` debug mode, even for a debug adapter which has attach
-configurations only. This is when no saved DAP run configuration matches the file: when one whose `File` is that file,
+configurations only, unless it has no command either, as the one of the [Godot editor](./user-defined-dap/godot.md): it
+is then in the `Attach` debug mode, with its first attach configuration (since LSP4IJ 0.31.3). This is when no saved DAP run configuration matches the file: when one whose `File` is that file,
 and whose mappings, or those of its debug adapter, match it, is saved, `Debug` uses a copy of it, with its debug
 adapter, its debug configuration and its debug mode, which can be `Attach`. `Debug` in the editor's context menu also
 reuses a saved one without a `File`, which debugs the file of the editor, but not one which stores another file.
@@ -454,6 +455,12 @@ configuration.
 In the `Attach` debug mode, the client sends the JSON of `DAP parameters (JSON)` as an `attach` request. By default, it
 starts no process: it connects to a DAP server which already runs, at the `Address` and the `Port` under `Attach`, as
 one that `dlv dap --listen` starts, or the debuggee of debugpy. Both are disabled for `Launch`.
+
+A DAP server which runs already can also start the program itself, as the one of the
+[Godot editor](./user-defined-dap/godot.md) starts a scene. For it, set `"request": "launch"` in the
+`DAP parameters (JSON)`: the client then connects as an attach does, sends them as a `launch` request, and `Stop` ends
+the program, as for a launch (since LSP4IJ 0.31.3). With `Start the debug adapter, and send it the attach request`, it
+always sends an `attach` request.
 
 The references of the debug adapter's own `Address` and `Port` are used for `Launch` too, when the debug adapter asks
 LSP4IJ to attach to another process which the program starts, as debugpy does for each Python process: they say where
@@ -1487,6 +1494,7 @@ LSP4IJ provides DAP templates that allow to initialize a given DAP server very q
 - [Erlang edb DAP server](./user-defined-dap/erlang-edb.md) which allows you to debug `Erlang` files.
 - [GDB](./user-defined-dap/gdb.md) which allows you to debug `Ada`, `C`, `C++` and `Fortran` files.
 - [Go Delve DAP server](./user-defined-dap/go-delve.md) which allows you to debug `Go` files.
+- [Godot debug adapter](./user-defined-dap/godot.md) which allows you to debug `GDScript` files.
 - [Julia DAP server](./user-defined-dap/julia.md) which allows you to debug `Julia` files.
 - [netcoredbg](./user-defined-dap/netcoredbg.md) which allows you to debug `C#`, `F#` and `Visual Basic` files.
 - [Perl DAP server](./user-defined-dap/perl-dap.md) which allows you to debug `Perl` files. 
