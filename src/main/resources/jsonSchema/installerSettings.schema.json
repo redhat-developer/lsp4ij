@@ -294,6 +294,10 @@
           "description": "The URL of the file, by OS and architecture. With github or maven, the URL to download when the latest release can't be found.",
           "$ref": "#/definitions/osValue"
         },
+        "sha256": {
+          "description": "The SHA-256 checksum of the file of url, in hexadecimal, by OS and architecture. A file with another checksum isn't installed. Since LSP4IJ 0.31.3; an earlier version ignores it, and installs the file unchecked.",
+          "$ref": "#/definitions/osValue"
+        },
         "github": {
           "description": "Downloads an asset of the latest release of a GitHub repository.",
           "type": "object",
@@ -340,6 +344,25 @@
             "groupId",
             "artifactId"
           ],
+          "additionalProperties": false
+        },
+        "nodejs": {
+          "description": "Downloads the newest release of Node.js for the OS and architecture from nodejs.org, and checks its checksum. Since LSP4IJ 0.31.3; an earlier version ignores it.",
+          "type": "object",
+          "properties": {
+            "version": {
+              "description": "The versions of Node.js to take the newest of: \">=22\", \">=22 <25\" or \"<25\". Without it, any version.",
+              "type": "string"
+            },
+            "release-type": {
+              "description": "\"lts\", the default, for the newest release with long-term support, or \"current\" for the newest release.",
+              "enum": [
+                "lts",
+                "current"
+              ],
+              "default": "lts"
+            }
+          },
           "additionalProperties": false
         },
         "output": {

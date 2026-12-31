@@ -741,6 +741,7 @@ Structure of a `download` task:
     "id": "...",
     "name": "...",
     "url": "...",
+    "sha256": "...",
     "output": {
       "dir": "...",
       "file": {
@@ -757,12 +758,14 @@ Structure of a `download` task:
 | Key      | Value                                                                                          | Default                                     |
 |----------|------------------------------------------------------------------------------------------------|---------------------------------------------|
 | `url`    | the URL of the file, one for all, or by OS and architecture, see [below](#unique-url)          | none                                        |
+| `sha256` | the checksum of the file of `url`, by OS and architecture, see [Checksum](#checksum)           | none: the file isn't checked                |
 | `github` | the latest release of a GitHub repository, see [GitHub asset download](#github-asset-download) | none                                        |
 | `maven`  | the latest version on Maven Central, see [Maven artifact download](#maven-artifact-download)   | none                                        |
+| `nodejs` | the newest release of Node.js, see [Node.js download](#nodejs-download)                        | none                                        |
 | `output` | where the server goes, see [Output customization](#output-customization)                       | a new folder `$USER_HOME$/.lsp4ij/<random>` |
 
 LSP4IJ takes the URL from `github` when it has an `owner`, a `repository` and an `asset`, or else from `maven` when it
-has a `groupId` and an `artifactId`. When they give no URL, as when GitHub can't be reached, LSP4IJ falls back to `url`,
+has a `groupId` and an `artifactId`, or else from `nodejs`. When they give no URL, as when GitHub can't be reached, LSP4IJ falls back to `url`,
 and the console says so. The notification of the installation is then a warning, which names the URL that was installed
 and says why the latest release wasn't found, as the rate limit of the GitHub API: the fixed version of `url` may be
 older than the latest release, which a reinstall later installs. Without a URL for the OS and the architecture, the
@@ -1061,6 +1064,66 @@ metadata has no release, the task falls back to `url`.
 
 - [Camel Language Server installer](../src/main/resources/templates/lsp/camel-lsp-server/installer.json)
 
+### Node.js download
+
+**Since LSP4IJ 0.31.3.** An earlier version ignores `nodejs`.
+
+`nodejs` downloads the newest release of Node.js for the OS and the architecture from [nodejs.org](https://nodejs.org),
+x64 or arm64, as the archive which needs no installation:
+
+```json
+{
+  "download": {
+    "name": "Download Node.js",
+    "nodejs": {
+      "version": ">=22"
+    },
+    "output": {
+      "dir": "$USER_HOME$/.lsp4ij/my-server/nodejs",
+      "stripRootFolder": true
+    }
+  }
+}
+```
+
+**Fields:**
+
+- `version` (optional): the versions to take the newest of, in the form of the
+  [`version` of a `checkRuntime`](#supported-versions-of-the-runtime). Without it, any version.
+- `release-type` (optional): `lts`, the default, for the newest release with long-term support, or `current` for the
+  newest release.
+
+LSP4IJ reads the releases in https://nodejs.org/dist/index.json, and the checksum of the archive in the
+`SHASUMS256.txt` of the release. An archive without a checksum isn't downloaded, and one with another checksum isn't
+installed, see [Checksum](#checksum). When nodejs.org gives no release, the task falls back to `url`.
+
+### Checksum
+
+**Since LSP4IJ 0.31.3.** An earlier version ignores `sha256`, and installs the file unchecked.
+
+`sha256` is the SHA-256 checksum of the file of `url`, in hexadecimal:
+
+```json
+{
+  "download": {
+    "name": "Download my server",
+    "url": {
+      "windows": "https://example.com/my-server-1.0-windows.zip",
+      "default": "https://example.com/my-server-1.0.tar.gz"
+    },
+    "sha256": {
+      "windows": "41319cc1ed09ff2ec785fcc23343867d03e9479c5ebed3546a7fa50fb220729a",
+      "default": "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
+    }
+  }
+}
+```
+
+LSP4IJ checks the file after the download, and before it extracts or replaces anything. With another checksum, or when
+`sha256` has none for the OS and the architecture, the task fails, and the server which is installed stays as it is.
+`sha256` is for the file of `url` only: a file which `github` or `maven` finds isn't checked, and `nodejs` brings its
+own checksum.
+
 #### Output customization
 
 You can customize the output directory and executable name, as the
@@ -1215,6 +1278,8 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
 | 0.31.0 | `${file}` in the `launch` command of a debug adapter's `template.json`, see [LSP4IJ placeholders](./dap/UserGuide.md#lsp4ij-placeholders)   | starts the debug adapter with `${file}` as it is, so a template whose command takes it needs `"minLsp4ijVersion": "0.31.0"`, as Ruby Debug's |
 | 0.31.1 | the default [`${serverDist}`](#properties), the folder of the `id` of an installer which doesn't declare `serverDist` | doesn't replace `${serverDist}`: a `fileExists` doesn't find the server, a `download` or the `workingDir` of an `exec` creates a folder named `${serverDist}` in the directory of the IDE, or fails, as in `/` for an IDE started from the Dock, and a `configureServer` gives the server a command with `${serverDist}` in it. So an installer which uses it without declaring it needs `"minLsp4ijVersion": "0.31.1"`, as the bundled installers have: 0.30.3 and later refuse it, and say why, but 0.30.2 and earlier don't know `minLsp4ijVersion`, and can't install its server |
+| 0.31.3 | [`sha256`](#checksum) of a `download` | ignores it: it installs the file unchecked |
+| 0.31.3 | [`nodejs`](#nodejs-download) of a `download` | ignores it: it downloads the `url`, and fails without one |
 | 0.31.3 | the [`version`](#supported-versions-of-the-runtime) of a `checkRuntime` | ignores it: it has no list of the runtimes |
 
 ### What an earlier version does with what it doesn't know

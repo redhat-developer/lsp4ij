@@ -562,7 +562,8 @@ public class GitHubDownloadTaskTest {
             assertTrue(lines.get(2).startsWith("INFO Installer 'test' downloaded " + server.url() + ASSET_PATH
                     + " (6 bytes) in "), lines.get(2));
             assertTrue(lines.get(2).contains(
-                    "; its URL comes from its 'url', since its 'github' or 'maven' gave none ("), lines.get(2));
+                    "; its URL comes from its 'url', since its 'github', 'maven' or 'nodejs' gave none ("),
+                    lines.get(2));
         }
     }
 
