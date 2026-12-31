@@ -219,8 +219,12 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
                                                              @NotNull Consumer<String> runtimePath) {
         // Once the runtime runs, an installation which failed without it, as npm install, runs again before the start
         Runnable installAndStartAgain = startAgain == null ? null : () -> {
-            checkAgainIfRunFailed();
-            startAgain.run();
+            if (hasRunFailed()) {
+                // A restart alone doesn't install the server
+                installAgain(project);
+            } else {
+                startAgain.run();
+            }
         };
         return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
                 environment, installAndStartAgain, runtimePath, this::getConsoleProviders);
@@ -251,13 +255,15 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
         // A successful run keeps the releases that it downloaded, for the check of a newer release (#2835)
         context.setInstalledServerKey(getInstalledServerKey());
         // Once the runtime which it needs is downloaded, from the notification of its failure (#3017)
-        context.setStartAgain(this::installAgain);
+        context.setStartAgain(() -> installAgain(context.getProject()));
         return context;
     }
 
-    private void installAgain() {
+    /**
+     * Installs the language server, and starts it in the given project, on the request of the user.
+     */
+    private void installAgain(@Nullable Project project) {
         var serverDefinition = getServerDefinition();
-        var project = getProject();
         if (serverDefinition != null && project != null && !project.isDisposed()) {
             LanguageServerManager.getInstance(project).install(serverDefinition, new ServerInstallationContext()
                     .setForceInstall(true)

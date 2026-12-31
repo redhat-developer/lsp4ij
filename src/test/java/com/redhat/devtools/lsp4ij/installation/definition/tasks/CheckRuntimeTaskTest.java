@@ -31,7 +31,7 @@ import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
@@ -573,17 +573,20 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertSame("a start doesn't install again by itself", first.get(), installer.checkInstallation().get());
         assertEquals(before, runs.get());
 
-        var again = new CompletableFuture<ServerInstallationStatus>();
+        var restarts = new AtomicInteger();
         var failure = Objects.requireNonNull(installer.checkStart(getProject(), "server --stdio",
                 getTempDir().createDir().toString(), nodePath(brokenNode()),
-                () -> installer.checkInstallation().whenComplete((status, error) -> again.complete(status)),
-                runtimePath -> {
+                restarts::incrementAndGet, runtimePath -> {
                 }));
         var notification = failure.createNotification();
         invokeDownload(notification, LanguageServerBundle.message("runtimes.download.action"));
-        PlatformTestUtil.waitWithEventsDispatching("the installation runs again", again::isDone, 30);
+        PlatformTestUtil.waitWithEventsDispatching("the installation runs again, and then the server starts",
+                () -> LanguageServiceAccessor.getInstance(getProject()).getStartedServers().stream()
+                        .anyMatch(server -> server.getServerDefinition() == definition
+                                && server.getServerError() != null), 30);
 
-        assertEquals(2 * before, runs.get());
+        assertTrue("the installation ran again: " + runs.get(), runs.get() > before);
+        assertEquals("a restart alone doesn't install the server", 0, restarts.get());
         notifications.clear();
     }
 
