@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.TextMateBundleTa
 import com.redhat.devtools.lsp4ij.installation.download.DownloadUtils;
 import com.redhat.devtools.lsp4ij.textmate.InstalledTextMateBundles.Bundle;
 import com.redhat.devtools.lsp4ij.textmate.InstalledTextMateBundles.InstalledBundle;
+import com.sun.net.httpserver.HttpServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.plugins.textmate.TextMateFileType;
@@ -40,6 +41,7 @@ import org.jetbrains.plugins.textmate.configuration.TextMateUserBundlesSettings;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -293,7 +295,22 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
 
     public void testTheUrlCanHaveAQuery() throws Exception {
         var bundle = bundle("", "source.lsptm");
-        assertTrue(install(new Bundle("lsptm", bundle.url() + "?a=b/c", bundle.sha256(), bundle.files())));
+        byte[] archive = Files.readAllBytes(Path.of(URI.create(bundle.url())));
+        // A file: URL with a query can't be opened on Windows
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, archive.length);
+                exchange.getResponseBody().write(archive);
+            }
+        });
+        server.start();
+        try {
+            assertTrue(install(new Bundle("lsptm", "http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/a.vsix?a=b/c", bundle.sha256(), bundle.files())));
+        } finally {
+            server.stop(0);
+        }
     }
 
     private void awaitNotification() {

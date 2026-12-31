@@ -112,8 +112,8 @@ public class ChooseServerTemplatePopupUI<T extends ServerTemplate> extends Choos
     private static final String ON_SUCCESS_JSON_PROPERTY = "onSuccess";
     private static final String ON_FAIL_JSON_PROPERTY = "onFail";
     // The tasks of LSP4IJ which don't install the server: they check what it needs, set its command or an input,
-    // start it, tell the user something, or install the colors of its files. The tasks which follow them may install it,
-    // as may a task of another plugin
+    // start it, tell the user something, or install the colors of its files. The tasks which follow them may install
+    // it, as may a task of another plugin
     private static final Set<String> NOT_INSTALLING_TASKS = Set.of(CONFIGURE_SERVER_JSON_PROPERTY, "showMessage",
             "checkRuntime", "fileExists", "setInput", "replaceTemplateCommand", "initialize", "textMateBundle");
 
