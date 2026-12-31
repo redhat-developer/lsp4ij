@@ -301,7 +301,8 @@ public class DAPAdapterProcessHandlerTest extends HeavyPlatformTestCase {
             handler.destroyProcess();
             Assertions.assertTrue(handler.waitFor(10000));
             Assertions.assertEquals(0, handler.getExitCode());
-            Assertions.assertTrue(output.toString().contains("CancellationException"));
+            Assertions.assertTrue(output.toString().contains(
+                    "DAP shutdown did not complete successfully: The request was cancelled"), output.toString());
             Assertions.assertFalse(output.toString().contains("exited normally"));
         } finally {
             reap(handler);

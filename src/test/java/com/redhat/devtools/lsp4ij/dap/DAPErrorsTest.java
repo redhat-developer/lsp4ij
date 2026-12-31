@@ -20,6 +20,7 @@ import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
@@ -124,6 +125,13 @@ class DAPErrorsTest {
     void bodyWithoutAnError_hasNoFormattedError() {
         assertNull(DAPErrors.getFormattedError(Map.of("result", "x")));
         assertNull(DAPErrors.getFormattedError(null));
+    }
+
+    @Test
+    void cancellation_saysSo_asItsMessageCanBeTheNameOfAMethodOfTheFuture() {
+        assertEquals("The request was cancelled", DAPErrors.getMessage(new CancellationException()));
+        // As CompletableFuture.get() of Java 25 throws it
+        assertEquals("The request was cancelled", DAPErrors.getMessage(new CancellationException("get")));
     }
 
     @Test

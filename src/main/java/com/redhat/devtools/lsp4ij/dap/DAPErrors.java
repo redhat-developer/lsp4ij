@@ -22,6 +22,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.net.UnknownHostException;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -69,6 +70,10 @@ public final class DAPErrors {
         if (cause instanceof UnknownHostException) {
             // Its message can be the name of the host only
             return DAPBundle.message("dap.connection.unknownHost");
+        }
+        if (cause instanceof CancellationException) {
+            // It has no message, or since Java 23 the name of the method of the future which threw it, as "get"
+            return DAPBundle.message("dap.request.cancelled");
         }
         String message = cause.getMessage();
         return StringUtils.isNotBlank(message) ? message.stripTrailing() : cause.getClass().getName();
