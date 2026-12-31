@@ -51,6 +51,7 @@ it up. Most templates install their language server the first time it starts.
 | [Angular Language Server](./user-defined-ls/angular-language-server.md)                        | Angular templates, in HTML and TypeScript files            |
 | [Astro Language Server](./user-defined-ls/astro-ls.md)                                         | Astro                                                      |
 | [basedpyright](./user-defined-ls/basedpyright.md)                                              | Python, and the Python cells of Jupyter notebooks          |
+| [Biome](./user-defined-ls/biome.md)                                                            | JavaScript, TypeScript, JSON, CSS, HTML and more           |
 | [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)                        | C#                                                         |
 | [C# Language Server (Roslyn)](./user-defined-ls/roslyn-language-server.md)                     | C#                                                         |
 | [CSS Language Server](./user-defined-ls/vscode-css-language-server.md)                         | CSS, SCSS and Less                                         |
