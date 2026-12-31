@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "LSP4IJ/angular-language-server/settings.schema.json",
   "title": "LSP4IJ Angular settings JSON schema",
-  "description": "JSON schema for the settings which Angular Language Server 22.1.0 asks for.",
+  "description": "JSON schema for the settings which Angular Language Server 22.3.4 asks for.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

@@ -184,10 +184,6 @@ public final class MockLanguageServer implements LanguageServer {
 	}
 
 	/**
-	 * Receives the answer to a {@code tsserver/request} which a test sent as the language server of Vue: the id of the
-	 * request and the answer.
-	 */
-	/**
 	 * Sets the components which the server answers to the request of the Angular Language Server.
 	 */
 	public void setAngularComponents(CompletableFuture<List<Location>> angularComponents) {
@@ -207,6 +203,10 @@ public final class MockLanguageServer implements LanguageServer {
 		return angularComponents;
 	}
 
+	/**
+	 * Receives the answer to a {@code tsserver/request} which a test sent as the language server of Vue: the id of the
+	 * request and the answer.
+	 */
 	@JsonNotification("tsserver/response")
 	public void tsserverResponse(JsonElement params) {
 		tsserverResponses.add(params.getAsJsonArray());

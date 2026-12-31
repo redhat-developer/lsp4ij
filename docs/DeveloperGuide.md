@@ -1245,7 +1245,7 @@ its request `angular/getComponentsWithTemplateFile`, and opens the component, or
 several.
 
 The [Angular Language Server](./user-defined-ls/angular-language-server.md) uses it for the `Go to component` `Codelens`
-of an HTML template.
+of an HTML template. The action works for user-defined language servers only, not for one which a plugin contributes.
 
 ### Execute a command
 

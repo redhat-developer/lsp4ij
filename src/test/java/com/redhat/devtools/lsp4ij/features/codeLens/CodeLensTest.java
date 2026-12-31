@@ -15,6 +15,8 @@ import com.intellij.codeInsight.codeVision.CodeVisionEntry;
 import com.intellij.codeInsight.codeVision.CodeVisionState;
 import com.intellij.codeInsight.codeVision.ui.model.ClickableTextCodeVisionEntry;
 import com.intellij.codeInsight.codeVision.ui.model.TextCodeVisionEntry;
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
@@ -260,6 +262,14 @@ public class CodeLensTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testACodeLensWhichCannotBeResolvedLeavesTheOthers() {
+        var notifications = new CopyOnWriteArrayList<Notification>();
+        myFixture.getProject().getMessageBus().connect(getTestRootDisposable())
+                .subscribe(Notifications.TOPIC, new Notifications() {
+            @Override
+            public void notify(@NotNull Notification notification) {
+                notifications.add(notification);
+            }
+        });
         MockLanguageServer.INSTANCE.setTextDocumentService(answering(
                 () -> List.of(unresolved(0, "failing"), unresolved(1, "null"), unresolved(2, "good")),
                 codeLens -> switch (String.valueOf(codeLens.getCommand().getTitle())) {
@@ -271,6 +281,8 @@ public class CodeLensTest extends LSPCodeInsightFixtureTestCase {
         showLines(0, 20);
 
         assertEquals(List.of("resolved good"), texts(compute()));
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEmpty("the user didn't ask for the code lens", notifications);
     }
 
     public void testALanguageServerWhichResolvesNoneIsNotAskedTo() {

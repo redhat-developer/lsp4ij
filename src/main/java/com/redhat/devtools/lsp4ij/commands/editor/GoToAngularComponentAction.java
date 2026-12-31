@@ -29,6 +29,7 @@ import com.redhat.devtools.lsp4ij.usages.LSPUsagesManager;
 import com.redhat.devtools.lsp4ij.usages.LocationData;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -37,6 +38,7 @@ import org.slf4j.LoggerFactory;
 
 import java.awt.event.MouseEvent;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Emulates the {@code angular.goToComponentWithTemplateFile} command of the Angular extension of Visual Studio Code,
@@ -54,14 +56,14 @@ public class GoToAngularComponentAction extends LSPCommandAction {
         Project project = e.getProject();
         VirtualFile file = e.getData(CommonDataKeys.VIRTUAL_FILE);
         LanguageServerItem languageServer = getLanguageServer(e);
-        if (project == null || file == null || languageServer == null
-                || !(languageServer.getServer() instanceof UserDefinedLanguageServer server)) {
+        if (project == null || file == null || languageServer == null) {
             return;
         }
         String uri = FileUriSupport.toString(file, languageServer.getClientFeatures());
         DataContext dataContext = e.getDataContext();
         MouseEvent event = e.getInputEvent() instanceof MouseEvent mouseEvent ? mouseEvent : null;
-        server.getAngularComponentsWithTemplateFile(new AngularTemplateParams(new TextDocumentIdentifier(uri)))
+        languageServer.getInitializedServer()
+                .thenCompose(server -> getComponents(server, uri))
                 .thenAccept(answer -> {
                     List<LocationData> components = toLocationData(answer, languageServer);
                     ApplicationManager.getApplication().invokeLater(() ->
@@ -74,6 +76,17 @@ public class GoToAngularComponentAction extends LSPCommandAction {
                     LOGGER.warn("Error while getting the components of the Angular template {}", uri, error);
                     return null;
                 });
+    }
+
+    private static @NotNull CompletableFuture<@Nullable List<Location>> getComponents(@Nullable LanguageServer server,
+                                                                                      @NotNull String uri) {
+        if (server instanceof UserDefinedLanguageServer userDefined) {
+            return userDefined.getAngularComponentsWithTemplateFile(
+                    new AngularTemplateParams(new TextDocumentIdentifier(uri)));
+        }
+        // As the one of a plugin, whose server interface doesn't declare the request
+        return CompletableFuture.failedFuture(
+                new IllegalStateException("Only a user-defined language server gives the components of a template"));
     }
 
     private static @NotNull List<LocationData> toLocationData(@Nullable List<Location> locations,

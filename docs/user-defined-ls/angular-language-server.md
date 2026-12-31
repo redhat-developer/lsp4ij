@@ -29,6 +29,8 @@ project without Angular it does nothing.
 The latest version of the language server supports projects with older versions of Angular too, as the extension for
 Visual Studio Code does.
 
+With `"strictTemplates": false` in the `tsconfig.json`, the server doesn't rename.
+
 It covers the templates only. For the TypeScript code of the components, add the
 [TypeScript Language Server](./typescript-language-server.md) next to it, unless your IDE supports TypeScript itself.
 
@@ -41,8 +43,8 @@ It covers the templates only. For the TypeScript code of the components, add the
 
 ## Go to the component of a template
 
-`Go to component` above an HTML template opens the component which uses it. When several components use it, a popup
-shows them.
+`Go to component` above an HTML template opens the component which uses it. When several components use it, the text is
+`Used as templateUrl in 2 components`, and a popup shows them.
 
 ## Configure the language server
 

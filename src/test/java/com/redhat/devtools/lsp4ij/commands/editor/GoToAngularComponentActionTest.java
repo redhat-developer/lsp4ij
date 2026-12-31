@@ -19,12 +19,15 @@ import com.redhat.devtools.lsp4ij.commands.CommandExecutor;
 import com.redhat.devtools.lsp4ij.commands.LSPCommandContext;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServer;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -74,6 +77,14 @@ public class GoToAngularComponentActionTest extends LSPCodeInsightFixtureTestCas
         assertTheTemplateIsAskedFor(template);
         assertEquals(List.of(template.getVirtualFile()),
                 List.of(FileEditorManager.getInstance(myFixture.getProject()).getSelectedFiles()));
+    }
+
+    public void testALanguageServerOfTheTemplateDeclaresTheRequest() {
+        // The mock declares it itself; LSP4J drops the answer to a request which the interface doesn't declare
+        var definition = new UserDefinedLanguageServerDefinition("angular", "angular-language-server", "Angular", null,
+                null, "ngserver", null, Map.of(), false, null, false, null, null, null, null, null, null);
+
+        assertEquals(UserDefinedLanguageServer.class, definition.getServerInterface());
     }
 
     private void goToComponent(PsiFile template) throws Exception {
