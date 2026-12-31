@@ -70,7 +70,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimesConfigurable.class);
 
     @NonNls
-    private static final String ID = "LanguageServers.Runtimes";
+    static final String ID = "LanguageServers.Runtimes";
 
     // Those of the columns before the path, in their order, which their texts need
     private static final int[] COLUMN_WIDTHS = {80, 78, 88, 104};
@@ -254,7 +254,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                 : LanguageServerBundle.message("runtimes.path.shim", runtime.path(), runtime.shimOf());
     }
 
-    private static @NotNull String getStateText(@NotNull RuntimeLookup.State state) {
+    static @NotNull String getStateText(@NotNull RuntimeLookup.State state) {
         return LanguageServerBundle.message(switch (state) {
             case FOUND -> "runtimes.state.found";
             case MISSING -> "runtimes.state.missing";
@@ -265,7 +265,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
         });
     }
 
-    private static @NotNull Icon getStateIcon(@NotNull RuntimeLookup.State state) {
+    static @NotNull Icon getStateIcon(@NotNull RuntimeLookup.State state) {
         return switch (state) {
             case FOUND -> AllIcons.General.InspectionsOK;
             case MISSING, DOES_NOT_RUN -> AllIcons.General.Error;
@@ -278,8 +278,8 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
      * Returns the tooltip of a cell: its text, which can be cut, and why the runtime can't be used, in HTML.
      */
     @VisibleForTesting
-    static @Nullable String getTooltip(@NotNull String text, @NotNull RuntimeRow row) {
-        String lines = Stream.of(text, Objects.requireNonNullElse(row.runtime().problem(), ""))
+    static @Nullable String getTooltip(@NotNull String text, @NotNull RuntimeLookup runtime) {
+        String lines = Stream.of(text, Objects.requireNonNullElse(runtime.problem(), ""))
                 .filter(line -> !line.isBlank())
                 .map(line -> escapeXmlEntities(line).replace("\n", "<br>"))
                 .collect(Collectors.joining("<br>"));
@@ -317,7 +317,7 @@ public class RuntimesConfigurable implements SearchableConfigurable, Configurabl
                                                      boolean hasFocus, int rowIndex, int column) {
                     setIcon(icon.apply(row));
                     append(valueOf(row), SimpleTextAttributes.REGULAR_ATTRIBUTES);
-                    setToolTipText(getTooltip(valueOf(row), row));
+                    setToolTipText(getTooltip(valueOf(row), row.runtime()));
                 }
             };
         }

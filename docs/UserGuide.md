@@ -277,6 +277,9 @@ A runtime has several rows when your servers find different programs, or need di
 
 The tooltip of a row says why a runtime can't be used.
 
+The page of a language server shows its runtime too, below its check boxes, as `Node.js 22.11.0` or `Ruby 2.6.10 (Too
+old)`. A click on it opens this list.
+
 LSP4IJ runs each runtime to ask its version, in the background, as the server gets it: in the directory where the server
 starts, with its environment variables and its `PATH`. A debug adapter is looked up in the directory of the project; a
 run configuration can give it another one. `Refresh` looks everything up again, as after an installation. A new `PATH`

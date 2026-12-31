@@ -57,6 +57,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
+import com.redhat.devtools.lsp4ij.settings.runtimes.RuntimeLinks;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
@@ -74,6 +75,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.swing.*;
+import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -115,6 +117,8 @@ public class LanguageServerView implements Disposable {
     private ServerMappingsPanel mappingPanel;
     // Compare with template, for a user-defined language server created from a template (#2604), or null
     private @Nullable ActionLink compareWithTemplateLink;
+    // The runtimes which the language server needs (#3011)
+    private final RuntimeLinks runtimeLinks;
     private final Set<JComponent> validatedComponents = new LinkedHashSet<>();
     private boolean suppressValidation;
     private boolean disposed;
@@ -155,6 +159,8 @@ public class LanguageServerView implements Disposable {
         this.store = UserDefinedLanguageServerStore.of(languageServerDefinition);
         this.languageServerNameProvider = languageServerNameProvider;
         this.project = project;
+        JPanel wrapper = JBUI.Panels.simplePanel();
+        this.runtimeLinks = new RuntimeLinks(languageServerDefinition, project, wrapper);
         boolean isLaunchConfiguration = languageServerDefinition instanceof UserDefinedLanguageServerDefinition;
         JComponent descriptionPanel = DescriptionPanel.create(languageServerDefinition.getDescription());
         JPanel settingsPanel = createSettings(descriptionPanel, isLaunchConfiguration);
@@ -162,7 +168,7 @@ public class LanguageServerView implements Disposable {
             settingsPanel = JBUI.Panels.simplePanel(settingsPanel)
                     .addToTop(createHeader(languageServerDefinition.getDisplayName()));
         }
-        JPanel wrapper = JBUI.Panels.simplePanel(settingsPanel);
+        wrapper.add(settingsPanel, BorderLayout.CENTER);
         wrapper.setBorder(JBUI.Borders.emptyLeft(10));
         this.myMainPanel = wrapper;
     }
@@ -386,6 +392,7 @@ public class LanguageServerView implements Disposable {
             suppressValidation = false;
         }
         updateValidation();
+        runtimeLinks.refreshIfChanged();
     }
 
     /**
@@ -461,6 +468,7 @@ public class LanguageServerView implements Disposable {
      */
     @ApiStatus.Internal
     public void syncInstallerUpdates() {
+        runtimeLinks.refreshIfChanged();
         syncFolderChanges();
         syncInstallerValues();
         updateLocalValuesHint();
@@ -950,6 +958,7 @@ public class LanguageServerView implements Disposable {
         } finally {
             applying = false;
         }
+        runtimeLinks.refreshIfChanged();
     }
 
     /**
@@ -1484,6 +1493,7 @@ public class LanguageServerView implements Disposable {
             builder.addComponent(storedInRow.getComponent());
         }
         builder.addComponent(createEnablementPanel());
+        builder.addComponent(runtimeLinks.getComponent());
         this.languageServerPanel = new LanguageServerPanel(builder,
                 description,
                 uiConfiguration,
@@ -1927,6 +1937,7 @@ public class LanguageServerView implements Disposable {
     @Override
     public void dispose() {
         disposed = true;
+        runtimeLinks.dispose();
         languageServerPanel.dispose();
     }
 

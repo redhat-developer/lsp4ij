@@ -19,6 +19,8 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.testFramework.HeavyPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
+import com.intellij.ui.ComponentUtil;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
@@ -30,10 +32,14 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup.St
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JComponent;
+import javax.swing.JPanel;
 import java.awt.Component;
+import java.awt.event.HierarchyEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,6 +50,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import static com.intellij.openapi.util.text.StringUtil.escapeXmlEntities;
 
 /**
  * The page Runtimes lists the runtimes which the language servers and debug adapters of the project need, as each of
@@ -132,7 +140,7 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         assertEquals(program, row.runtime().path());
         assertEquals("exited with 3: broken", row.runtime().problem());
         assertEquals("<html>a &lt;b&gt;<br>exited with 3: broken</html>",
-                RuntimesConfigurable.getTooltip("a <b>", row));
+                RuntimesConfigurable.getTooltip("a <b>", row.runtime()));
     }
 
     public void testARuntimeWhichDoesNotSayItsVersionIsNotComparedWithARange() throws IOException {
@@ -389,6 +397,135 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         assertSize(2, rows());
 
         assertSize(1, Files.readAllLines(bin.resolve("runs")));
+    }
+
+    public void testTheDetailsOfALanguageServerShowItsRuntimes() throws IOException {
+        Path bin = getTempDir().createDir();
+        Path program = printing(bin, "v22.11.0");
+
+        var link = assertOneElement(links(languageServer("My server", bin, null, installer(null, ""))));
+        assertEquals(RUNTIME + " 22.11.0", link.getText());
+        assertTrue(link.getToolTipText(), link.getToolTipText().contains(escapeXmlEntities(program.toString())));
+
+        var tooOld = assertOneElement(links(languageServer("Too old", bin, null, installer(">=24", ""))));
+        assertEquals(RUNTIME + " 22.11.0 (Too old)", tooOld.getText());
+
+        var missing = assertOneElement(links(languageServer("Missing", getTempDir().createDir(), null,
+                installer(null, ""))));
+        assertEquals(RUNTIME + " (Missing)", missing.getText());
+    }
+
+    public void testTheDetailsOfALanguageServerHideTheRowWithoutAKnownRuntime() throws IOException {
+        assertEmpty(links(languageServer("My server", getTempDir().createDir(), null, "")));
+    }
+
+    public void testTheDetailsOfALanguageServerLookUpOnlyWhileTheyShowAndOnceItChanges() throws IOException {
+        Path bin = getTempDir().createDir();
+        Path otherBin = getTempDir().createDir();
+        printing(otherBin, "v22.11.0");
+        var definition = languageServer("My server", bin, null, installer(null, ""));
+        var page = new JPanel();
+        var links = new RuntimeLinks(definition, getProject(), page);
+        try {
+            links.refreshIfChanged();
+            assertFalse("not before the page shows", links.isLookingUp());
+
+            setShows(page, true);
+            assertEquals(RUNTIME + " (Missing)", assertOneElement(waitForLinks(links)).getText());
+            links.refreshIfChanged();
+            assertFalse("not without a change", links.isLookingUp());
+
+            definition.setUserEnvironmentVariables(path(otherBin));
+            links.refreshIfChanged();
+            assertEquals(RUNTIME + " 22.11.0", assertOneElement(waitForLinks(links)).getText());
+
+            setShows(page, false);
+            definition.setUserEnvironmentVariables(path(bin));
+            links.refreshIfChanged();
+            assertFalse("not while the page is hidden", links.isLookingUp());
+            setShows(page, true);
+            assertEquals(RUNTIME + " (Missing)", assertOneElement(waitForLinks(links)).getText());
+        } finally {
+            links.dispose();
+        }
+        setShows(page, true);
+        assertFalse("not once the page is closed", links.isLookingUp());
+    }
+
+    public void testTheDetailsOfALanguageServerStopTheLookupWhenTheyClose() throws IOException {
+        Path bin = getTempDir().createDir();
+        waitingForGo(bin);
+        var page = new JPanel();
+        var links = new RuntimeLinks(languageServer("My server", bin, null, installer(null, "")), getProject(), page);
+        setShows(page, true);
+        waitForFile(bin.resolve("runs"));
+
+        links.dispose();
+
+        PlatformTestUtil.waitWithEventsDispatching("the lookup ends", () -> links.getLookupTask().isDone(),
+                BOUND_SECONDS);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertFalse(links.getComponent().isVisible());
+    }
+
+    public void testThePageOfALanguageServerHasTheRowAndFollowsItsChanges() throws IOException {
+        Path bin = getTempDir().createDir();
+        Path otherBin = getTempDir().createDir();
+        printing(otherBin, "v22.11.0");
+        var definition = languageServer("My server", bin, null, installer(null, ""));
+        add(definition);
+        var view = new LanguageServerView(definition, null, false, getProject());
+        try {
+            view.reset();
+            setShows(view.getComponent(), true);
+            waitForText(view, RUNTIME + " (Missing)");
+
+            definition.setUserEnvironmentVariables(path(otherBin));
+            view.syncInstallerUpdates();
+
+            waitForText(view, RUNTIME + " 22.11.0");
+        } finally {
+            Disposer.dispose(view);
+        }
+    }
+
+    private static void waitForText(@NotNull LanguageServerView view, @NotNull String text) {
+        PlatformTestUtil.waitWithEventsDispatching("the page shows " + text,
+                () -> UIUtil.findComponentsOfType(view.getComponent(), ActionLink.class).stream()
+                        .anyMatch(link -> text.equals(link.getText())), BOUND_SECONDS);
+    }
+
+    /**
+     * Shows the given page, or hides it, without a window, which a headless test doesn't have.
+     */
+    private static void setShows(@NotNull JComponent page, boolean shows) {
+        ComponentUtil.forceMarkAsShowing(page, shows);
+        page.dispatchEvent(new HierarchyEvent(page, HierarchyEvent.HIERARCHY_CHANGED, page, null,
+                HierarchyEvent.SHOWING_CHANGED));
+    }
+
+    private @NotNull List<ActionLink> links(@NotNull UserDefinedLanguageServerDefinition definition) {
+        var page = new JPanel();
+        var links = new RuntimeLinks(definition, getProject(), page);
+        try {
+            setShows(page, true);
+            return waitForLinks(links);
+        } finally {
+            links.dispose();
+        }
+    }
+
+    /**
+     * Waits for the lookup, and returns the links which show then, none if their row is hidden.
+     */
+    private static @NotNull List<ActionLink> waitForLinks(@NotNull RuntimeLinks links) {
+        assertTrue(links.isLookingUp());
+        PlatformTestUtil.waitWithEventsDispatching("the runtimes are looked up", () -> !links.isLookingUp(),
+                BOUND_SECONDS);
+        var shown = UIUtil.findComponentsOfType(links.getComponent(), ActionLink.class);
+        assertEquals(!shown.isEmpty(), links.getComponent().isVisible());
+        assertEquals(0, links.getComponent().getMinimumSize().width);
+        return shown;
     }
 
     public void testThePageIsBelowTheOneOfTheLanguageServers() {
