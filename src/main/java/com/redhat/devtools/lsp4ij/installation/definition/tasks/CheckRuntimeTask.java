@@ -39,11 +39,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -75,6 +78,12 @@ public class CheckRuntimeTask extends InstallerTask {
     static final int DEFAULT_TIMEOUT_MILLIS = 30_000;
 
     /**
+     * How long the command may run for the list of the runtimes, in milliseconds, whatever the task says, so that a
+     * runtime which hangs doesn't hold up the others for long.
+     */
+    private static final int LOOKUP_TIMEOUT_MILLIS = 10_000;
+
+    /**
      * The property of the program of the runtime, {@code ${runtime.program}}, which a task with a {@code program} has:
      * the program of the server's command when it is the runtime's, and otherwise the name of the runtime's program.
      */
@@ -99,6 +108,7 @@ public class CheckRuntimeTask extends InstallerTask {
     private final @Nullable String workingDir;
     private final @Nullable Integer timeout;
     private final @NotNull Map<String, String> versionManagers;
+    private final @Nullable String version;
 
     /**
      * A version of the tool which a version manager has installed, and the command which sets it for the project.
@@ -145,6 +155,29 @@ public class CheckRuntimeTask extends InstallerTask {
                             @Nullable Integer timeout,
                             @NotNull Map<String, String> versionManagers,
                             @NotNull ServerInstallerDescriptor serverInstallerDeclaration) {
+        this(id, name, onFail, onSuccess, runtime, url, programs, command, workingDir, timeout, versionManagers, null,
+                serverInstallerDeclaration);
+    }
+
+    /**
+     * Creates a task which checks a runtime.
+     *
+     * @param version the versions of the runtime which the server supports, as {@code >=25}, which only the list of the
+     *                runtimes shows and compares (#3007), or null if the installer gives none.
+     */
+    CheckRuntimeTask(@Nullable String id,
+                     @Nullable String name,
+                     @Nullable InstallerTask onFail,
+                     @Nullable InstallerTask onSuccess,
+                     @Nullable String runtime,
+                     @Nullable String url,
+                     @NotNull List<String> programs,
+                     @NotNull List<String> command,
+                     @Nullable String workingDir,
+                     @Nullable Integer timeout,
+                     @NotNull Map<String, String> versionManagers,
+                     @Nullable String version,
+                     @NotNull ServerInstallerDescriptor serverInstallerDeclaration) {
         super(id, name, onFail, onSuccess, serverInstallerDeclaration);
         this.runtime = runtime;
         this.url = url;
@@ -153,20 +186,14 @@ public class CheckRuntimeTask extends InstallerTask {
         this.workingDir = workingDir;
         this.timeout = timeout;
         this.versionManagers = Map.copyOf(versionManagers);
+        this.version = version;
     }
 
     @Override
     public boolean run(@NotNull InstallerContext context) {
-        if (!programs.isEmpty()) {
-            context.putProperty(RUNTIME_PROGRAM_PROPERTY, getRuntimeProgram(programs,
-                    context.getProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY), context.getEnvironment()));
-        }
-        // As an exec, where the server starts, before a start, unless the task says where
-        var exec = new ExecTask(getId(), getName(), null, null, command, workingDir,
-                timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS, true, getServerInstallerDeclaration());
-        // A command which is empty, as one without a command for this OS, or a property which the context doesn't have,
-        // as ${runtime.program} without a program, can't say whether the runtime runs
-        String error = command.isEmpty() ? "it has no command for this OS" : exec.getUnresolvedPropertyError(context);
+        putRuntimeProgram(context);
+        var exec = createExec(timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS);
+        String error = getCommandError(exec, context);
         if (error != null) {
             // Not a runtime which doesn't run: the installer has to be fixed
             String installerName = getServerInstallerDeclaration().getName();
@@ -185,6 +212,145 @@ public class CheckRuntimeTask extends InstallerTask {
             report(context, ExecTask.getWorkingDir(workingDir, context), outcome);
         }
         return false;
+    }
+
+    private void putRuntimeProgram(@NotNull InstallerContext context) {
+        if (!programs.isEmpty()) {
+            context.putProperty(RUNTIME_PROGRAM_PROPERTY, getRuntimeProgram(programs,
+                    context.getProperty(InstallerContext.SERVER_COMMAND_PROGRAM_PROPERTY), context.getEnvironment()));
+        }
+    }
+
+    /**
+     * Returns the command as an exec, which runs where the server starts, before a start, unless the task says where.
+     */
+    private @NotNull ExecTask createExec(int timeoutMillis) {
+        return new ExecTask(getId(), getName(), null, null, command, workingDir, timeoutMillis, true,
+                getServerInstallerDeclaration());
+    }
+
+    /**
+     * Returns why the command can't say whether the runtime runs, or null if it can: it is empty, as one without a
+     * command for this OS, or has a property which the context doesn't have, as {@code ${runtime.program}} without a
+     * program.
+     */
+    private @Nullable String getCommandError(@NotNull ExecTask exec, @NotNull InstallerContext context) {
+        return command.isEmpty() ? "it has no command for this OS" : exec.getUnresolvedPropertyError(context);
+    }
+
+    private @NotNull List<String> resolveCommand(@NotNull InstallerContext context) {
+        return command.stream()
+                .map(argument -> CommandUtils.resolveCommandLine(context.resolveValues(argument), context.getProject()))
+                .toList();
+    }
+
+    /**
+     * Looks up the runtime as {@link #run} does, for the list of the runtimes (#3007): it runs the same command, for a
+     * shorter time, and says what it finds without a message. It installs, sets and creates nothing, not even the
+     * directory where the command runs. Not on the EDT.
+     *
+     * @param context the context of a start of the server.
+     * @param cache   what the other servers of the list found.
+     * @return what is found.
+     */
+    @NotNull RuntimeLookup lookUp(@NotNull InstallerContext context, @NotNull RuntimeLookup.Cache cache) {
+        putRuntimeProgram(context);
+        // Not the timeout of the task, as servers which run the same command share what it says
+        var exec = createExec(LOOKUP_TIMEOUT_MILLIS);
+        List<String> resolved = resolveCommand(context);
+        String runtimeName = runtime != null ? runtime : resolved.isEmpty() ? "" : resolved.get(0);
+        String error = getCommandError(exec, context);
+        if (error != null) {
+            return notChecked(runtimeName, error);
+        }
+        Path directory;
+        try {
+            directory = ExecTask.getWorkingDir(workingDir, context);
+        } catch (InvalidPathException e) {
+            return notChecked(runtimeName, e.getMessage());
+        }
+        if (directory == null || !Files.isDirectory(directory)) {
+            // Where an exec would create it
+            return notChecked(runtimeName, LanguageServerBundle.message("runtimes.problem.no.directory",
+                    directory != null ? directory : ""));
+        }
+        var run = new RuntimeLookup.Run(resolved, directory, context.getEnvironment());
+        var result = cache.results.get(run);
+        if (result == null) {
+            result = lookUp(run, exec, context);
+            cache.results.put(run, result);
+        }
+        return describe(runtimeName, result);
+    }
+
+    /**
+     * Returns the file of the program of the given run, or null when none is found: one with a relative path, as
+     * {@code .venv/bin/python}, is in the directory where it runs.
+     */
+    private static @Nullable Path findProgram(@NotNull RuntimeLookup.Run run) {
+        String program = run.command().get(0);
+        if (program.contains("/") || program.contains("\\")) {
+            try {
+                program = run.directory().resolve(program).toString();
+            } catch (InvalidPathException e) {
+                return null;
+            }
+        }
+        return RuntimeVersionManager.findProgram(program, run.environment());
+    }
+
+    private static @NotNull RuntimeLookup.Result lookUp(@NotNull RuntimeLookup.Run run,
+                                                        @NotNull ExecTask exec,
+                                                        @NotNull InstallerContext context) {
+        Path path = findProgram(run);
+        var outcome = exec.runWithoutLock(context);
+        checkCanceled();
+        var manager = path != null ? RuntimeVersionManager.ofShim(path, run.environment()) : null;
+        Path executable = manager != null ? manager.findExecutable(run.environment()) : null;
+        String target = executable != null
+                ? manager.which(executable, path, run.directory(), run.environment(), LOOKUP_TIMEOUT_MILLIS,
+                ProgressManager.getGlobalProgressIndicator()) : null;
+        checkCanceled();
+        return new RuntimeLookup.Result(outcome,
+                path != null ? path.toAbsolutePath().normalize() : null,
+                manager != null ? manager.getId() : null,
+                target);
+    }
+
+    private @NotNull RuntimeLookup describe(@NotNull String runtimeName, @NotNull RuntimeLookup.Result result) {
+        var outcome = result.outcome();
+        // java -version prints its version on the standard error
+        var found = outcome.printed().stream()
+                .map(RuntimeVersion::find)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        var range = version != null ? RuntimeVersionRange.parse(version) : null;
+        RuntimeLookup.State state;
+        String problem = null;
+        if (!outcome.succeeded()) {
+            state = result.path() == null ? RuntimeLookup.State.MISSING : RuntimeLookup.State.DOES_NOT_RUN;
+            problem = outcome.output() != null ? outcome.reason() + ": " + outcome.output() : outcome.reason();
+        } else if (version != null && range == null) {
+            state = RuntimeLookup.State.NOT_CHECKED;
+            problem = LanguageServerBundle.message("runtimes.problem.no.range", version);
+        } else if (range != null && found == null) {
+            state = RuntimeLookup.State.NOT_CHECKED;
+            problem = LanguageServerBundle.message("runtimes.problem.no.version");
+        } else if (range != null && range.isTooOld(found)) {
+            state = RuntimeLookup.State.TOO_OLD;
+        } else if (range != null && range.isTooNew(found)) {
+            state = RuntimeLookup.State.TOO_NEW;
+        } else {
+            state = RuntimeLookup.State.FOUND;
+        }
+        return new RuntimeLookup(runtimeName, state, found != null ? found.text() : null, result.path(),
+                result.shimOf(), result.shimTarget(), version, problem);
+    }
+
+    private @NotNull RuntimeLookup notChecked(@NotNull String runtimeName, @Nullable String problem) {
+        return new RuntimeLookup(runtimeName, RuntimeLookup.State.NOT_CHECKED, null, null, null, null, version,
+                problem);
     }
 
     /**
@@ -242,9 +408,7 @@ public class CheckRuntimeTask extends InstallerTask {
      */
     private void report(@NotNull InstallerContext context, @Nullable Path directory, @NotNull ExecTask.Outcome outcome) {
         @Nullable Project project = context.getProject();
-        List<String> resolved = command.stream()
-                .map(argument -> CommandUtils.resolveCommandLine(context.resolveValues(argument), project))
-                .toList();
+        List<String> resolved = resolveCommand(context);
         String program = resolved.isEmpty() ? "" : resolved.get(0);
         String runtimeName = runtime != null ? runtime : program;
         boolean beforeStart = context.getAction() == InstallerContext.InstallerAction.START;

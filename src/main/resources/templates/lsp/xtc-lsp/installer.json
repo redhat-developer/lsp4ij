@@ -35,6 +35,7 @@
       "url": "https://adoptium.net/",
       "program": "java",
       "command": "\"${runtime.program}\" -version",
+      "version": ">=25",
       "versionManagers": {
         "mise": "java",
         "asdf": "java"

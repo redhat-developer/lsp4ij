@@ -250,6 +250,43 @@ A language server which a project shares in `.lsp4ij/lsp` is told of in its proj
 folder, and its update changes the files of the folder, which the team shares: see [Template updates of the language
 servers of the project](./UserDefinedLanguageServer.md#template-updates-of-the-language-servers-of-the-project).
 
+### Runtimes
+
+Most language servers and debug adapters need a runtime, as Node.js or Java. Since LSP4IJ 0.31.3, the page
+`Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Runtimes` lists those which yours need, and changes
+nothing:
+
+![The runtimes in the settings: Java, Node.js and Python are found, and Ruby is too old](./images/LSPRuntimes.png)
+
+| Column    | Shows                                                                                                    |
+|-----------|----------------------------------------------------------------------------------------------------------|
+| `Runtime` | the name of the runtime                                                                                  |
+| `Version` | the version which it prints                                                                              |
+| `Needed`  | the versions which the servers support, as `>=22`, when their installer says it                          |
+| `State`   | whether the servers can use it, see below                                                                |
+| `Path`    | the full path of its program. For a shim of [mise](https://mise.jdx.dev/) or [asdf](https://asdf-vm.com/), it says so, with the program which the shim runs in this project |
+| `Used by` | the language servers and debug adapters which need it                                                    |
+
+A runtime has several rows when your servers find different programs, or need different versions. Its state is:
+
+* `Found`: it runs.
+* `Missing`: the `PATH` of the server doesn't find it.
+* `Doesn't run`: its program is there, but fails, as a shim when no version is set for the project.
+* `Too old` or `Too new`: it runs, but the server doesn't support this version. LSP4IJ still starts the server.
+* `Not checked`: LSP4IJ can't tell, as when the server has no command yet.
+
+The tooltip of a row says why a runtime can't be used.
+
+LSP4IJ runs each runtime to ask its version, in the background, as the server gets it: in the directory where the server
+starts, with its environment variables and its `PATH`. A debug adapter is looked up in the directory of the project; a
+run configuration can give it another one. `Refresh` looks everything up again, as after an installation. A new `PATH`
+of your system shows only once the IDE restarts.
+
+The list has the servers whose installer checks a runtime [before each start](./Installer.md#before-each-start), as
+those of most templates do. A server of a plugin can be missing, when its installer is known only once it starts. For
+.NET, it shows the newest runtime which is installed, and for Erlang the version of its emulator, as 16.1, rather than
+the one of OTP.
+
 ### Configuration of a project
 
 The `Configuration` tab of a language server which takes a configuration, as a user-defined language server does,

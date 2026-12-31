@@ -361,6 +361,28 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertNotNull(notFound.getStartFailure());
     }
 
+    public void testAStartDoesNotCompareTheVersionWithTheRangeOfTheInstaller() throws IOException {
+        // Only the list of the runtimes does (#3007)
+        Path bin = getTempDir().createDir();
+        script(bin.resolve("lsp4ij-test-runtime"), "echo v1.0.0", "@echo v1.0.0");
+        for (String range : List.of(">=99", "^22")) {
+            var installer = ServerInstallerManager.getInstance().loadInstaller("""
+                    {
+                      "name": "%s",
+                      "start": {
+                        "checkRuntime": { "command": "lsp4ij-test-runtime --version", "version": "%s" }
+                      }
+                    }""".formatted(SERVER, range));
+            var started = context(InstallerContext.InstallerAction.START);
+            started.setEnvironment(withPath(bin.toString()));
+
+            assertTrue(range, ServerInstallerManager.getInstance().start(installer, "server --stdio",
+                    bin.toString(), started));
+            assertNull(range, started.getStartFailure());
+        }
+        assertNoNotification();
+    }
+
     public void testAnInstallerWithoutStartLetsTheServerStart() {
         var installer = ServerInstallerManager.getInstance().loadInstaller("{\"name\": \"" + SERVER + "\"}");
 

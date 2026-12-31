@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import kotlinx.coroutines.CoroutineScope;
 import kotlinx.coroutines.CoroutineScopeKt;
 import kotlinx.coroutines.JobKt;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -443,17 +444,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         // The start reports a failure, in place of the notification of an installation
         context.setShowNotification(false);
         context.log(Level.INFO, "checking before the start of the server");
-        // First, so that a property of the installer can't replace those of the server
-        installerDescriptor.getProperties().forEach(context::putProperty);
-        if (commandLine != null) {
-            putCommand(commandLine, context);
-        }
-        // A server without a directory of its own starts in the IDE's working directory, and not in the one of the
-        // project, where a version manager can choose another version of its runtime
-        String directory = startDirectory != null ? startDirectory : System.getProperty("user.dir");
-        if (directory != null) {
-            context.putProperty(InstallerContext.SERVER_WORKING_DIR_PROPERTY, directory);
-        }
+        String directory = putStartProperties(installerDescriptor, commandLine, startDirectory, context);
         context.print("\n" + installerDescriptor.getName() + ": before the start"
                 + (directory != null ? ", in " + directory : ""));
         boolean started = start.execute(context);
@@ -501,6 +492,53 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         context.setStartAgain(startAgain);
         context.setEnvironment(environment);
         return getInstance().start(installerDescriptor, commandLine, startDirectory, context) ? null : context.getStartFailure();
+    }
+
+    /**
+     * Gives the context the properties of the {@code start} of the given installer, and returns the directory where the
+     * server starts, or null if it is unknown.
+     */
+    private static @Nullable String putStartProperties(@NotNull ServerInstallerDescriptor installerDescriptor,
+                                                       @Nullable String commandLine,
+                                                       @Nullable String startDirectory,
+                                                       @NotNull InstallerContext context) {
+        // First, so that a property of the installer can't replace those of the server
+        installerDescriptor.getProperties().forEach(context::putProperty);
+        if (commandLine != null) {
+            putCommand(commandLine, context);
+        }
+        // A server without a directory of its own starts in the IDE's working directory, and not in the one of the
+        // project, where a version manager can choose another version of its runtime
+        String directory = startDirectory != null ? startDirectory : System.getProperty("user.dir");
+        if (directory != null) {
+            context.putProperty(InstallerContext.SERVER_WORKING_DIR_PROPERTY, directory);
+        }
+        return directory;
+    }
+
+    /**
+     * Returns a context as the one of {@link #checkStart}, with which the list of the runtimes looks up those that the
+     * {@code start} of the given installer checks, without running it (#3007).
+     *
+     * @param installerDescriptor the installer.
+     * @param project             the project.
+     * @param commandLine         the command of the server, or null if it is unknown.
+     * @param startDirectory      the directory where the server starts, or null for the IDE's working directory.
+     * @param environment         the environment of the process of the server.
+     * @return the context.
+     */
+    @ApiStatus.Internal
+    public static @NotNull InstallerContext createLookupContext(@NotNull ServerInstallerDescriptor installerDescriptor,
+                                                                @NotNull Project project,
+                                                                @Nullable String commandLine,
+                                                                @Nullable String startDirectory,
+                                                                @NotNull Map<String, String> environment) {
+        var context = new InstallerContext(project, InstallerContext.InstallerAction.START);
+        context.setInstallerName(installerDescriptor.getName());
+        context.setShowNotification(false);
+        context.setEnvironment(environment);
+        putStartProperties(installerDescriptor, commandLine, startDirectory, context);
+        return context;
     }
 
     private static boolean isDirectory(@NotNull String path) {

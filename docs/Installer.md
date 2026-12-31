@@ -590,6 +590,7 @@ Since LSP4IJ 0.30.3, the `checkRuntime` task checks that a runtime which the ser
 | `command`         | the command which runs the runtime, as for an [exec](#task-exec): a string, an array, or either for each OS. `${server.command.program}` runs the program of the server's command. A command which is empty for the OS, or which has a property of LSP4IJ that the check doesn't have, as `${runtime.program}` without a `program`, or, since LSP4IJ 0.31.2, `${serverDist}` in an installer without an `id`, is an error of the installer, which the message says | none                                                                             |
 | `workingDir`      | the directory where the command runs, with [properties](#properties) and macros. Since LSP4IJ 0.31.2, a property which the installer doesn't have is an error of the installer, which the message says | in a `start`, the directory where the server starts, and otherwise the project's |
 | `timeout`         | the time in milliseconds after which LSP4IJ stops the command, and the task fails, as for a runtime which hangs                                                                   | 30,000                                                                           |
+| `version`         | the versions of the runtime which the server supports, see [Supported versions](#supported-versions-of-the-runtime). Since LSP4IJ 0.31.3 | none |
 | `versionManagers` | for each version manager, `mise` and `asdf`, the name of the tool of the runtime, as asdf names Node.js `nodejs` where mise names it `node`                                      | none                                                                             |
 
 The task succeeds when the command ends with the exit code 0, whatever it writes on its standard error, as
@@ -617,6 +618,25 @@ system, if there is one, but `rdbg` is only in the Ruby of mise. Before a start,
 succeeded therefore also looks at the program of the server's command. If it is a shim of a version manager that
 `versionManagers` names, and no version is set where the server starts, it runs the program with `--version`. When that
 fails, the server doesn't start, and the message offers to set the version which the shim names (since LSP4IJ 0.31.3).
+
+### Supported versions of the runtime
+
+Since LSP4IJ 0.31.3, `version` says which versions of the runtime the server supports, as its documentation or its
+package does:
+
+| `version`    | The server supports                       |
+|--------------|-------------------------------------------|
+| `">=25"`     | 25.0.0 and every later version            |
+| `">=22 <25"` | 22.0.0 and later, but not 25.0.0 or later |
+| `"<25"`      | every version before 25.0.0               |
+
+A version is numbers with dots between them, as `22` or `22.11.0`, and a missing number counts as 0. Nothing else is a
+range, as `22`, `^22`, `>22`, `>= 22` or `v22`: the log of the IDE says so.
+
+Only the [list of the runtimes](./UserGuide.md#runtimes) in the settings compares the version, which it reads in what
+the `command` prints. The task itself doesn't: the server starts with any version of the runtime which runs. The list
+has the runtimes which `start` checks itself, or in an `onSuccess`, but not those which only an `onFail` checks, as the
+server doesn't need them otherwise.
 
 ## Task initialize
 
@@ -1195,6 +1215,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.30.3 | the [properties](#properties) in the arguments of the `command` of an `exec`                                                                 | passes `${name}` to the command as it is: give the value itself |
 | 0.31.0 | `${file}` in the `launch` command of a debug adapter's `template.json`, see [LSP4IJ placeholders](./dap/UserGuide.md#lsp4ij-placeholders)   | starts the debug adapter with `${file}` as it is, so a template whose command takes it needs `"minLsp4ijVersion": "0.31.0"`, as Ruby Debug's |
 | 0.31.1 | the default [`${serverDist}`](#properties), the folder of the `id` of an installer which doesn't declare `serverDist` | doesn't replace `${serverDist}`: a `fileExists` doesn't find the server, a `download` or the `workingDir` of an `exec` creates a folder named `${serverDist}` in the directory of the IDE, or fails, as in `/` for an IDE started from the Dock, and a `configureServer` gives the server a command with `${serverDist}` in it. So an installer which uses it without declaring it needs `"minLsp4ijVersion": "0.31.1"`, as the bundled installers have: 0.30.3 and later refuse it, and say why, but 0.30.2 and earlier don't know `minLsp4ijVersion`, and can't install its server |
+| 0.31.3 | the [`version`](#supported-versions-of-the-runtime) of a `checkRuntime` | ignores it: it has no list of the runtimes |
 
 ### What an earlier version does with what it doesn't know
 

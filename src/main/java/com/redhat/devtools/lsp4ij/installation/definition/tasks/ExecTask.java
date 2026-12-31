@@ -260,14 +260,22 @@ public class ExecTask extends InstallerTask {
      * @param succeeded true if the command succeeded.
      * @param reason    why it failed, as {@code exited with 1}, or null if it succeeded.
      * @param output    the last lines of its standard error, or else of its standard output, without the values which
-     *                  can be secrets, or null if it printed nothing.
+     *                  can be secrets, or null if it printed nothing, or succeeded.
+     * @param printed   what a command which succeeded printed, as the version of a runtime, with its secrets: its
+     *                  standard output, and then its standard error. Otherwise empty.
      */
-    record Outcome(boolean succeeded, @Nullable String reason, @Nullable String output) {
+    record Outcome(boolean succeeded, @Nullable String reason, @Nullable String output, @NotNull List<String> printed) {
 
-        private static final Outcome SUCCEEDED = new Outcome(true, null, null);
+        private static @NotNull Outcome succeeded(@NotNull ProcessOutput result) {
+            return new Outcome(true, null, null, List.of(result.getStdout(), result.getStderr()));
+        }
 
         private static @NotNull Outcome failed(@NotNull String reason) {
-            return new Outcome(false, reason, null);
+            return failed(reason, null);
+        }
+
+        private static @NotNull Outcome failed(@NotNull String reason, @Nullable String output) {
+            return new Outcome(false, reason, output, List.of());
         }
     }
 
@@ -501,16 +509,16 @@ public class ExecTask extends InstallerTask {
                 if (!result.getStdout().isBlank()) {
                     context.print(result.getStdout().strip(), ConsoleViewContentType.ERROR_OUTPUT, Level.FINE);
                 }
-                return new Outcome(false, "printed what doesn't match " + outputPattern.pattern(),
+                return Outcome.failed("printed what doesn't match " + outputPattern.pattern(),
                         lastLines(result.getStdout(), context));
             }
             if (succeeded) {
-                return Outcome.SUCCEEDED;
+                return Outcome.succeeded(result);
             }
             String reason = result.isTimeout() ? "still ran after " + limit + " ms"
                     : result.getExitCode() != 0 ? "exited with " + result.getExitCode()
                     : "wrote on its standard error";
-            return new Outcome(false, reason,
+            return Outcome.failed(reason,
                     lastLines(result.getStderr().isBlank() ? result.getStdout() : result.getStderr(), context));
         } catch (ProcessCanceledException e) {
             throw e;

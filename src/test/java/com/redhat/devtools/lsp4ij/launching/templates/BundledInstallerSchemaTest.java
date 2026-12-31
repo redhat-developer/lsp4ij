@@ -15,6 +15,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.lang.annotation.HighlightSeverity;
+import com.intellij.openapi.vfs.VfsUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.jetbrains.jsonSchema.impl.inspections.JsonSchemaComplianceInspection;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskFactoryBase;
@@ -28,6 +30,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +58,14 @@ public class BundledInstallerSchemaTest extends BasePlatformTestCase {
     @Override
     protected void setUp() throws Exception {
         super.setUp();
+        // The files of the IDE can still have the schema of an older build, from another run of the tests. LSP4IJ
+        // refreshes it as it is first used, and IntelliJ then restarts the highlighting which uses it, which fails here
+        URL url = ServerInstallerJsonSchemaFileProvider.class.getResource(SCHEMA);
+        assertNotNull(SCHEMA, url);
+        var schema = VfsUtil.findFileByURL(url);
+        assertNotNull(SCHEMA, schema);
+        schema.refresh(false, false);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
         myFixture.enableInspections(new JsonSchemaComplianceInspection());
     }
 
@@ -93,6 +104,26 @@ public class BundledInstallerSchemaTest extends BasePlatformTestCase {
         assertTrue("a misspelt key of an exec: " + problems, problems.stream().anyMatch(p -> p.contains("comand")));
         assertTrue("linux, which the loader doesn't read, rather than unix: " + problems,
                 problems.stream().anyMatch(p -> p.contains("linux")));
+    }
+
+    /**
+     * The version of a checkRuntime is a range which the list of the runtimes can compare (#3007).
+     */
+    public void testTheSchemaFlagsAVersionWhichIsNoRange() {
+        var ranges = List.of(">=25", ">=22.2 <25", "<25");
+        var others = List.of("25", ">25", ">= 25", "^22", ">=22  <25", ">=22 || >=24", "");
+        for (int i = 0; i < ranges.size(); i++) {
+            assertEquals(ranges.get(i), List.of(), problemsOfVersion("range" + i, ranges.get(i)));
+        }
+        for (int i = 0; i < others.size(); i++) {
+            assertSize(1, problemsOfVersion("other" + i, others.get(i)));
+        }
+    }
+
+    private @NotNull List<String> problemsOfVersion(@NotNull String folder, @NotNull String version) {
+        return problemsOf("lsp/" + folder + "/installer.json", """
+                { "name": "Range", "start": { "checkRuntime": { "command": "java -version", "version": "%s" } } }
+                """.formatted(version));
     }
 
     public void testTheSchemaLetsAPluginAddATypeOfTask() {

@@ -426,6 +426,11 @@
           "type": "integer",
           "minimum": 0
         },
+        "version": {
+          "description": "The versions of the runtime which the server supports: \">=22\", \">=22 <25\" or \"<25\". Only the list of the runtimes in the settings compares it: a start doesn't. Since LSP4IJ 0.31.3; an earlier version ignores it.",
+          "type": "string",
+          "pattern": "^(>=\\d{1,9}(\\.\\d{1,9})*( <\\d{1,9}(\\.\\d{1,9})*)?|<\\d{1,9}(\\.\\d{1,9})*)$"
+        },
         "versionManagers": {
           "description": "The name of the tool of the runtime for each version manager, as asdf names Node.js nodejs where mise names it node.",
           "type": "object",
