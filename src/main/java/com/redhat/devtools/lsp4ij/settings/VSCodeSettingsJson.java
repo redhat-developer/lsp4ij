@@ -61,6 +61,11 @@ public final class VSCodeSettingsJson {
      */
     private static final String GOPLS = "gopls";
 
+    /**
+     * The name of a setting, also with the names of the objects which it is in.
+     */
+    private static final Pattern SETTING_NAME = Pattern.compile("[\\w-]+([.][\\w-]+)*");
+
     private VSCodeSettingsJson() {
     }
 
@@ -294,13 +299,21 @@ public final class VSCodeSettingsJson {
     private static void putSetting(@NotNull JsonObject configuration,
                                    @NotNull List<String> path,
                                    @NotNull JsonElement value) {
-        String key = String.join(".", path);
-        if (hasKeyBelow(configuration, key)) {
-            if (value.isJsonObject()) {
+        String prefix = String.join(".", path) + ".";
+        var below = new JsonObject();
+        configuration.entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(prefix))
+                .forEach(entry -> below.add(entry.getKey().substring(prefix.length()), entry.getValue()));
+        if (!below.isEmpty()) {
+            if (value instanceof JsonObject object && object.isEmpty()) {
                 // An empty object merged over the settings below it changes nothing
                 return;
             }
-            configuration.keySet().removeIf(name -> name.startsWith(key + "."));
+            configuration.keySet().removeIf(name -> name.startsWith(prefix));
+            if (value.isJsonObject()) {
+                // A map: those below it are entries of it
+                put(configuration, path, below);
+            }
         }
         put(configuration, path, value);
     }
@@ -333,9 +346,7 @@ public final class VSCodeSettingsJson {
         for (var entry : gopls.entrySet()) {
             String name = getLastSegment(entry.getKey());
             renamed.add(Stream.of(configurations)
-                    .map(configuration -> configuration.get(GOPLS))
-                    .filter(JsonObject.class::isInstance)
-                    .flatMap(section -> section.getAsJsonObject().keySet().stream())
+                    .flatMap(VSCodeSettingsJson::getGoplsNames)
                     .filter(key -> getLastSegment(key).equals(name))
                     .findFirst()
                     .orElse(entry.getKey()), entry.getValue());
@@ -344,14 +355,26 @@ public final class VSCodeSettingsJson {
         return result;
     }
 
+    private static @NotNull Stream<String> getGoplsNames(@NotNull JsonObject configuration) {
+        String prefix = GOPLS + ".";
+        return Stream.concat(
+                configuration.get(GOPLS) instanceof JsonObject section ? section.keySet().stream() : Stream.empty(),
+                configuration.keySet().stream()
+                        .filter(key -> key.startsWith(prefix))
+                        .map(key -> key.substring(prefix.length())));
+    }
+
     private static @NotNull String getLastSegment(@NotNull String key) {
         return key.substring(key.lastIndexOf('.') + 1);
     }
 
+    /**
+     * Calls the given consumer with each setting in the given value, which is a map, an empty object, or no object.
+     */
     private static void forEachSetting(@NotNull List<String> path,
                                        @NotNull JsonElement value,
                                        @NotNull BiConsumer<List<String>, JsonElement> consumer) {
-        if (value instanceof JsonObject object && !object.isEmpty()) {
+        if (value instanceof JsonObject object && !object.isEmpty() && !isMap(object)) {
             for (var entry : object.entrySet()) {
                 List<String> memberPath = new ArrayList<>(path);
                 memberPath.add(entry.getKey());
@@ -360,6 +383,14 @@ public final class VSCodeSettingsJson {
         } else {
             consumer.accept(path, value);
         }
+    }
+
+    /**
+     * Returns true if a key of the given object can't be the name of a setting, as a file name pattern or a URL: the
+     * object is the value of a setting then, and its keys must stay as they are.
+     */
+    private static boolean isMap(@NotNull JsonObject object) {
+        return !object.keySet().stream().allMatch(key -> SETTING_NAME.matcher(key).matches());
     }
 
     private static boolean has(@NotNull JsonObject object, @NotNull List<String> path) {
@@ -409,10 +440,7 @@ public final class VSCodeSettingsJson {
         List<String> rest = found != null ? after(found, path) : path.subList(1, path.size());
         JsonElement existing = object.get(key);
         if (rest.isEmpty()) {
-            // An empty object merged over another one changes nothing
-            if (!(value.isJsonObject() && existing instanceof JsonObject)) {
-                object.add(key, value.deepCopy());
-            }
+            object.add(key, SettingsHelper.mergeSettings(existing, value));
             return;
         }
         JsonObject child;

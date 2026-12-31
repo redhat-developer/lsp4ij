@@ -210,6 +210,24 @@ public class VSCodeSettingsJsonTest extends TestCase {
                 "{\"s.a\": 1}", "{\"s.b\": 2}", "{\"s\": {\"a\": 3}}", false);
     }
 
+    public void testAMapKeepsItsKeys() {
+        String map = "{\"*.txt\": \"text\", \"Makefile\": \"make\"}";
+        String nested = "{\"srv\": {\"files\": " + map + "}}";
+        String expected = "{\"srv.mode\": 1, \"srv.x\": 2, \"srv.files\": " + map + "}";
+        assertMerged("of the upper configuration", expected, "{\"srv.mode\": 1}", "{\"srv.x\": 2}", nested, false);
+        assertMerged("of the file", expected, "{\"srv.mode\": 1, \"srv.x\": 2}", nested, null, false);
+        assertMerged("with an entry which has a dotted key", expected,
+                "{\"srv.mode\": 1, \"srv.files.Makefile\": \"old\"}", "{\"srv.x\": 2}", nested, false);
+        var merged = VSCodeSettingsJson.merge(json("{\"srv.mode\": 1}"), object("{\"srv.x\": 2}"), json(nested), false);
+        assertEquals("as workspace/configuration asks", json(map),
+                SettingsHelper.findSettings("srv.files", (JsonObject) merged));
+        for (boolean expand : List.of(true, false)) {
+            assertMerged("merged by key", "{\"srv\": {\"files\": {\"*\": 3, \"*.txt\": 2, \"*.txt.x\": 1}}}",
+                    "{\"srv\": {\"files\": {\"*\": 1, \"*.txt\": 1, \"*.txt.x\": 1}}}",
+                    "{\"srv\": {\"files\": {\"*\": 2, \"*.txt\": 2}}}", "{\"srv\": {\"files\": {\"*\": 3}}}", expand);
+        }
+    }
+
     public void testAValueReplacesTheDottedSettingsBelowIt() {
         for (String value : List.of("null", "false", "[1]")) {
             String replaced = "{\"s\": " + value + ", \"sx.a\": 1}";
@@ -235,6 +253,10 @@ public class VSCodeSettingsJsonTest extends TestCase {
             assertMerged("{\"gopls\": {\"ui.diagnostic.staticcheck\": true, \"formatting.gofumpt\": false}}",
                     configuration, file, null, false);
             assertMerged("the project wins", configuration, null, file, configuration, false);
+            String dotted = "{\"gopls.ui.diagnostic.staticcheck\": false}";
+            assertMerged("dotted top-level keys", "{\"gopls.ui.diagnostic.staticcheck\": true}", dotted, file, null,
+                    false);
+            assertMerged("dotted top-level keys of the project", dotted, null, file, dotted, false);
         }
         assertMerged("{\"gopls\": {\"ui.diagnostic.staticcheck\": false, \"formatting.gofumpt\": false, "
                         + "\"ui.semanticTokens\": true}}", configuration,
