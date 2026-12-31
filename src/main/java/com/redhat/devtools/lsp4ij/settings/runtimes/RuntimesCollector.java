@@ -18,17 +18,21 @@ import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.client.LaunchUtils;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
+import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor.ServerKind;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -52,6 +56,16 @@ final class RuntimesCollector {
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimesCollector.class);
 
     /**
+     * The runtimes of the servers of a project.
+     *
+     * @param rows    the runtimes, by their names.
+     * @param unknown the names of the servers, with their kind, of which neither the installer nor the template says a
+     *                runtime (#3010).
+     */
+    record Runtimes(@NotNull List<RuntimeRow> rows, @NotNull List<String> unknown) {
+    }
+
+    /**
      * How a server starts.
      */
     private record Start(@Nullable String command,
@@ -63,54 +77,64 @@ final class RuntimesCollector {
     private final RuntimeLookup.Cache cache = new RuntimeLookup.Cache();
     // Each runtime, as it is found, with the servers which find it like that
     private final Map<RuntimeLookup, Set<String>> servers = new LinkedHashMap<>();
+    private final Set<String> unknown = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
     private RuntimesCollector(@NotNull Project project) {
         this.project = project;
     }
 
     /**
-     * Returns the runtimes of the given project, by their names. It runs them, so not on the EDT.
+     * Returns the runtimes of the given project. It runs them, so not on the EDT.
      *
      * @throws ProcessCanceledException if the indicator of the thread is cancelled.
      */
-    static @NotNull List<RuntimeRow> collect(@NotNull Project project) {
+    static @NotNull Runtimes collect(@NotNull Project project) {
         var collector = new RuntimesCollector(project);
         for (var definition : LanguageServersRegistry.getInstance().getServerDefinitions(project)) {
             collector.add(definition.getDisplayName(), ServerKind.LANGUAGE_SERVER,
-                    () -> getInstaller(definition), () -> getStart(definition, project));
+                    () -> getInstaller(definition), () -> getTemplateInstaller(definition),
+                    () -> getStart(definition, project));
         }
         for (var definition : DebugAdapterManager.getInstance().getDebugAdapterServers(project)) {
             collector.add(definition.getDisplayName(), ServerKind.DEBUG_ADAPTER,
-                    () -> getInstaller(definition), () -> getStart(definition, project));
+                    () -> getInstaller(definition), () -> getTemplateInstaller(definition),
+                    () -> getStart(definition, project));
         }
-        return collector.servers.entrySet().stream()
+        var rows = collector.servers.entrySet().stream()
                 .map(entry -> new RuntimeRow(entry.getKey(), List.copyOf(entry.getValue())))
                 .sorted(Comparator.comparing((RuntimeRow row) -> row.runtime().runtime(), String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(row -> Objects.toString(row.runtime().path(), ""))
                         .thenComparing(row -> Objects.requireNonNullElse(row.runtime().neededVersion(), "")))
                 .toList();
+        return new Runtimes(rows, List.copyOf(collector.unknown));
     }
 
     private void add(@NotNull String name,
                      @NotNull ServerKind kind,
                      @NotNull Supplier<@Nullable ServerInstallerDescriptor> getInstaller,
+                     @NotNull Supplier<@Nullable ServerInstallerDescriptor> getTemplateInstaller,
                      @NotNull Supplier<@Nullable Start> getStart) {
         ProgressManager.checkCanceled();
+        String nameWithKind = kind.describe(name, null);
         try {
-            var installer = getInstaller.get();
-            if (installer == null || installer.getStart() == null || installer.checkMinLsp4ijVersion() != null) {
-                // Without a start, or with one which this LSP4IJ would misread, and doesn't run either (#2090)
-                return;
-            }
             var start = getStart.get();
             if (start == null) {
+                return;
+            }
+            var installer = getInstaller.get();
+            if (!checksRuntime(installer)) {
+                // As the one of a server created before its template had a check (#3010)
+                installer = getTemplateInstaller.get();
+            }
+            if (!checksRuntime(installer)) {
+                unknown.add(nameWithKind);
                 return;
             }
             var context = ServerInstallerManager.createLookupContext(installer, project, start.command(),
                     start.directory(), start.environment());
             for (var runtime : RuntimeLookup.of(installer, context, cache)) {
                 servers.computeIfAbsent(runtime, key -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER))
-                        .add(kind.describe(name, null));
+                        .add(nameWithKind);
             }
         } catch (ProcessCanceledException e) {
             throw e;
@@ -118,7 +142,43 @@ final class RuntimesCollector {
             // As the installer of a plugin which fails, or which was built for another LSP4IJ: the runtimes of
             // the other servers show
             LOGGER.warn("Cannot look up the runtimes of '{}'", name, e);
+            unknown.add(nameWithKind);
         }
+    }
+
+    /**
+     * Returns true if the given installer says which runtime its server needs, and this LSP4IJ doesn't misread it: it
+     * doesn't run an installer which needs a newer one either (#2090).
+     */
+    private static boolean checksRuntime(@Nullable ServerInstallerDescriptor installer) {
+        return installer != null && RuntimeLookup.isDeclaredBy(installer) && installer.checkMinLsp4ijVersion() == null;
+    }
+
+    /**
+     * Returns the installer which the given template has now, or null without a template, or without an installer.
+     */
+    private static @Nullable ServerInstallerDescriptor getTemplateInstaller(
+            @Nullable String templateId,
+            @NotNull ServerTemplateManager<? extends ServerTemplate> templates,
+            @NotNull ServerKind kind) {
+        var template = templateId != null && !templateId.isBlank() ? templates.findTemplateById(templateId) : null;
+        String installer = template != null ? template.getInstallerConfiguration() : null;
+        return installer != null && !installer.isBlank()
+                ? ServerInstallerManager.getInstance().loadInstaller(installer, kind) : null;
+    }
+
+    private static @Nullable ServerInstallerDescriptor getTemplateInstaller(
+            @NotNull LanguageServerDefinition definition) {
+        return definition instanceof UserDefinedLanguageServerDefinition userDefined
+                ? getTemplateInstaller(userDefined.getTemplateId(), LanguageServerTemplateManager.getInstance(),
+                ServerKind.LANGUAGE_SERVER) : null;
+    }
+
+    private static @Nullable ServerInstallerDescriptor getTemplateInstaller(
+            @NotNull DebugAdapterServerDefinition definition) {
+        return definition instanceof UserDefinedDebugAdapterServerDefinition userDefined
+                ? getTemplateInstaller(userDefined.getTemplateId(), DAPTemplateManager.getInstance(),
+                ServerKind.DEBUG_ADAPTER) : null;
     }
 
     private static @Nullable ServerInstallerDescriptor getInstaller(@NotNull LanguageServerDefinition definition) {
