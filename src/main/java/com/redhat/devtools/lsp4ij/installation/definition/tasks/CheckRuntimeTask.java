@@ -16,11 +16,13 @@ import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.Conditions;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.util.ThreeState;
@@ -34,6 +36,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
+import com.redhat.devtools.lsp4ij.installation.download.NodejsInstallation;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -228,14 +231,89 @@ public class CheckRuntimeTask extends InstallerTask {
      */
     @ApiStatus.Internal
     public void useInstalledRuntime(@NotNull InstallerContext context) {
-        if (findInstalledRuntime() == null) {
+        if (findInstalledRuntime() == null && !isDownloadable(context)) {
             return;
         }
         putRuntimeProgram(context);
         var exec = createExec(timeout != null ? timeout : DEFAULT_TIMEOUT_MILLIS);
-        if (getCommandError(exec, context) == null) {
-            useInstalledRuntime(exec, context, exec.runWithoutLock(context));
+        if (getCommandError(exec, context) != null) {
+            return;
         }
+        var outcome = useInstalledRuntime(exec, context, exec.runWithoutLock(context));
+        // Only the user who installs the server is asked, and only when no installed one could be used
+        if (context.getAction() == InstallerContext.InstallerAction.CHECK || isSupported(outcome)
+                || !isDownloadable(context)) {
+            return;
+        }
+        checkCanceled();
+        var found = outcome.succeeded() ? findVersion(outcome) : null;
+        String server = getServerInstallerDeclaration().getNameWithKind();
+        String reason = found != null
+                ? LanguageServerBundle.message("runtimes.download.reason.version", server, version, found.text())
+                : LanguageServerBundle.message("runtimes.download.reason.missing", server);
+        var indicator = context.getProgressIndicator();
+        if (NodejsInstallation.askAndInstall(version, reason, context.getProject(),
+                indicator != null ? indicator : new EmptyProgressIndicator()).isPresent()) {
+            useInstalledRuntime(exec, context, outcome);
+        }
+    }
+
+    /**
+     * Returns true if the server can use the runtime of the given outcome: it runs, and its version, if it says one, is
+     * in the range of this task, if it has one.
+     */
+    private boolean isSupported(@NotNull ExecTask.Outcome outcome) {
+        var found = findVersion(outcome);
+        var range = version != null ? RuntimeVersionRange.parse(version) : null;
+        return outcome.succeeded() && (range == null || found == null || range.contains(found));
+    }
+
+    /**
+     * Returns true if LSP4IJ can download the runtime, and the server would then use it: Node.js, of which no version
+     * that the server supports is installed, and which the command doesn't name by its path.
+     */
+    private boolean isDownloadable(@NotNull InstallerContext context) {
+        if (!programs.contains("node") || version != null && RuntimeVersionRange.parse(version) == null
+                || findInstalledRuntime() != null || !NodejsInstallation.isSupported(context.getProject())) {
+            return false;
+        }
+        putRuntimeProgram(context);
+        List<String> resolved = resolveCommand(context);
+        return !resolved.isEmpty() && programs.contains(resolved.get(0));
+    }
+
+    /**
+     * Creates the action which downloads Node.js, after a question, or takes the one which was installed meanwhile, and
+     * then starts the server again.
+     */
+    private @NotNull AnAction createDownloadAction(@NotNull String reason,
+                                                   @Nullable Runnable startAgain,
+                                                   @Nullable Project project) {
+        return NotificationAction.create(LanguageServerBundle.message("runtimes.download.action"),
+                (event, notification) -> new Task.Backgroundable(project,
+                        LanguageServerBundle.message("runtimes.download.title"), true) {
+                    @Override
+                    public void run(@NotNull ProgressIndicator indicator) {
+                        // As by the same action of another server
+                        var installed = findInstalledRuntime() != null
+                                || NodejsInstallation.askAndInstall(version, reason, project, indicator).isPresent();
+                        if (!installed) {
+                            // The notification stays, for a later try
+                            return;
+                        }
+                        notification.expire();
+                        if (startAgain != null) {
+                            ApplicationManager.getApplication().invokeLater(startAgain,
+                                    project != null ? project.getDisposed() : Conditions.alwaysFalse());
+                        } else {
+                            Notifications.Bus.notify(new Notification(
+                                    ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
+                                    LanguageServerBundle.message("runtimes.download.installed.title"),
+                                    LanguageServerBundle.message("runtimes.download.installed.start.again"),
+                                    NotificationType.INFORMATION), project);
+                        }
+                    }
+                }.queue());
     }
 
     /**
@@ -252,9 +330,7 @@ public class CheckRuntimeTask extends InstallerTask {
         if (installed == null) {
             return outcome;
         }
-        var found = findVersion(outcome);
-        var range = version != null ? RuntimeVersionRange.parse(version) : null;
-        if (outcome.succeeded() && (range == null || found == null || range.contains(found))) {
+        if (isSupported(outcome)) {
             return outcome;
         }
         checkCanceled();
@@ -268,7 +344,7 @@ public class CheckRuntimeTask extends InstallerTask {
             context.setRuntimePath(runtimePath);
             context.print("Node.js " + installed.version().text() + " in " + installed.home() + " is used.");
             context.log(Level.INFO, "using Node.js " + installed.version().text() + " in " + installed.home()
-                    + ", as the one of the PATH " + (outcome.succeeded() ? "is " + found.text() : "doesn't run"));
+                    + ", as the one of the PATH " + (outcome.succeeded() ? "isn't supported" : "doesn't run"));
             return again;
         }
         context.setEnvironment(environment);
@@ -360,7 +436,11 @@ public class CheckRuntimeTask extends InstallerTask {
             case FOUND, NOT_CHECKED -> null;
         };
         if (installed == null) {
-            return lookup;
+            return switch (lookup.state()) {
+                case MISSING, DOES_NOT_RUN, TOO_OLD, TOO_NEW ->
+                        isDownloadable(context) ? lookup.asDownloadable() : lookup;
+                case FOUND, NOT_CHECKED -> lookup;
+            };
         }
         // The one which the server then starts with
         Map<String, String> environment = context.getEnvironment();
@@ -536,6 +616,11 @@ public class CheckRuntimeTask extends InstallerTask {
         if (fix != null && project != null) {
             actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project,
                     null));
+        }
+        if (isDownloadable(context)) {
+            actions.add(createDownloadAction(LanguageServerBundle.message("runtimes.download.reason.missing",
+                            getServerInstallerDeclaration().getNameWithKind()),
+                    beforeStart ? context.getStartAgain() : null, project));
         }
         fail(context, LanguageServerBundle.message("server.installer.runtime.does.not.run.title", runtimeName),
                 content, actions, false);

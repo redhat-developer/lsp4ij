@@ -13,6 +13,8 @@ package com.redhat.devtools.lsp4ij.settings.runtimes;
 import com.google.gson.JsonParser;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -29,6 +31,7 @@ import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAd
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeLookup.State;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -167,6 +170,59 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
 
         assertEquals("25.0.1", runtime.version());
         assertEquals(State.FOUND, runtime.state());
+    }
+
+    public void testNodejsCanBeDownloadedWhenNoServerFindsOneItSupports() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        Path old = getTempDir().createDir();
+        script(old.resolve("node"), "echo v20.1.0", "@echo v20.1.0");
+        Path supported = getTempDir().createDir();
+        script(supported.resolve("node"), "echo v24.0.0", "@echo v24.0.0");
+        String installer = installer(">=22", "").replace("fakeruntime", "node");
+        add(languageServer("Old", old, null, installer));
+        add(languageServer("Supported", supported, null, installer));
+        add(languageServer("Other runtime", old, null, installer(">=22", "")));
+
+        var downloadable = rows().stream().collect(Collectors.toMap(
+                row -> row.usedBy().get(0), row -> row.runtime().downloadable()));
+
+        assertEquals(Map.of("Old (language server)", true, "Supported (language server)", false,
+                "Other runtime (language server)", false), downloadable);
+    }
+
+    public void testAnInstalledNodejsWhichNoServerUsesShowsAndCanBeRemoved() throws IOException {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path home = runtimes.resolve("26.15.1");
+        Path program = home.resolve(SystemInfo.isWindows ? "node.exe" : "bin/node");
+        Files.createDirectories(program.getParent());
+        Files.createFile(program);
+        configurable.createComponent();
+        waitForRows();
+        var row = assertOneElement(installedRows());
+        assertEquals(List.of(), row.usedBy());
+        assertEquals("26.15.1", row.runtime().version());
+
+        List<String> questions = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            questions.add(message);
+            return questions.size() == 1 ? Messages.CANCEL : Messages.OK;
+        }, getTestRootDisposable());
+        configurable.remove(Objects.requireNonNull(row.installed()), row.usedBy());
+        assertTrue("cancelled", Files.exists(home));
+
+        configurable.remove(row.installed(), List.of("My server (language server)"));
+        waitForRows();
+
+        assertFalse(Files.exists(home));
+        assertEmpty(installedRows());
+        assertFalse(questions.get(0), questions.get(0).contains("My server"));
+        assertTrue(questions.get(1), questions.get(1).contains("My server (language server)"));
+    }
+
+    private @NotNull List<RuntimeRow> installedRows() {
+        return Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .filter(row -> row.installed() != null).toList();
     }
 
     public void testAServerOfAPluginBuiltForAnotherLsp4ijDoesNotHideTheOthers() throws IOException {

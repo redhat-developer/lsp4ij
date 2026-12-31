@@ -130,6 +130,49 @@ public final class InstalledRuntimes {
     }
 
     /**
+     * Returns the folder of the installed versions.
+     */
+    public @NotNull Path getDirectory() {
+        return directory;
+    }
+
+    /**
+     * Returns the installed version which has the given program, or empty if LSP4IJ didn't install it.
+     */
+    public @NotNull Optional<InstalledRuntime> findByProgram(@Nullable Path program) {
+        return program == null ? Optional.empty()
+                : list().stream().filter(runtime -> program.startsWith(runtime.home())).findFirst();
+    }
+
+    /**
+     * Removes the given version. Its folder is moved away first, so that no part of it stays in place, as on Windows
+     * while a server runs it, where the move fails. Not on the EDT.
+     *
+     * @param runtime   the version.
+     * @param indicator the progress, which can cancel the wait for an installation.
+     * @throws IOException              if it can't be removed: the message says why.
+     * @throws ProcessCanceledException if the indicator is cancelled.
+     */
+    public void remove(@NotNull InstalledRuntime runtime, @NotNull ProgressIndicator indicator) throws IOException {
+        if (!directory.equals(runtime.home().getParent())) {
+            throw new IOException("LSP4IJ didn't install " + runtime.home());
+        }
+        lockInThisIde(indicator);
+        try (FileChannel channel = FileChannel.open(directory.resolve(".lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock ignored = lock(channel, indicator)) {
+            if (Files.exists(runtime.home())) {
+                Path temp = directory.resolve(TEMP_PREFIX + UUID.randomUUID());
+                Files.move(runtime.home(), temp);
+                delete(temp);
+                LOGGER.info("Removed Node.js {} from {}", runtime.version().text(), runtime.home());
+            }
+        } finally {
+            INSTALLATION.unlock();
+        }
+    }
+
+    /**
      * Returns the installed versions, the newest first.
      */
     public @NotNull List<InstalledRuntime> list() {

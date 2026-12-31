@@ -17,6 +17,7 @@ import com.intellij.openapi.progress.util.ProgressIndicatorBase;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.testFramework.TestApplicationManager;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersion;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionRange;
 import com.redhat.devtools.lsp4ij.installation.download.AssetFetcher.FoundAsset;
 import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes.InstalledRuntime;
@@ -120,6 +121,34 @@ public class InstalledRuntimesTest {
         assertEquals("22.24.0",
                 runtimes.find(RuntimeVersionRange.parse(">=22 <24")).orElseThrow().version().text());
         assertTrue(runtimes.find(RuntimeVersionRange.parse(">=28")).isEmpty());
+    }
+
+    @Test
+    void aRemovedVersionIsGoneAndCanBeInstalledAgain() throws Exception {
+        var asset = asset("26.15.1", "echo v26.15.1");
+        InstalledRuntime installed = runtimes.install(asset, new ProgressIndicatorBase());
+        InstalledRuntime other = runtimes.install(asset("22.24.0", "echo v22.24.0"), new ProgressIndicatorBase());
+        assertEquals(installed, runtimes.findByProgram(installed.program()).orElseThrow());
+        assertTrue(runtimes.findByProgram(root.resolve("node")).isEmpty());
+        assertTrue(runtimes.findByProgram(null).isEmpty());
+
+        runtimes.remove(installed, new ProgressIndicatorBase());
+
+        assertEquals(List.of(other), runtimes.list());
+        assertEquals(List.of(".lock", "22.24.0"), content());
+        // As by another IDE meanwhile
+        runtimes.remove(installed, new ProgressIndicatorBase());
+        assertEquals(installed, runtimes.install(asset, new ProgressIndicatorBase()));
+    }
+
+    @Test
+    void onlyAVersionOfItsFolderIsRemoved() throws Exception {
+        Path own = Files.createDirectories(root.resolve("own/26.15.1"));
+        var runtime = new InstalledRuntime(RuntimeVersion.of("26.15.1"), own);
+
+        assertThrows(IOException.class, () -> runtimes.remove(runtime, new ProgressIndicatorBase()));
+
+        assertTrue(Files.isDirectory(own));
     }
 
     @Test

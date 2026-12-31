@@ -36,6 +36,7 @@ import java.util.Map;
  *                      doesn't say it.
  * @param neededVersion the {@code version} of the {@code checkRuntime}, as {@code >=25}, or null if it gives none.
  * @param problem       why the runtime can't be used or checked, or null.
+ * @param downloadable  whether LSP4IJ offers to download one which the server can use (#3017).
  */
 @ApiStatus.Internal
 public record RuntimeLookup(@NotNull String runtime,
@@ -45,7 +46,29 @@ public record RuntimeLookup(@NotNull String runtime,
                             @Nullable String shimOf,
                             @Nullable String shimTarget,
                             @Nullable String neededVersion,
-                            @Nullable String problem) {
+                            @Nullable String problem,
+                            boolean downloadable) {
+
+    /**
+     * A runtime which LSP4IJ doesn't offer to download.
+     */
+    public RuntimeLookup(@NotNull String runtime,
+                         @NotNull State state,
+                         @Nullable String version,
+                         @Nullable Path path,
+                         @Nullable String shimOf,
+                         @Nullable String shimTarget,
+                         @Nullable String neededVersion,
+                         @Nullable String problem) {
+        this(runtime, state, version, path, shimOf, shimTarget, neededVersion, problem, false);
+    }
+
+    /**
+     * Returns this runtime as one which LSP4IJ offers to download (#3017).
+     */
+    @NotNull RuntimeLookup asDownloadable() {
+        return new RuntimeLookup(runtime, state, version, path, shimOf, shimTarget, neededVersion, problem, true);
+    }
 
     /**
      * Whether a server can use a runtime.

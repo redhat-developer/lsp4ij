@@ -80,6 +80,13 @@ public class NodejsFetcher implements AssetFetcher {
     }
 
     /**
+     * Returns true if Node.js has an archive for this platform.
+     */
+    static boolean isPlatformSupported() {
+        return Platform.of(LanguageServerTemplate.OS_KEY, CpuArch.CURRENT) != null;
+    }
+
+    /**
      * How Node.js names its archive for a platform.
      *
      * @param key    its name in the {@code files} of a release, as {@code osx-arm64-tar}.
