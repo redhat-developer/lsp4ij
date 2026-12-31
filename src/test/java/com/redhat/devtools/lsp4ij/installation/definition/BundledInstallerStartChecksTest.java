@@ -73,6 +73,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("jdt-ls", "Python"),
             Map.entry("omnisharp-roslyn", ".NET"),
             Map.entry("erlang-ls", "Erlang/OTP"),
+            Map.entry("expert", "Elixir"),
             Map.entry("dart-lsp", "Dart"),
             Map.entry("gopls", "Go"),
             Map.entry("r-languageserver", "R"),

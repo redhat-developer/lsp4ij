@@ -619,6 +619,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [ESLint Language Server](./user-defined-ls/vscode-eslint-language-server.md) 
 * [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)
 * [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md)
+* [Expert](./user-defined-ls/expert.md), for Elixir
 * [Go Language Server](./user-defined-ls/gopls.md)
 * [Godot Language Server](./user-defined-ls/godot.md)
 * [Harper Language Server](./user-defined-ls/harper-ls.md)
