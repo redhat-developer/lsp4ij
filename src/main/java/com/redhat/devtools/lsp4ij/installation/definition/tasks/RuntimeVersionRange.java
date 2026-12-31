@@ -39,7 +39,7 @@ public record RuntimeVersionRange(@Nullable RuntimeVersion from, @Nullable Runti
      * @param text the text, as {@code >=25}.
      * @return the range, or null.
      */
-    static @Nullable RuntimeVersionRange parse(@NotNull String text) {
+    public static @Nullable RuntimeVersionRange parse(@NotNull String text) {
         Matcher matcher = RANGE.matcher(text);
         if (text.isEmpty() || !matcher.matches()) {
             return null;
@@ -48,6 +48,13 @@ public record RuntimeVersionRange(@Nullable RuntimeVersion from, @Nullable Runti
         var before = matcher.group(2) != null ? RuntimeVersion.of(matcher.group(2)) : null;
         return from != null && before != null && from.compareTo(before) >= 0 ? null
                 : new RuntimeVersionRange(from, before);
+    }
+
+    /**
+     * Returns whether the server supports the given version.
+     */
+    public boolean contains(@NotNull RuntimeVersion version) {
+        return !isTooOld(version) && !isTooNew(version);
     }
 
     boolean isTooOld(@NotNull RuntimeVersion version) {

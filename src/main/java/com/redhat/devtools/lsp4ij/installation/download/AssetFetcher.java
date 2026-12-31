@@ -54,9 +54,18 @@ public interface AssetFetcher {
      *                    or null if the lookup doesn't know it.
      * @param publishedAt when the release was published, as the GitHub API gives it, or null if the lookup doesn't
      *                    know it.
+     * @param sha256      the SHA-256 checksum which the file must have, in hexadecimal, or null if the lookup doesn't
+     *                    know it (#3017).
      */
     @ApiStatus.Internal
-    record FoundAsset(@NotNull String downloadUrl, @Nullable String release, @Nullable String publishedAt) {
+    record FoundAsset(@NotNull String downloadUrl,
+                      @Nullable String release,
+                      @Nullable String publishedAt,
+                      @Nullable String sha256) {
+
+        FoundAsset(@NotNull String downloadUrl, @Nullable String release, @Nullable String publishedAt) {
+            this(downloadUrl, release, publishedAt, null);
+        }
     }
 
     /**

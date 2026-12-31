@@ -74,6 +74,8 @@ public class DownloadTask extends InstallerTask {
     private final @Nullable String downloadUrl;
     private final @Nullable DownloadTask.AssetFetcherInfo assetFetcherInfo;
     private final @Nullable DownloadTask.@Nullable OutputInfo outputInfo;
+    // The checksum of the file of the 'url', or null if the installer gives none
+    private final @Nullable String sha256;
 
     public DownloadTask(@Nullable String id,
                         @Nullable String name,
@@ -83,10 +85,30 @@ public class DownloadTask extends InstallerTask {
                         @Nullable DownloadTask.AssetFetcherInfo assetFetcherInfo,
                         @Nullable OutputInfo outputInfo,
                         @NotNull ServerInstallerDescriptor serverInstallerDeclaration) {
+        this(id, name, onFail, onSuccess, downloadUrl, null, assetFetcherInfo, outputInfo, serverInstallerDeclaration);
+    }
+
+    /**
+     * Creates a download which checks the file of its {@code url} (#3017).
+     *
+     * @param sha256 the SHA-256 checksum of the file of the {@code url}, in hexadecimal, or null to not check it. No
+     *               file matches another text, as an empty one: a mistake in it never installs a file unchecked.
+     */
+    @ApiStatus.Internal
+    public DownloadTask(@Nullable String id,
+                        @Nullable String name,
+                        @Nullable InstallerTask onFail,
+                        @Nullable InstallerTask onSuccess,
+                        @Nullable String downloadUrl,
+                        @Nullable String sha256,
+                        @Nullable DownloadTask.AssetFetcherInfo assetFetcherInfo,
+                        @Nullable OutputInfo outputInfo,
+                        @NotNull ServerInstallerDescriptor serverInstallerDeclaration) {
         super(id, name, onFail, onSuccess, serverInstallerDeclaration);
         this.downloadUrl = downloadUrl;
         this.assetFetcherInfo = assetFetcherInfo;
         this.outputInfo = outputInfo;
+        this.sha256 = sha256;
     }
 
     private static String extractFileName(String url) {
@@ -174,6 +196,11 @@ public class DownloadTask extends InstallerTask {
                     found.source(),
                     lookupMillis);
             context.print("\nDownloaded asset done in " + downloadedAsset.toString());
+            if (found.sha256() != null && !hasChecksum(downloadedAsset, found.sha256(), context)) {
+                // Before anything of it is extracted or replaces the server which is installed
+                NioFiles.deleteRecursively(tempDir);
+                return false;
+            }
 
             // Create output directory where downloaded file must be extracted
             String dir = getDir();
@@ -292,6 +319,26 @@ public class DownloadTask extends InstallerTask {
     }
 
     /**
+     * Returns whether the given file, which was downloaded, has the given SHA-256 checksum, and says it if it doesn't.
+     */
+    private boolean hasChecksum(@NotNull Path file,
+                                @NotNull String expected,
+                                @NotNull InstallerContext context) throws IOException {
+        String actual = DownloadUtils.sha256(file);
+        if (actual.equalsIgnoreCase(expected.trim())) {
+            context.print("The SHA-256 checksum matches: " + actual);
+            return true;
+        }
+        String error = "The SHA-256 checksum of " + file.getFileName() + " is " + actual + ", and not "
+                + (expected.isBlank() ? "known for this platform" : expected.trim())
+                + ". The file may be damaged, or not the expected one, so it wasn't installed.";
+        printLoggedError(error, context);
+        context.addErrorMessage(StringUtil.escapeXmlEntities(error));
+        LOGGER.warn("Installer '{}': {}", getServerInstallerDeclaration().getName(), error);
+        return false;
+    }
+
+    /**
      * Prints the given error, which this task logs itself, with what it downloaded: the IDE's log gets the printed
      * error at DEBUG only, so that it doesn't have it twice.
      *
@@ -360,7 +407,7 @@ public class DownloadTask extends InstallerTask {
 
     private @NotNull DownloadUrl getDownloadUrl(@NotNull InstallerContext context) {
         if (assetFetcherInfo == null) {
-            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "", false, null);
+            return new DownloadUrl(downloadUrl, "its 'url'", List.of(), false, "", false, null, sha256);
         }
         AssetFetcher assetFetcher = assetFetcherInfo.assetFetcher();
         var reporter = new FailureReasonsReporter(context, new ArrayList<>());
@@ -369,7 +416,8 @@ public class DownloadTask extends InstallerTask {
                 reporter);
         String url = asset != null ? asset.downloadUrl() : null;
         if (url != null) {
-            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "", false, asset.release());
+            return new DownloadUrl(url, assetFetcher.getSource(), List.of(), false, "", false, asset.release(),
+                    asset.sha256());
         }
         if (assetFetcher instanceof GitHubAssetFetcher github) {
             // The latest release, which GitHub serves without its API, rather than the fixed 'url', which may be much
@@ -379,16 +427,18 @@ public class DownloadTask extends InstallerTask {
                     reporter);
             if (url != null) {
                 return new DownloadUrl(url, github.getSource(), List.copyOf(reporter.failureReasons()), false, "",
-                        true, null);
+                        true, null, null);
             }
         }
-        context.print("Cannot retrieve url from 'github/asset', 'maven', fallback to the 'url' JSON property");
+        context.print("Cannot retrieve url from 'github/asset', 'maven', 'nodejs', fallback to the 'url' "
+                + "JSON property");
         LOGGER.info("Installer '{}': no download URL from {}; falling back to the 'url' of the download: {}",
                 getServerInstallerDeclaration().getName(),
                 assetFetcher.getSource(),
                 downloadUrl != null ? SecretRedactor.redact(downloadUrl) : "none");
-        return new DownloadUrl(downloadUrl, "its 'url', since its 'github' or 'maven' gave none",
-                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource(), false, null);
+        return new DownloadUrl(downloadUrl, "its 'url', since its 'github', 'maven' or 'nodejs' gave none",
+                List.copyOf(reporter.failureReasons()), true, assetFetcher.getSource(), false, null,
+                sha256);
     }
 
     /**
@@ -404,6 +454,7 @@ public class DownloadTask extends InstallerTask {
      *                       gave no releases.
      * @param release        the release of the asset which the asset fetcher found, as the tag of a GitHub release,
      *                       or null if the URL comes from elsewhere, or the fetcher doesn't know it.
+     * @param sha256         the SHA-256 checksum which the file must have, or null if none is known (#3017).
      */
     private record DownloadUrl(@Nullable String url,
                                @NotNull String source,
@@ -411,7 +462,8 @@ public class DownloadTask extends InstallerTask {
                                boolean fallback,
                                @NotNull String lookup,
                                boolean withoutApi,
-                               @Nullable String release) {
+                               @Nullable String release,
+                               @Nullable String sha256) {
     }
 
     /**

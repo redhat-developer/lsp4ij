@@ -55,7 +55,15 @@ final class LocalHttpServer implements AutoCloseable {
      * @param headers the headers of the response.
      * @param body    the body of the response.
      */
-    record Response(int code, @NotNull Map<String, String> headers, @NotNull String body) {
+    record Response(int code, @NotNull Map<String, String> headers, byte @NotNull [] body) {
+
+        Response(int code, @NotNull Map<String, String> headers, @NotNull String body) {
+            this(code, headers, body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        static @NotNull Response ok(byte @NotNull [] body) {
+            return new Response(200, Map.of(), body);
+        }
 
         static @NotNull Response ok(@NotNull String body) {
             return new Response(200, Map.of(), body);
@@ -162,7 +170,7 @@ final class LocalHttpServer implements AutoCloseable {
             response.headers().forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
             // A HEAD request, as for the asset of the latest release (#2834), gets the headers only
             byte[] body = "HEAD".equals(exchange.getRequestMethod()) ? new byte[0]
-                    : response.body().getBytes(StandardCharsets.UTF_8);
+                    : response.body();
             exchange.sendResponseHeaders(response.code(), body.length > 0 ? body.length : -1);
             if (body.length > 0) {
                 try (OutputStream out = exchange.getResponseBody()) {

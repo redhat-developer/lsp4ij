@@ -76,7 +76,7 @@ public record RuntimeVersion(@NotNull String text,
     /**
      * Returns the version with the given numbers, as {@code 22.11.0}.
      */
-    static @NotNull RuntimeVersion of(@NotNull String numbers) {
+    public static @NotNull RuntimeVersion of(@NotNull String numbers) {
         return create(numbers, null);
     }
 

@@ -10,6 +10,7 @@ package com.redhat.devtools.lsp4ij.installation.download;
 import com.intellij.openapi.util.io.NioFiles;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.archivers.tar.TarConstants;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -126,6 +127,14 @@ public class DownloadUtilsTest {
         assertEquals("server", Files.readString(outputDir.resolve("bin/server")));
     }
 
+    @Test
+    void theChecksumOfAFile() throws IOException {
+        Path file = Files.writeString(dir.resolve("file"), "abc");
+
+        // As FIPS 180-2 gives it
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", DownloadUtils.sha256(file));
+    }
+
     private void assertExtracts(@NotNull Path asset,
                                 @NotNull String root,
                                 @NotNull Map<String, String> files) throws IOException {
@@ -149,7 +158,14 @@ public class DownloadUtilsTest {
     /**
      * Returns a tar of the given files, sorted by name, with their content.
      */
-    private static byte[] tar(@NotNull Map<String, String> files) throws IOException {
+    static byte[] tar(@NotNull Map<String, String> files) throws IOException {
+        return tar(files, Map.of());
+    }
+
+    /**
+     * Returns a tar of the given files, and of the given symbolic links with their targets.
+     */
+    static byte[] tar(@NotNull Map<String, String> files, @NotNull Map<String, String> links) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var tar = new TarArchiveOutputStream(bytes)) {
             for (String name : files.keySet().stream().sorted().toList()) {
@@ -160,6 +176,12 @@ public class DownloadUtilsTest {
                 tar.write(content);
                 tar.closeArchiveEntry();
             }
+            for (var link : links.entrySet()) {
+                var entry = new TarArchiveEntry(link.getKey(), TarConstants.LF_SYMLINK);
+                entry.setLinkName(link.getValue());
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
         }
         return bytes.toByteArray();
     }
@@ -167,7 +189,7 @@ public class DownloadUtilsTest {
     /**
      * Returns a zip of the given files, sorted by name, with their content.
      */
-    private static byte[] zip(@NotNull Map<String, String> files) throws IOException {
+    static byte[] zip(@NotNull Map<String, String> files) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes)) {
             for (String name : files.keySet().stream().sorted().toList()) {
@@ -179,7 +201,7 @@ public class DownloadUtilsTest {
         return bytes.toByteArray();
     }
 
-    private static byte[] xz(byte[] content) throws IOException {
+    static byte[] xz(byte[] content) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var xz = new XZOutputStream(bytes, new LZMA2Options())) {
             xz.write(content);

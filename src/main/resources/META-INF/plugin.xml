@@ -56,6 +56,7 @@
       <li>The <code>Runtimes</code> page also lists the runtimes of the servers which were added from a template before it had a runtime check, as those before 0.31.0, and names the servers whose runtime isn't known (#3010)</li>
       <li>The details of a language server show the runtime which it needs, with its version, or that it is missing or too old, as a link to the <code>Runtimes</code> page (#3011)</li>
       <li>The notifications which say how an installation or a check of a server ended, and why it can't start, name the kind of the server too, as <code>Installation of Ruby Debug (debug adapter) failed.</code>, and are translated to Chinese (#3014)</li>
+      <li>The <code>download</code> task of an <code>installer.json</code> checks the file with a <code>sha256</code>, and downloads Node.js for the OS and the architecture with <code>nodejs</code>, whose checksum it always checks. A file with another checksum isn't installed (#3017)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 

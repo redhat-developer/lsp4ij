@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.installation.download;
 
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.util.io.Decompressor;
+import com.intellij.util.io.DigestUtil;
 import com.intellij.util.io.HttpRequests;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.tukaani.xz.XZInputStream;
@@ -23,8 +25,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -48,6 +52,25 @@ public class DownloadUtils {
                                 @Nullable ProgressIndicator progressIndicator) throws IOException {
         HttpRequests.request(downloadUrl)
                 .saveToFile(downloadedFile, progressIndicator, true);
+    }
+
+    /**
+     * Returns the SHA-256 checksum of the given file, in lower case hexadecimal.
+     *
+     * @param file the file.
+     * @return the checksum.
+     * @throws IOException if the file can't be read.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String sha256(@NotNull Path file) throws IOException {
+        MessageDigest digest = DigestUtil.sha256();
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int read = in.read(buffer); read >= 0; read = in.read(buffer)) {
+                digest.update(buffer, 0, read);
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     @FunctionalInterface
