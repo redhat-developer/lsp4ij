@@ -7,8 +7,8 @@ files, it gives the errors, completion, hover, navigation, rename and quick fixe
 
 ## Install the language server
 
-You need [Node.js](https://nodejs.org/en/download) 22.22.3 or later, 24.15 or later, or 26 or later, with `npm`, on your
-PATH.
+You need [Node.js](https://nodejs.org/en/download) with `npm` on your PATH: 22 from 22.22.3 on, 24 from 24.15 on, or 26
+and later. The server doesn't support 23, 25, and older versions of 22 and 24.
 
 1. Open the [New Language Server dialog](../UserDefinedLanguageServer.md#new-language-server-dialog).
 2. Select `Angular Language Server` as the template.
