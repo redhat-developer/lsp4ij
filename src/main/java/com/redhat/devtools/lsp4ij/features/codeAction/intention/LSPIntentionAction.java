@@ -33,8 +33,10 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
@@ -106,7 +108,7 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
         super.setLazyCodeActions(intentionCodeActionSupport);
         // The first check made for the time the user asks sends the request again, also when the answer to the same
         // request is there: the EDT, which doesn't wait for the answer, keeps the one it has
-        intentionCodeActionSupport.getCodeActions(params,
+        var requested = intentionCodeActionSupport.getCodeActions(params,
                 ApplicationManager.getApplication().isDispatchThread() ? null : invocation);
         if (ProjectIndexingManager.isIndexingAll()) {
             // Asked while indexing too, as this action is DumbAware: it loads no code action then
@@ -118,10 +120,32 @@ public abstract class LSPIntentionAction extends LSPLazyCodeActionIntentionActio
             // The code actions are loaded: the editor offers the one at this index, or none. A check which ends before
             // they are, as one which gives way to a write action, or is cancelled, leaves the one it offered before,
             // which is applied only as long as the text it was offered for is unchanged.
-            offer(editor, file, selection, loaded);
+            if (isAnswerOf(requested, getIndex(), loaded)) {
+                offer(editor, file, selection, loaded);
+            }
             return isValidCodeAction(loaded);
         }
         return isStillOffered(editor, file);
+    }
+
+    /**
+     * Returns false if the given code action, loaded at the given index, isn't of the answer to the given request. The
+     * editors of a file share its code actions: a check in another editor, for another selection, can cancel the
+     * request of this one and send its own before this one loads the code action.
+     */
+    static boolean isAnswerOf(@NotNull CompletableFuture<List<CodeActionData>> requested,
+                              int index,
+                              @NotNull Either<CodeActionData, Boolean> loaded) {
+        if (!requested.isDone()) {
+            // The code actions of before the user asked for them, at the same caret
+            return true;
+        }
+        if (requested.isCompletedExceptionally()) {
+            return false;
+        }
+        var codeActions = requested.getNow(null);
+        return loaded.isRight()
+                || codeActions != null && index < codeActions.size() && codeActions.get(index) == loaded.getLeft();
     }
 
     /**
