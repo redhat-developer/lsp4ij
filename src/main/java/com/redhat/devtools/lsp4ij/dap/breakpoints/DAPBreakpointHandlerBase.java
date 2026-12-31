@@ -20,6 +20,7 @@ import com.intellij.xdebugger.breakpoints.XBreakpoint;
 import com.intellij.xdebugger.breakpoints.XBreakpointType;
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
+import com.redhat.devtools.lsp4ij.dap.DAPErrors;
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor;
 import com.redhat.devtools.lsp4ij.internal.CompletableFutures;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
@@ -28,6 +29,8 @@ import org.eclipse.lsp4j.debug.services.IDebugProtocolServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -41,6 +44,8 @@ import static com.redhat.devtools.lsp4ij.dap.DAPIJUtils.*;
  * Abstract Debug Adapter Protocol (DAP) breakpoint handler.
  */
 public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends BreakpointHandlerBase<B> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DAPBreakpointHandlerBase.class);
 
     private static final SourceBreakpoint[] EMPTY_SOURCE_BREAKPOINTS = new SourceBreakpoint[0];
 
@@ -318,6 +323,15 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                                                    @NotNull Object token) {
         CompletableFuture<SetBreakpointsResponse> future = debugProtocolServer.setBreakpoints(arguments);
         return future
+                .whenComplete((response, error) -> {
+                    if (error != null) {
+                        // The future still fails, as a refusal ends the start of a debug session (#2939)
+                        inTurn(() -> {
+                            applyRefusal(debugProtocolServer, arguments, ijBreakpoints, token, error);
+                            return null;
+                        });
+                    }
+                })
                 .thenAccept(response -> {
                     var breakpoints = response.getBreakpoints();
                     if (breakpoints == null) {
@@ -328,6 +342,37 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                         return null;
                     });
                 });
+    }
+
+    /**
+     * Shows the IJ breakpoints of the given refused request as invalid, with the message of the DAP server, unless a
+     * later request replaced it (see {@link #applyAnswer}). During a session, nothing else says that the DAP server
+     * refused them (#3029).
+     */
+    private void applyRefusal(@NotNull IDebugProtocolServer debugProtocolServer,
+                              @NotNull SetBreakpointsArguments arguments,
+                              @NotNull List<@Nullable B> ijBreakpoints,
+                              @NotNull Object token,
+                              @NotNull Throwable error) {
+        if (isReplaced(debugProtocolServer, arguments, token)) {
+            return;
+        }
+        String message = DAPErrors.getMessage(error);
+        LOGGER.warn("The debug adapter refused the breakpoints of '{}': {}", arguments.getSource().getPath(), message);
+        updateBreakpointsOfFailedRequest(debugProtocolServer, ijBreakpoints.stream()
+                .filter(breakpoint -> breakpoint != null && !shadowedBreakpoints.contains(breakpoint))
+                .toList(), message);
+    }
+
+    /**
+     * Returns true if a later request of the given DAP server for the same source replaced the one with the given
+     * token: its breakpoints may have changed or moved to another source since, so the answer to the older one must
+     * not override the state of the later one.
+     */
+    private boolean isReplaced(@NotNull IDebugProtocolServer debugProtocolServer,
+                               @NotNull SetBreakpointsArguments arguments,
+                               @NotNull Object token) {
+        return latestRequests.get(new ServerSource(debugProtocolServer, arguments.getSource())) != token;
     }
 
     /**
@@ -347,9 +392,7 @@ public abstract class DAPBreakpointHandlerBase<B extends XBreakpoint<?>> extends
                              @NotNull List<@Nullable B> ijBreakpoints,
                              @NotNull Object token,
                              @NotNull Breakpoint @NotNull [] breakpoints) {
-        // A later request of this DAP server for this source replaced this one: its breakpoints may have changed or
-        // moved to another source since, so this response must not override the state of the later one
-        if (latestRequests.get(new ServerSource(debugProtocolServer, arguments.getSource())) != token) {
+        if (isReplaced(debugProtocolServer, arguments, token)) {
             return;
         }
         for (int i = 0; i < breakpoints.length; i++) {
