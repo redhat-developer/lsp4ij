@@ -38,6 +38,12 @@ final class VSCodeSettingsSchema {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(VSCodeSettingsSchema.class);
 
+    /**
+     * The most settings of a language server which have a dotted key: definitions which refer to others twice each can
+     * make millions of a small schema. The settings in the objects are all there.
+     */
+    static final int MAX_SETTINGS = 20_000;
+
     private static final String PROPERTIES = "properties";
     private static final String DEFINITIONS = "definitions";
     private static final String ANY_OF = "anyOf";
@@ -140,6 +146,9 @@ final class VSCodeSettingsSchema {
         }
         if (setting instanceof JsonObject object && object.get(PROPERTIES) instanceof JsonObject members) {
             for (var member : members.entrySet()) {
+                if (settings.size() >= MAX_SETTINGS) {
+                    return;
+                }
                 String dotted = key + "." + member.getKey();
                 settings.putIfAbsent(dotted, member.getValue());
                 addDottedKeys(dotted, member.getValue(), schema, references, settings);

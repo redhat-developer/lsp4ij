@@ -70,6 +70,20 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         assertEquals(Set.of("a", "a.b", "a.again", "c"), properties.keySet());
     }
 
+    public void testASchemaWhichBranchesHasALimitedNumberOfDottedKeys() {
+        var definitions = new StringBuilder("\"d0\": {\"type\": \"boolean\"}");
+        for (int i = 1; i <= 24; i++) {
+            definitions.append(", \"d%d\": {\"properties\": {\"l\": {\"$ref\": \"#/definitions/d%d\"}, "
+                    .formatted(i, i - 1)).append("\"r\": {\"$ref\": \"#/definitions/d%d\"}}}".formatted(i - 1));
+        }
+        var result = create("{\"definitions\": {" + definitions + "}, \"properties\": {"
+                + "\"a\": {\"$ref\": \"#/definitions/d24\"}, \"b\": {\"type\": \"string\"}}}");
+        var properties = result.getAsJsonObject("properties");
+        assertEquals(VSCodeSettingsSchema.MAX_SETTINGS, properties.size());
+        assertTrue("the other settings stay", properties.has("b"));
+        assertReferences(result, properties);
+    }
+
     public void testWhatIsNoSchemaIsLeftOut() {
         assertProperties("{\"a\": {}}", "{\"properties\": ", "[]", "{}", "{\"properties\": 1}",
                 "{\"properties\": {\"a\": {}, \"files.a\": {}, \"$schema\": {}}}");
@@ -86,6 +100,10 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         assertTrue(result.getAsJsonObject("properties").has("gopls"));
         assertTrue(result.getAsJsonObject("properties").has("typescript.format.indentSize"));
         assertReferences(result, result);
+        for (String schema : schemas) {
+            int size = create(schema).getAsJsonObject("properties").size();
+            assertTrue("each setting has its dotted key: " + size, size < VSCodeSettingsSchema.MAX_SETTINGS / 2);
+        }
     }
 
     private static void assertReferences(@NotNull JsonObject root, @NotNull JsonElement element) {

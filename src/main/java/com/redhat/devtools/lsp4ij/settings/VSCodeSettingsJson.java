@@ -21,6 +21,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.redhat.devtools.lsp4ij.client.SettingsHelper;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -28,6 +29,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -88,10 +90,18 @@ public final class VSCodeSettingsJson {
         // Without it, Gson reads an unfinished word as a string, as "tru"
         var reader = new JsonReader(new StringReader(json));
         reader.setStrictness(Strictness.STRICT);
-        if (JsonParser.parseReader(reader) instanceof JsonObject settings) {
-            return settings;
+        if (!(JsonParser.parseReader(reader) instanceof JsonObject settings)) {
+            throw new JsonSyntaxException("The value is not a JSON object");
         }
-        throw new JsonSyntaxException("The value is not a JSON object");
+        try {
+            // Gson reads the first value only, as before a } too many
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                throw new JsonSyntaxException("The JSON object is followed by something else");
+            }
+        } catch (IOException e) {
+            throw new JsonSyntaxException(e);
+        }
+        return settings;
     }
 
     /**
