@@ -131,7 +131,7 @@ public class FailedInstallationTest extends BasePlatformTestCase {
         PlatformTestUtil.waitWithEventsDispatching("The failure must be notified", () -> !notifications.isEmpty(), TIMEOUT);
         assertSize(1, notifications);
         assertEquals(NotificationType.ERROR, notifications.get(0).getType());
-        assertEquals("Installation of <code>Test server</code> failed.", notifications.get(0).getTitle());
+        assertEquals("Installation of Test server (language server) failed.", notifications.get(0).getTitle());
     }
 
     public void testTheChecksOfTheFilesOfALanguageServerDontRunAFailedInstallerAgain() throws Exception {

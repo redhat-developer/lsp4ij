@@ -55,6 +55,7 @@
       <li><code>Settings | Languages &amp; Frameworks | Language Servers (LSP4IJ) | Runtimes</code> lists the runtimes which your language servers and debug adapters need, as Node.js or Java, with the version and the path which LSP4IJ finds for them, the servers which use them, and whether one is missing or too old. The <code>checkRuntime</code> of an <code>installer.json</code> can say which versions the server supports, with <code>version</code>, as <code>&gt;=25</code>, which only this list compares (#3007)</li>
       <li>The <code>Runtimes</code> page also lists the runtimes of the servers which were added from a template before it had a runtime check, as those before 0.31.0, and names the servers whose runtime isn't known (#3010)</li>
       <li>The details of a language server show the runtime which it needs, with its version, or that it is missing or too old, as a link to the <code>Runtimes</code> page (#3011)</li>
+      <li>The notifications which say how an installation or a check of a server ended, and why it can't start, name the kind of the server too, as <code>Installation of Ruby Debug (debug adapter) failed.</code>, and are translated to Chinese (#3014)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 

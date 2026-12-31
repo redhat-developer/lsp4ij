@@ -196,8 +196,8 @@ public class CheckRuntimeTask extends InstallerTask {
         String error = getCommandError(exec, context);
         if (error != null) {
             // Not a runtime which doesn't run: the installer has to be fixed
-            String installerName = getServerInstallerDeclaration().getName();
-            fail(context, "The installer of " + installerName + " has an error",
+            fail(context, LanguageServerBundle.message("server.installer.error.title",
+                            getServerInstallerDeclaration().getNameWithKind()),
                     "<p>Its check <i>" + escapeXmlEntities(getName() != null ? getName() : "checkRuntime")
                             + "</i> can't run: " + escapeXmlEntities(error) + ".</p>", List.of(), true);
             return false;
@@ -420,7 +420,8 @@ public class CheckRuntimeTask extends InstallerTask {
             actions.add(createSetVersionAction(fix, runtimeName, beforeStart ? context.getStartAgain() : null, project,
                     null));
         }
-        fail(context, runtimeName + " doesn't run", content, actions, false);
+        fail(context, LanguageServerBundle.message("server.installer.runtime.does.not.run.title", runtimeName),
+                content, actions, false);
     }
 
     /**

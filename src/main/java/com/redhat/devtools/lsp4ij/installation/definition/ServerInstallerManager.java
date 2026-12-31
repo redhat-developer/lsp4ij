@@ -23,6 +23,7 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
 import com.redhat.devtools.lsp4ij.installation.PrintableProgressIndicator;
@@ -35,6 +36,7 @@ import kotlinx.coroutines.JobKt;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.PropertyKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -118,14 +120,14 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         return ApplicationManager.getApplication().getService(ServerInstallerManager.class);
     }
 
-    private static @NotNull Notification getNotification(@NotNull String name,
+    private static @NotNull Notification getNotification(@NotNull ServerInstallerDescriptor installerDescriptor,
                                                          @NotNull InstallerContext context,
                                                          boolean hasError) {
         var message = NotificationLinks.extract(getMessage(context));
         // A warning of a task, as a download which installed the fixed version of its 'url' (#1961)
         boolean hasWarning = context.getStatus().stream().anyMatch(item -> item.level() == Level.WARNING);
         var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                getNotificationTitle(name, context.getAction(), hasError),
+                getNotificationTitle(installerDescriptor, context.getAction(), hasError),
                 message.html(),
                 hasError ? NotificationType.ERROR : hasWarning ? NotificationType.WARNING : NotificationType.INFORMATION);
         // The links of the messages of the tasks, as the documentation of a key of the installer, are actions, before
@@ -149,14 +151,26 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
      * Returns the title of the notification which says how the given action ended: Check Installation installs nothing,
      * so it says whether the server is installed, not that an installation completed (#2888).
      */
-    private static @NotNull String getNotificationTitle(@NotNull String name,
+    private static @NotNull String getNotificationTitle(@NotNull ServerInstallerDescriptor installerDescriptor,
                                                         @NotNull InstallerContext.InstallerAction action,
                                                         boolean hasError) {
-        String code = "<code>" + name + "</code>";
         if (action == InstallerContext.InstallerAction.CHECK) {
-            return hasError ? "The check of " + code + " failed." : code + " is installed.";
+            return getTitle(hasError ? "server.installer.result.check.failed.title"
+                    : "server.installer.result.check.succeeded.title", installerDescriptor);
         }
-        return "Installation of " + code + (hasError ? " failed." : " completed successfully.");
+        return getTitle(hasError ? "server.installer.result.install.failed.title"
+                : "server.installer.result.install.succeeded.title", installerDescriptor);
+    }
+
+    /**
+     * Returns the given title of a notification, in HTML, with the name of the server, and with its kind, as the
+     * question whether to install it has them (#3014). The name comes from the installer, which the user can write.
+     */
+    private static @NotNull String getTitle(
+            @NotNull @PropertyKey(resourceBundle = LanguageServerBundle.BUNDLE) String key,
+            @NotNull ServerInstallerDescriptor installerDescriptor) {
+        return StringUtil.escapeXmlEntities(
+                LanguageServerBundle.message(key, installerDescriptor.getNameWithKind()));
     }
 
     private static @NotNull String getMessage(@NotNull InstallerContext context) {
@@ -209,7 +223,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         }
         if (!hasTaskToExecute(serverInstallerDescriptor, context.getAction())) {
             // Else the installation would do nothing, and report that it completed successfully (#1229)
-            notifyNothingToExecute(installerName, context);
+            notifyNothingToExecute(serverInstallerDescriptor, context);
             return;
         }
         StringBuilder title = new StringBuilder();
@@ -263,14 +277,16 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         }
     }
 
-    private static void notifyNothingToExecute(@NotNull String name, @NotNull InstallerContext context) {
+    private static void notifyNothingToExecute(@NotNull ServerInstallerDescriptor installerDescriptor,
+                                               @NotNull InstallerContext context) {
         boolean check = context.getAction() == InstallerContext.InstallerAction.CHECK;
         String task = check ? "check" : "run";
         context.clear();
-        context.print(name);
+        context.print(installerDescriptor.getName());
         context.printError("The installer has no \"" + task + "\".");
         var notification = new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                (check ? "Nothing to check for <code>" : "Nothing to install for <code>") + name + "</code>.",
+                getTitle(check ? "server.installer.nothing.to.check.title"
+                        : "server.installer.nothing.to.install.title", installerDescriptor),
                 "The installer has no <code>" + task + "</code>.",
                 NotificationType.WARNING);
         notify(notification, context);
@@ -290,7 +306,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         context.log(Level.WARNING, refusal);
         if (notify) {
             notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                    "<code>" + installerDescriptor.getName() + "</code> needs a newer LSP4IJ.",
+                    getTitle("server.installer.newer.lsp4ij.title", installerDescriptor),
                     refusal,
                     NotificationType.ERROR), context);
         }
@@ -314,7 +330,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         LOGGER.warn("{} The server starts without the check and the run of its installer.", refusal);
         if (installerDescriptor.markNewerLsp4ijReported()) {
             Notifications.Bus.notify(new Notification(ServerMessageHandler.LSP_WINDOW_SHOW_MESSAGE_GROUP_ID,
-                    "The installation of <code>" + installerDescriptor.getName() + "</code> isn't checked.",
+                    getTitle("server.installer.not.checked.title", installerDescriptor),
                     refusal + " The server starts without the check and the run of its installer.",
                     NotificationType.WARNING), project);
         }
@@ -335,7 +351,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
             return false;
         }
         if (!hasTaskToExecute(installerDescriptor, context.getAction()) && context.isShowNotification()) {
-            notifyNothingToExecute(installerDescriptor.getName(), context);
+            notifyNothingToExecute(installerDescriptor, context);
             return false;
         }
         context.log(Level.INFO, switch (context.getAction()) {
@@ -392,7 +408,7 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
                 ? (hasError ? "the check failed" : "the check passed")
                 : (hasError ? "the installation failed" : "the installation completed successfully"));
         if (context.isShowNotification()) {
-            Notification notification = getNotification(installerDescriptor.getName(), context, hasError);
+            Notification notification = getNotification(installerDescriptor, context, hasError);
             notify(notification, context);
         }
         return !hasError;
@@ -451,7 +467,8 @@ public class ServerInstallerManager extends InstallerTaskRegistry implements Dis
         if (!started && context.getStartFailure() == null) {
             // The names come from the installer, which the user can write
             String name = StringUtil.escapeXmlEntities(installerDescriptor.getName());
-            context.setStartFailure(new InstallerContext.StartFailure("<code>" + name + "</code> can't start",
+            context.setStartFailure(new InstallerContext.StartFailure(
+                    getTitle("server.installer.start.failed.title", installerDescriptor),
                     "The check before the start of <code>" + name + "</code>" + (start.getName() != null ?
                             ", <i>" + StringUtil.escapeXmlEntities(start.getName()) + "</i>," : "")
                             + " failed. The console of its installer and the IDE's log have its output.",

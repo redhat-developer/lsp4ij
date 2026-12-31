@@ -355,7 +355,7 @@ public class UnresolvedPropertyTest {
         var failure = startFileExists(Map.of("showMessage",
                 Map.of("name", "Not installed", "content", "Install it")));
         assertNotNull(failure);
-        assertEquals("The installer of My server has an error", failure.title());
+        assertEquals("The installer of My server (language server) has an error", failure.title());
         assertTrue(failure.content().contains("its file &#39;" + TYPO + "/server&#39; has " + TYPO
                 + ", which the installer doesn&#39;t have"), failure.content());
 
@@ -473,7 +473,7 @@ public class UnresolvedPropertyTest {
     private static void assertInstallerError(@Nullable InstallerContext.StartFailure failure, @NotNull String key,
                                              @NotNull String property) {
         assertNotNull(failure);
-        assertEquals("The installer of My server has an error", failure.title());
+        assertEquals("The installer of My server (language server) has an error", failure.title());
         assertTrue(failure.content().contains("its " + key), failure.content());
         assertTrue(failure.content().contains("has " + property + ", which the installer doesn&#39;t have"), failure.content());
     }

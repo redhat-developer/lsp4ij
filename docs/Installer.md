@@ -45,7 +45,7 @@ It should follow this structure:
 | Key                    | Value                                                                                                                                                           | Default                                                     |
 |------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------|
 | `id`                   | the name of the folder where the installer installs its server, `${serverDist}`, unless it declares `serverDist`, see [Properties](#properties) | none: no `${serverDist}` unless the installer declares it |
-| `name`                 | the name of the installation, in its console and its notifications, as "Installation of `name` completed successfully." or "`name` is installed." after a check | `Untitled`                                                  |
+| `name`                 | the name of the installation, in its console and its notifications, as "Installation of `name` (language server) completed successfully." or "`name` (language server) is installed." after a check | `Untitled`                                                  |
 | `executeOnStartServer` | `true` checks the installation at the first start of the language server in each IDE session, not only at its first start ever                                  | `false`                                                     |
 | `properties`           | strings, numbers or booleans, which the tasks take as `${name}`, see [Properties](#properties)                                                                  | none                                                        |
 | `check`                | the task which checks that the server is installed                                                                                                              | none: the server counts as installed when it starts         |
@@ -1002,7 +1002,7 @@ When a download without `url` fails for one of these reasons, the notification o
 too, as the console does, and so does the notification of a download of the latest release without the API (see
 [GitHub asset download](#github-asset-download)). At the rate limit, for example:
 
-> Installation of `rust-analyzer` failed.
+> Installation of rust-analyzer (language server) failed.
 >
 > GitHub API rate limit reached: 60 requests an hour (HTTP 403). It resets at 15:35:07 (local time). A GitHub token in
 > Settings | Languages & Frameworks | Language Servers (LSP4IJ), tab Configuration, or in the environment variable GITHUB_TOKEN of the
