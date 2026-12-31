@@ -124,10 +124,11 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
     }
 
     public void testAnEmptyEditIsShown() {
+        // Offered once: a restart of the highlighting which is late would fail the highlighting of a later round
+        var intention = intention();
         for (var edit : List.of(new WorkspaceEdit(), new WorkspaceEdit(Map.of()), new WorkspaceEdit(List.of()),
                 new WorkspaceEdit(Map.of("file:///test.failure", List.of())))) {
             hints.clear();
-            var intention = intention();
             resolveTo(edit, null);
 
             invoke(intention);
