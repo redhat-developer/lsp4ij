@@ -76,6 +76,26 @@ public class BundledDebugAdapterTemplatesTest extends BasePlatformTestCase {
         assertEquals(List.of("Attach to a .NET process"), names(template, DebugMode.ATTACH));
     }
 
+    /**
+     * The debug adapter of the Godot editor runs already, and starts a scene itself: its attach configurations connect
+     * to it, and those which start a scene have the request {@code launch} (#3021).
+     */
+    public void testGodotConnectsToTheDebugAdapterOfItsEditorWhichStartsTheScene() {
+        var template = template("godot");
+        assertNull("nothing to start", template.getOSProgramArgs());
+        assertEquals("127.0.0.1", template.getAttachAddress());
+        assertEquals("6006", template.getAttachPort());
+        assertFalse(template.isAttachStartServer());
+        assertContainsElements(patterns(template), "*.gd");
+        assertEmpty(names(template, DebugMode.LAUNCH));
+        assertEquals(List.of("Run the main scene", "Run the current scene of the Godot editor",
+                "Attach to the scene which runs"), names(template, DebugMode.ATTACH));
+        assertEquals(List.of("launch", "launch", "attach"), template.getLaunchConfigurations().stream()
+                .map(configuration -> JsonParser.parseString(configuration.getContent()).getAsJsonObject()
+                        .get("request").getAsString())
+                .toList());
+    }
+
     public void testEmmyLuaDapDebugsLuaWithAConfigurationThatConnectsToTheProgram() {
         var template = template("emmylua-dap");
         assertContainsElements(patterns(template), "*.lua");

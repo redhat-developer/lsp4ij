@@ -1,0 +1,5 @@
+{
+  "type": "godot",
+  "name": "Attach to the scene which runs",
+  "request": "attach"
+}

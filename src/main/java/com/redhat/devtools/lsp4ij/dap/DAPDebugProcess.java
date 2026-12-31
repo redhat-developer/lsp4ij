@@ -365,7 +365,7 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                         };
 
                         // 2. Connect DAP client to the DAP server by using Socket port or simple streams.
-                        DebugMode debugMode = dapState.getDebugMode();
+                        DebugMode debugMode = dapState.getRequest(dapParameters);
                         ServerTrace serverTrace = dapState.getServerTrace();
                         var parameters = launchOrAttachArguments(dapParameters, debugMode, isDebug);
                         if (restartData != null) {
@@ -2039,7 +2039,8 @@ public class DAPDebugProcess extends XDebugProcess implements Disposable {
                 // ${file} is the file of the run, which can't send ${file} as it is either
                 descriptor.checkFile();
             }
-            configuration = launchOrAttachArguments(dapState.getDAPParameters(), dapState.getDebugMode(), isDebug);
+            var parameters = dapState.getDAPParameters();
+            configuration = launchOrAttachArguments(parameters, dapState.getRequest(parameters), isDebug);
         } catch (Exception e) {
             print(DAPBundle.message("dap.session.restart.failed", e.getMessage()), ConsoleViewContentType.ERROR_OUTPUT);
             return CompletableFuture.completedFuture(null);

@@ -42,6 +42,7 @@ import org.eclipse.lsp4j.debug.StackTraceArguments;
 import org.eclipse.lsp4j.debug.StackTraceResponse;
 import org.eclipse.lsp4j.debug.StoppedEventArguments;
 import org.eclipse.lsp4j.debug.StoppedEventArgumentsReason;
+import org.eclipse.lsp4j.debug.TerminateArguments;
 import org.eclipse.lsp4j.debug.TerminatedEventArguments;
 import org.eclipse.lsp4j.debug.Thread;
 import org.eclipse.lsp4j.debug.ThreadsResponse;
@@ -85,6 +86,7 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
     private static final String HELD_EXPRESSION = "held request of the stop";
     private static final String CONFIGURATION = "{\"program\": \"app.js\", \"port\": 9229}";
 
+    private String parameters = CONFIGURATION;
     private RestartServer server;
     private XDebugSession session;
     private DAPRunConfiguration configuration;
@@ -241,6 +243,30 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
                 server.requestsRead("attach").get(2).getAsJsonObject("arguments").get("__restart"));
     }
 
+    /**
+     * As the debug adapter of the Godot editor, which runs already, and starts the scene itself (#3021).
+     */
+    public void testAnAttachWhoseParametersAskForALaunchSendsItToTheRunningDAPServer() throws Exception {
+        parameters = "{\"request\": \"launch\", \"scene\": \"main\"}";
+        debug(true);
+        server.stop("run");
+        waitForTheStopAt("run");
+
+        var launch = assertOneElement(server.requestsRead("launch"));
+        assertEquals(JsonParser.parseString("{\"request\": \"launch\", \"scene\": \"main\", \"noDebug\": false}"),
+                launch.get("arguments"));
+        assertEmpty(server.requestsRead("attach"));
+
+        performRestart();
+        PlatformTestUtil.waitWithEventsDispatching("the DAP server gets the restart request",
+                () -> server.restartArguments() != null, BOUND_SECONDS);
+        assertEquals("the restart has the arguments of the launch", launch.get("arguments"), server.restartArguments());
+
+        session.stop();
+        PlatformTestUtil.waitWithEventsDispatching("Stop ends the program, as for a launch",
+                () -> !server.requestsRead("terminate").isEmpty(), BOUND_SECONDS);
+    }
+
     public void testTheArgumentsOfALaunchSayWhetherItDebugs() {
         Map<String, Object> configuration = Map.of("program", "app.js");
 
@@ -325,7 +351,7 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
         configuration.setDebugMode(DebugMode.ATTACH);
         configuration.setAttachAddress(InetAddress.getLoopbackAddress().getHostAddress());
         configuration.setAttachPort(String.valueOf(server.getPort()));
-        configuration.setDapParameters(CONFIGURATION);
+        configuration.setDapParameters(parameters);
         ExecutionEnvironmentBuilder.create(getProject(), DefaultDebugExecutor.getDebugExecutorInstance(), configuration)
                 .buildAndExecute();
         PlatformTestUtil.waitWithEventsDispatching("the debug session starts and is configured", () -> {
@@ -486,7 +512,14 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
             var capabilities = new Capabilities();
             capabilities.setSupportsConfigurationDoneRequest(true);
             capabilities.setSupportsRestartRequest(supportsRestart);
+            // Only the stop of a launch sends it
+            capabilities.setSupportsTerminateRequest(true);
             return CompletableFuture.completedFuture(capabilities);
+        }
+
+        @Override
+        public CompletableFuture<Void> launch(Map<String, Object> args) {
+            return attach(args);
         }
 
         @Override
@@ -537,6 +570,11 @@ public class DAPRestartSessionTest extends HeavyPlatformTestCase {
             var response = new ScopesResponse();
             response.setScopes(new Scope[0]);
             return CompletableFuture.completedFuture(response);
+        }
+
+        @Override
+        public CompletableFuture<Void> terminate(TerminateArguments args) {
+            return CompletableFuture.completedFuture(null);
         }
 
         @Override

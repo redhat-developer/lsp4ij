@@ -382,7 +382,9 @@ project. The installer keeps the project weakly, so it doesn't keep a closed pro
 
 # Launch and attach
 
-`getDebugMode()` says whether the client sends `launch` or `attach`. It returns `DebugMode.LAUNCH` by default.
+`getDebugMode()` says whether the client sends `launch` or `attach`. It returns `DebugMode.LAUNCH` by default. An attach
+which starts no DAP server also sends `launch` when `getDapParameters()` has `"request": "launch"`, for a DAP server
+which runs already and starts the program itself (since LSP4IJ 0.31.3).
 
 For an attach, the DAP server already runs, and the descriptor starts no process: `startServer(DebugMode.ATTACH)`
 returns a process that does nothing. The client connects at once to the address and the port of
@@ -463,7 +465,8 @@ Register its [configuration type](https://plugins.jetbrains.com/docs/intellij/ru
 ```
 
 Its descriptor returns `DebugMode.ATTACH` from `getDebugMode()`, and the arguments of the `attach` request from
-`getDapParameters()`. LSP4IJ does not call its `startServer()` for an attach.
+`getDapParameters()`. With `"request": "launch"` in them, LSP4IJ sends `launch` instead (see
+[Launch and attach](#launch-and-attach)). It does not call its `startServer()` for an attach.
 
 The Qute debugger of [Quarkus Tools](https://github.com/redhat-developer/intellij-quarkus/tree/main/src/main/java/com/redhat/devtools/intellij/qute/run)
 is a complete example: its `QuteRunConfiguration` extends `DAPAttachRunConfiguration`.

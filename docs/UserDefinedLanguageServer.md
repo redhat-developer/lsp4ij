@@ -618,6 +618,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)
 * [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md)
 * [Go Language Server](./user-defined-ls/gopls.md)
+* [Godot Language Server](./user-defined-ls/godot.md)
 * [Harper Language Server](./user-defined-ls/harper-ls.md)
 * [JQ Language Server](./user-defined-ls/jq-lsp.md)
 * [Julia Language Server](./user-defined-ls/julia.md)

@@ -1,0 +1,22 @@
+{
+  "id": "godot",
+  "name": "Godot",
+  "language": "GDScript",
+  "description": "The debug adapter of the Godot editor for GDScript, which runs while the editor has the project open",
+  "lastChanged": "0.31.3",
+  "minLsp4ijVersion": "0.31.3",
+  "attach": {
+    "address": "127.0.0.1",
+    "port": "6006"
+  },
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "name": "GDScript",
+        "patterns": [
+          "*.gd"
+        ]
+      }
+    }
+  ]
+}

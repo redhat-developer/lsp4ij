@@ -132,6 +132,24 @@ public class UserDefinedDebugAdapterConfigurationFromFileTest extends HeavyPlatf
         assertEquals(ATTACH.getContent(), configuration.getDapParameters());
     }
 
+    public void testAConfigurationOfADebugAdapterWhichALaunchCannotStartAttaches() throws Exception {
+        // As the debug adapter of the Godot editor, which runs already (#3021)
+        server.setCommandLine("");
+        server.setLaunchConfigurations(List.of(ATTACH));
+
+        var configuration = createFromFile();
+
+        assertEquals(DebugMode.ATTACH, configuration.getDebugMode());
+        assertEquals(ATTACH.getId(), configuration.getDebugConfigurationId());
+        assertEquals(ATTACH.getContent(), configuration.getDapParameters());
+    }
+
+    public void testAConfigurationOfADebugAdapterWithACommandLaunches() throws Exception {
+        server.setLaunchConfigurations(List.of(ATTACH));
+
+        assertEquals(DebugMode.LAUNCH, createFromFile().getDebugMode());
+    }
+
     public void testTheFactoryOfADebugAdapterGivesItsLaunchConfigurations() {
         server.setLaunchConfigurations(List.of(LAUNCH, ATTACH));
 

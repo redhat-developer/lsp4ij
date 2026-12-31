@@ -65,6 +65,7 @@ it up. Most templates install their language server the first time it starts.
 | [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)                              | Erlang                                                     |
 | [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md) | Erlang                                                     |
 | [Go Language Server](./user-defined-ls/gopls.md)                                               | Go                                                         |
+| [Godot Language Server](./user-defined-ls/godot.md)                                            | GDScript                                                   |
 | [Harper Language Server](./user-defined-ls/harper-ls.md)                                       | English grammar, in the comments of source files and in commit messages |
 | [JQ Language Server](./user-defined-ls/jq-lsp.md)                                              | jq                                                         |
 | [Julia Language Server](./user-defined-ls/julia.md)                                            | Julia                                                      |
@@ -110,6 +111,7 @@ its debug adapter.
 | [Erlang edb DAP server](./dap/user-defined-dap/erlang-edb.md)                | Erlang                      |
 | [GDB](./dap/user-defined-dap/gdb.md)                                         | Ada, C, C++ and Fortran     |
 | [Go Delve DAP server](./dap/user-defined-dap/go-delve.md)                    | Go                          |
+| [Godot debug adapter](./dap/user-defined-dap/godot.md)                       | GDScript                    |
 | [Julia DAP server](./dap/user-defined-dap/julia.md)                          | Julia                       |
 | [netcoredbg](./dap/user-defined-dap/netcoredbg.md)                           | C#, F# and Visual Basic     |
 | [Perl DAP server](./dap/user-defined-dap/perl-dap.md)                        | Perl                        |
