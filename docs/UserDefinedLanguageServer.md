@@ -601,6 +601,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 ![New Language Server with Default Template](./images/user-defined-ls/NewLanguageServerWithDefaultTemplate.png)
 
 * [Ada Language Server](./user-defined-ls/ada-language-server.md)
+* [Angular Language Server](./user-defined-ls/angular-language-server.md)
 * [Astro Language Server](./user-defined-ls/astro-ls.md)
 * [basedpyright](./user-defined-ls/basedpyright.md), for Python and the Python cells of Jupyter notebooks
 * [C# Language Server (OmniSharp)](./user-defined-ls/omnisharp-roslyn.md)

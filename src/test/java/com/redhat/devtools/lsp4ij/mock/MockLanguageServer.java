@@ -18,11 +18,13 @@ package com.redhat.devtools.lsp4ij.mock;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.messages.Either3;
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification;
+import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.launch.LSPLauncher;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.LanguageServer;
@@ -63,6 +65,9 @@ public final class MockLanguageServer implements LanguageServer {
 	private final List<String> notifications = new CopyOnWriteArrayList<>();
 
 	private final LinkedBlockingQueue<JsonArray> tsserverResponses = new LinkedBlockingQueue<>();
+
+	private volatile CompletableFuture<List<Location>> angularComponents = CompletableFuture.completedFuture(List.of());
+	private final List<JsonObject> angularComponentRequests = new CopyOnWriteArrayList<>();
 
 	// The parameters of the notebookDocument/* notifications received
 	private final List<Object> notebookNotifications = new CopyOnWriteArrayList<>();
@@ -182,6 +187,26 @@ public final class MockLanguageServer implements LanguageServer {
 	 * Receives the answer to a {@code tsserver/request} which a test sent as the language server of Vue: the id of the
 	 * request and the answer.
 	 */
+	/**
+	 * Sets the components which the server answers to the request of the Angular Language Server.
+	 */
+	public void setAngularComponents(CompletableFuture<List<Location>> angularComponents) {
+		this.angularComponents = angularComponents;
+	}
+
+	/**
+	 * Returns the parameters of the requests for the components of a template received.
+	 */
+	public List<JsonObject> getAngularComponentRequests() {
+		return angularComponentRequests;
+	}
+
+	@JsonRequest("angular/getComponentsWithTemplateFile")
+	public CompletableFuture<List<Location>> angularGetComponentsWithTemplateFile(JsonObject params) {
+		angularComponentRequests.add(params);
+		return angularComponents;
+	}
+
 	@JsonNotification("tsserver/response")
 	public void tsserverResponse(JsonElement params) {
 		tsserverResponses.add(params.getAsJsonArray());

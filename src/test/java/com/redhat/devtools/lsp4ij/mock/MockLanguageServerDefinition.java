@@ -18,6 +18,8 @@ import com.redhat.devtools.lsp4ij.server.definition.ClientConfigurableLanguageSe
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.ClientConfigurationSettings;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedClientFeatures;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServer;
+import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -51,6 +53,12 @@ public class MockLanguageServerDefinition extends LanguageServerDefinition imple
     @Override
     public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
         return new MockConnectionProvider(server);
+    }
+
+    @Override
+    public @NotNull Class<? extends LanguageServer> getServerInterface() {
+        // As a user-defined language server, whose client is configurable
+        return clientConfigurable ? UserDefinedLanguageServer.class : super.getServerInterface();
     }
 
     @Override
