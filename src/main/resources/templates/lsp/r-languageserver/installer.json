@@ -1,0 +1,64 @@
+{
+  "id": "r-languageserver",
+  "name": "R Language Server",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "exec": {
+      "name": "Trying current command",
+      "command": "${server.command}",
+      "timeout": 2000,
+      "onSuccess": {
+        "initialize": {
+          "name": "Check that languageserver starts"
+        }
+      }
+    }
+  },
+  "run": {
+    "exec": {
+      "name": "Install R Language Server",
+      "workingDir": "${serverDist}",
+      "ignoreStderr": true,
+      "command": "Rscript --vanilla -e \"install.packages(c('languageserver','lintr','styler'),lib='.',repos='https://cloud.r-project.org',Ncpus=4,INSTALL_opts='--no-lock')\"",
+      "onSuccess": {
+        "exec": {
+          "name": "Check that the packages load",
+          "workingDir": "${serverDist}",
+          "ignoreStderr": true,
+          "command": "Rscript --vanilla -e \".libPaths('.')\" -e \"for(p in c('languageserver','lintr','styler'))loadNamespace(p,lib.loc='.')\"",
+          "onSuccess": {
+            "configureServer": {
+              "name": "Configure R Language Server command",
+              "command": "Rscript -e \".libPaths(c('${serverDist}',.libPaths()))\" -e \"languageserver::run()\"",
+              "update": true
+            }
+          },
+          "onFail": {
+            "showMessage": {
+              "name": "R packages not installed",
+              "content": [
+                "An R package of the language server could not be installed. The console of the installation shows the error of R.",
+                "On Linux, R builds the packages from their sources, which needs a C and C++ compiler and the headers of libxml2 and libuv: on Ubuntu and Debian, install <code>r-base-dev</code>, <code>libxml2-dev</code> and <code>libuv1-dev</code>, and then install the server again."
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that R runs where languageserver starts",
+      "runtime": "R",
+      "url": "https://cran.r-project.org/",
+      "version": ">=4.0",
+      "program": "Rscript",
+      "command": "\"${runtime.program}\" --version",
+      "versionManagers": {
+        "mise": "asdf:asdf-community/asdf-r",
+        "asdf": "R"
+      }
+    }
+  }
+}

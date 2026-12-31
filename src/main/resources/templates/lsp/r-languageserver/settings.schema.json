@@ -1,0 +1,195 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/r-languageserver/settings.schema.json",
+  "title": "LSP4IJ R Language Server settings JSON schema",
+  "description": "JSON schema for the settings of languageserver 0.3.23, the language server for R.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "r.lsp.diagnostics": {
+      "type": "boolean",
+      "default": true,
+      "description": "Shows the errors and warnings of the linter."
+    },
+    "r.lsp.diagnostics_backend": {
+      "type": "string",
+      "default": "lintr",
+      "enum": [
+        "lintr",
+        "jarl"
+      ],
+      "description": "The linter. The installer installs `lintr`."
+    },
+    "r.lsp.formatting_backend": {
+      "type": "string",
+      "default": "styler",
+      "enum": [
+        "styler",
+        "air"
+      ],
+      "description": "The formatter. The installer installs `styler`."
+    },
+    "r.lsp.backend_options": {
+      "type": "object",
+      "description": "The executable, the timeout in seconds and the environment variables of each linter and formatter."
+    },
+    "r.lsp.lint_cache": {
+      "type": "boolean",
+      "default": false,
+      "description": "Lets lintr keep its results for files on disk."
+    },
+    "r.lsp.diagnostics_cache_ttl": {
+      "type": "number",
+      "default": 5,
+      "minimum": 0,
+      "description": "How many seconds the server may use the same diagnostics again. 0 disables it."
+    },
+    "r.lsp.diagnostics_delay": {
+      "type": "number",
+      "default": 0.75,
+      "minimum": 0,
+      "description": "How many seconds the server waits before it lints."
+    },
+    "r.lsp.parse_delay": {
+      "type": "number",
+      "default": 0.15,
+      "minimum": 0,
+      "description": "How many seconds the server waits after a change before it parses."
+    },
+    "r.lsp.member_completion": {
+      "type": "boolean",
+      "default": true,
+      "description": "Completes members such as `obj$field` and slots such as `obj@slot`."
+    },
+    "r.lsp.s3_dispatch": {
+      "type": "boolean",
+      "default": true,
+      "description": "Uses the inferred S3 methods for the completion of arguments, the signature help and the hover."
+    },
+    "r.lsp.roxygen_type_hints": {
+      "type": "boolean",
+      "default": true,
+      "description": "Uses the types in roxygen comments to infer members and S3 methods."
+    },
+    "r.lsp.roxygen_advisory_type_hints": {
+      "type": "boolean",
+      "default": false,
+      "description": "Uses also the class links and class descriptions in roxygen comments, to suggest members."
+    },
+    "r.lsp.snippet_support": {
+      "type": "boolean",
+      "default": true,
+      "description": "Inserts completions as snippets."
+    },
+    "r.lsp.completion_label_details": {
+      "type": "boolean",
+      "default": false,
+      "description": "Shows the signatures and values next to the completions."
+    },
+    "r.lsp.max_completions": {
+      "type": "integer",
+      "default": 200,
+      "minimum": 0,
+      "description": "The highest number of completions."
+    },
+    "r.lsp.rich_documentation": {
+      "type": "boolean",
+      "default": true,
+      "description": "Shows the help of packages as Markdown, when `rmarkdown` and Pandoc are installed."
+    },
+    "r.lsp.inlay_hints_minimum_arguments": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "description": "The number of arguments from which a call shows the names of its parameters."
+    },
+    "r.lsp.inlay_hints_minimum_argument_length": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "description": "The number of characters from which the name of a parameter is shown."
+    },
+    "r.lsp.nline_to_break_succession": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 0,
+      "description": "The number of blank lines which separate two groups of sections in the outline."
+    },
+    "r.lsp.glue_highlighting": {
+      "type": "boolean",
+      "default": true,
+      "description": "Colors the R code in glue templates."
+    },
+    "r.lsp.glue_highlight_functions": {
+      "type": "object",
+      "description": "The argument with the glue template for each function: its position, its name, or false for none."
+    },
+    "r.lsp.link_file_size_limit": {
+      "type": "integer",
+      "default": 16777216,
+      "minimum": 0,
+      "description": "The largest file, in bytes, to which a link in a document leads."
+    },
+    "r.lsp.index_mode": {
+      "type": "string",
+      "default": "auto",
+      "enum": [
+        "auto",
+        "full",
+        "lazy",
+        "off"
+      ],
+      "description": "How the server indexes the project. `auto` indexes packages, and scripts as `lazy` does: from the open files on."
+    },
+    "r.lsp.project_helpers": {
+      "type": "object",
+      "description": "The helper files of the project for the files which match a glob, for Go to Definition."
+    },
+    "r.lsp.index_include": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "default": "**/*.R",
+      "description": "The files to index, as one glob or several."
+    },
+    "r.lsp.index_exclude": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "The files not to index, as one glob or several. It replaces the default, which leaves out folders such as `renv`, `build` and `node_modules`."
+    },
+    "r.lsp.index_max_files": {
+      "type": "integer",
+      "default": 10000,
+      "minimum": 0,
+      "description": "The highest number of files in the index."
+    },
+    "r.lsp.index_max_file_size_mb": {
+      "type": "number",
+      "default": 2,
+      "minimum": 0,
+      "description": "The size of the largest file in the index, in MiB."
+    },
+    "r.lsp.index_persistent_cache": {
+      "type": "boolean",
+      "default": true,
+      "description": "Keeps the index of packages on disk."
+    }
+  }
+}

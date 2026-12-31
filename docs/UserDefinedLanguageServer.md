@@ -629,6 +629,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [Luau Language Server](./user-defined-ls/luau-lsp.md)
 * [Perl Language Server](./user-defined-ls/perl-lsp.md)
 * [PHP Language Server (php-lsp)](./user-defined-ls/php-lsp.md)
+* [R Language Server](./user-defined-ls/r-languageserver.md)
 * [Ruby LSP](./user-defined-ls/ruby-lsp.md)
 * [Rust Intelligence](./user-defined-ls/rust-intelligence.md)
 * [Rust Language Server](./user-defined-ls/rust-analyzer.md) 

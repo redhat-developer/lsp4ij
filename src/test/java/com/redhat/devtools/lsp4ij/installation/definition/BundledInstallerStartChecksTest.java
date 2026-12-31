@@ -75,6 +75,7 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("erlang-ls", "Erlang/OTP"),
             Map.entry("dart-lsp", "Dart"),
             Map.entry("gopls", "Go"),
+            Map.entry("r-languageserver", "R"),
             Map.entry("ruby-lsp", "Ruby"),
             Map.entry("sourcekit-lsp", "Swift"),
             Map.entry("go-delve", "Go"),
