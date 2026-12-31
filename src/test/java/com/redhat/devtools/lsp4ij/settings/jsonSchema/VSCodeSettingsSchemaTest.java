@@ -20,8 +20,11 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Tests the JSON Schema which {@link VSCodeSettingsSchema} makes of those of several language servers (#2920).
@@ -58,6 +61,15 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         assertFalse(result.getAsJsonObject("definitions").getAsJsonObject("server0").has("$id"));
     }
 
+    public void testASettingBehindAReferenceHasItsDottedKeyToo() {
+        var properties = create("""
+                {
+                  "definitions": {"d": {"properties": {"b": {"type": "string"}, "again": {"$ref": "#/definitions/d"}}}},
+                  "properties": {"a": {"$ref": "#/definitions/d"}, "c": {"$ref": "#/definitions/none"}}
+                }""").getAsJsonObject("properties");
+        assertEquals(Set.of("a", "a.b", "a.again", "c"), properties.keySet());
+    }
+
     public void testWhatIsNoSchemaIsLeftOut() {
         assertProperties("{\"a\": {}}", "{\"properties\": ", "[]", "{}", "{\"properties\": 1}",
                 "{\"properties\": {\"a\": {}, \"files.a\": {}, \"$schema\": {}}}");
@@ -72,6 +84,7 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         var result = create(schemas.toArray(String[]::new));
         assertFalse("any other key is allowed", result.has("additionalProperties"));
         assertTrue(result.getAsJsonObject("properties").has("gopls"));
+        assertTrue(result.getAsJsonObject("properties").has("typescript.format.indentSize"));
         assertReferences(result, result);
     }
 
@@ -100,7 +113,9 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
     }
 
     private static @NotNull JsonObject create(@NotNull String... schemas) {
-        return JsonParser.parseString(VSCodeSettingsSchema.create(List.of(schemas))).getAsJsonObject();
+        Map<String, String> names = new LinkedHashMap<>();
+        List.of(schemas).forEach(schema -> names.put(schema, "Test"));
+        return JsonParser.parseString(VSCodeSettingsSchema.create(names)).getAsJsonObject();
     }
 
     private static void assertProperties(@NotNull String expected, @NotNull String... schemas) {

@@ -63,6 +63,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -385,23 +386,27 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
 
     /**
      * Returns the JSON Schemas of the configurations of the user-defined language servers, for the completion in the
-     * file.
+     * file, with the name of the first language server which has it.
      */
-    public @NotNull List<String> getSchemas() {
-        return getUserDefinedServers().stream()
-                .map(definition -> UserDefinedLanguageServerStore.of(definition).getConfigurations()
-                        .getLanguageServerSettings(definition.getId()))
-                .filter(Objects::nonNull)
-                .map(LanguageServerSettings.LanguageServerDefinitionSettings::getConfigurationSchemaContent)
-                .filter(schema -> schema != null && !schema.isBlank())
-                .distinct()
-                .toList();
+    public @NotNull Map<String, String> getSchemas() {
+        Map<String, String> schemas = new LinkedHashMap<>();
+        for (var definition : getUserDefinedServers()) {
+            var settings = UserDefinedLanguageServerStore.of(definition).getConfigurations()
+                    .getLanguageServerSettings(definition.getId());
+            String schema = settings != null ? settings.getConfigurationSchemaContent() : null;
+            if (schema != null && !schema.isBlank()) {
+                schemas.putIfAbsent(schema, definition.getDisplayName());
+            }
+        }
+        return schemas;
     }
 
     /**
-     * Returns the settings of the given content, or null if it is broken, which is logged once per content.
+     * Returns the settings of the given content. Of a broken one, returns those which can still be read, or null if
+     * there are none, and logs it once per content.
      *
-     * @param inReadAction true to read what can be read of a broken content, which needs a read action.
+     * @param inReadAction whether this is called in a read action, which the recovery needs. Without one, a broken
+     *                     content gives null, and the read of the IDE which follows recovers its settings and logs it.
      */
     private @Nullable JsonObject parse(@NotNull String content, boolean inReadAction) {
         try {

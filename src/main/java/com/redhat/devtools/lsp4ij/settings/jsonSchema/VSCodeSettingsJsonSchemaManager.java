@@ -17,6 +17,7 @@ import com.intellij.json.JsonFileType;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.LightVirtualFile;
@@ -30,7 +31,7 @@ import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.List;
+import java.util.Map;
 
 /**
  * Has the IDE make the JSON Schema of {@code .vscode/settings.json} again when a user-defined language server is added,
@@ -45,7 +46,7 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
     // Whether the IDE has asked for the schema
     private volatile boolean asked;
     // The JSON Schemas which the schema file is made of, both null until then
-    private volatile List<String> schemas;
+    private volatile Map<String, String> schemas;
     private VirtualFile schemaFile;
 
     private final LanguageServerDefinitionListener definitionListener = new LanguageServerDefinitionListener() {
@@ -95,7 +96,8 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
     synchronized @NotNull VirtualFile getSchemaFile() {
         // Before the read: a language server which is added after it makes the IDE ask again
         asked = true;
-        List<String> current = project.isDisposed() ? List.of() : VSCodeSettings.getInstance(project).getSchemas();
+        Map<String, String> current = project.isDisposed() ? Map.of()
+                : VSCodeSettings.getInstance(project).getSchemas();
         if (schemaFile == null || !current.equals(schemas)) {
             schemas = current;
             schemaFile = new LightVirtualFile(SCHEMA_FILE_NAME, JsonFileType.INSTANCE,
@@ -111,7 +113,8 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
         // Later: a listener can be told before the settings of a new language server are there
         ApplicationManager.getApplication().invokeLater(() -> {
             if (!VSCodeSettings.getInstance(project).getSchemas().equals(schemas)) {
-                JsonSchemaService.Impl.get(project).reset();
+                // The IDE ignores it while it asks for the schemas, which it does in a read action
+                WriteAction.run(() -> JsonSchemaService.Impl.get(project).reset());
             }
         }, ModalityState.nonModal(), project.getDisposed());
     }

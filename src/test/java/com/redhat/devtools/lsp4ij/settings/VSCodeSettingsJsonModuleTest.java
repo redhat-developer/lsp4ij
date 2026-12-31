@@ -23,6 +23,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.roots.ModuleRootModificationUtil;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -177,7 +178,8 @@ public class VSCodeSettingsJsonModuleTest extends UsefulTestCase {
         var lifetime = Disposer.newDisposable();
         try {
             assertTrue(hasProvider(
-                    PlatformTestUtil.loadAndOpenProject(Files.createTempDirectory("vscode-settings"), lifetime)));
+                    PlatformTestUtil.loadAndOpenProject(
+                            FileUtil.createTempDirectory("vscode-settings", null, true).toPath(), lifetime)));
             assertEquals("the project hears of the language servers and of their settings", before + 2,
                     countListeners());
         } finally {
@@ -247,7 +249,11 @@ public class VSCodeSettingsJsonModuleTest extends UsefulTestCase {
         assertRecovered("{\"a\": 1, \"b\": -2.5}", "{\"a\": 1\n \"b\": -2.5}");
         assertRecovered("{\"a\": 1}", "{\"a\": 1, \"b\": \"not closed\n}");
         assertRecovered("{\"a\": 1}", "{\"a\": 1, 'b': 2, \"c\": 'single', \"d\": tru}");
-        assertRecovered("{\"a\": {\"b\": \"x\\\"y\"}}", "{/* c */ \"a\": {\"b\": \"x\\\"y\", \"c\":");
+        assertRecovered("{\"a\": {\"b\": \"x\\\"y\"}}", "{/* c */ \"a\": {\"b\": \"x\\\"y\", \"c\":}");
+        assertRecovered("{\"a\": 1}", "{\"a\": 1, \"b\": {\"x\": true,\n \"c\": 2");
+        assertRecovered("{\"a\": 1}", "{\"a\": 1, \"b\": [[\"x\",\n \"c\": 1}");
+        assertRecovered("{\"a\": 1}", "{\"a\": 1, \"b\": [{\"x\": [\"y\",\n \"c\": 1}");
+        assertRecovered("{\"a\": 1}", "{\"a\": 1, \"b\": [\"x\", 'y', \"z\"], \"c\": [1,,2], d: 3}");
         assertRecovered("{\"a\": 1, \"b\": 3, \"c\": 4}", """
                 {
                   "a": 1,

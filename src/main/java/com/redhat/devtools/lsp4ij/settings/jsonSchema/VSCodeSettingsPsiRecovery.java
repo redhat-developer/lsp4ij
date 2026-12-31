@@ -28,6 +28,7 @@ import com.intellij.json.psi.JsonValue;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiComment;
 import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiErrorElement;
 import com.intellij.psi.PsiFileFactory;
 import com.intellij.psi.PsiWhiteSpace;
 import com.intellij.psi.util.PsiTreeUtil;
@@ -51,16 +52,16 @@ public final class VSCodeSettingsPsiRecovery implements VSCodeSettingsRecovery {
         var file = PsiFileFactory.getInstance(project)
                 .createFileFromText("settings.json", JsonLanguage.INSTANCE, content);
         if (file instanceof JsonFile json && json.getTopLevelValue() instanceof JsonObject object) {
-            var settings = toGson(object);
+            var settings = readSettings(object);
             return settings.isEmpty() ? null : settings;
         }
         return null;
     }
 
-    private static @NotNull com.google.gson.JsonObject toGson(@NotNull JsonObject object) {
+    private static @NotNull com.google.gson.JsonObject readSettings(@NotNull JsonObject object) {
         var result = new com.google.gson.JsonObject();
         for (var property : object.getPropertyList()) {
-            var name = read(property.getNameElement());
+            var name = property.getNameElement() instanceof JsonStringLiteral literal ? read(literal) : null;
             // Without a value yet, a setting has the name of the next one as its value
             var value = isName(property.getValue()) ? null : toGson(property.getValue());
             if (name != null && name.isString() && value != null) {
@@ -71,23 +72,25 @@ public final class VSCodeSettingsPsiRecovery implements VSCodeSettingsRecovery {
     }
 
     /**
-     * Returns the given value, without what can't be read in it, or null if it can't be read itself.
+     * Returns the given value, or null if it can't be read. An object is read without what can't be read in it, and an
+     * array only as a whole, as the place of an item can matter, as in the arguments of a command. One which isn't
+     * closed has the settings after it in it, and isn't read.
      */
     private static @Nullable com.google.gson.JsonElement toGson(@Nullable JsonValue value) {
         if (value instanceof JsonObject object) {
-            return toGson(object);
+            return isClosed(object, "}") ? readSettings(object) : null;
         }
         if (value instanceof JsonArray array) {
+            if (!isClosed(array, "]") || PsiTreeUtil.getChildOfType(array, PsiErrorElement.class) != null) {
+                return null;
+            }
             var result = new com.google.gson.JsonArray();
             for (var element : array.getValueList()) {
-                if (isName(element)) {
-                    // The array isn't closed, and has the settings after it
+                var item = isName(element) ? null : toGson(element);
+                if (item == null) {
                     return null;
                 }
-                var item = toGson(element);
-                if (item != null) {
-                    result.add(item);
-                }
+                result.add(item);
             }
             return result;
         }
@@ -99,6 +102,10 @@ public final class VSCodeSettingsPsiRecovery implements VSCodeSettingsRecovery {
                 || value instanceof JsonNumberLiteral && !primitive.isString()
                 || value instanceof JsonBooleanLiteral && primitive.isBoolean());
         return readable ? primitive : null;
+    }
+
+    private static boolean isClosed(@NotNull JsonValue value, @NotNull String bracket) {
+        return value.getLastChild() != null && value.getLastChild().getText().equals(bracket);
     }
 
     /**

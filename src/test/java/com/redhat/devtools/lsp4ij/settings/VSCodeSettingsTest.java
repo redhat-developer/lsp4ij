@@ -276,6 +276,11 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         assertSent("it is changed", wrapper, sent, "{\"server\": {\"mode\": \"changed\", \"level\": 1}}");
 
         sent = changes().size();
+        writeInTheIde("{\"server.mode\": \"unfinished\", \"server.level\": tru}");
+        assertSent("an unfinished word is no text", wrapper, sent,
+                "{\"server\": {\"mode\": \"unfinished\", \"level\": 1}}");
+
+        sent = changes().size();
         writeInTheIde("<<<<<<<");
         assertSent("nothing of it is an object", wrapper, sent);
     }

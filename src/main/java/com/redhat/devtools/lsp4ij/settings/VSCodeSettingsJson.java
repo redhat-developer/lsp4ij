@@ -19,6 +19,8 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
 import com.redhat.devtools.lsp4ij.client.SettingsHelper;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -26,6 +28,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -82,7 +85,10 @@ public final class VSCodeSettingsJson {
         if (json.isBlank()) {
             return new JsonObject();
         }
-        if (JsonParser.parseString(json) instanceof JsonObject settings) {
+        // Without it, Gson reads an unfinished word as a string, as "tru"
+        var reader = new JsonReader(new StringReader(json));
+        reader.setStrictness(Strictness.STRICT);
+        if (JsonParser.parseReader(reader) instanceof JsonObject settings) {
             return settings;
         }
         throw new JsonSyntaxException("The value is not a JSON object");
@@ -184,7 +190,7 @@ public final class VSCodeSettingsJson {
         try {
             return JsonParser.parseString(content);
         } catch (JsonParseException e) {
-            // The read of the configuration itself tells it
+            // The read of the configuration itself tells it, and the schema of the editor of the file that of a schema
             LOGGER.debug("No sections of invalid JSON", e);
             return null;
         }

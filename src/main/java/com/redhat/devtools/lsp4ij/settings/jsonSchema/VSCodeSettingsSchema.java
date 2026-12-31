@@ -18,14 +18,17 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.intellij.util.containers.ContainerUtil;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettingsJson;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Makes one JSON Schema for {@code .vscode/settings.json} of those of the configurations of the language servers
@@ -45,25 +48,19 @@ final class VSCodeSettingsSchema {
     }
 
     /**
-     * Returns the schema with the settings of the given ones. A setting in an object, as {@code staticcheck} in
-     * {@code gopls}, is there with its dotted key too, {@code gopls.staticcheck}, as LSP4IJ reads both.
+     * Returns the schema with the settings of the given ones. A setting in an object, as {@code verboseOutput}
+     * in {@code gopls}, is there with its dotted key too, {@code gopls.verboseOutput}, as LSP4IJ reads both.
      *
-     * @param schemas the contents of the JSON Schemas of the language servers. One which isn't valid is left out.
+     * @param schemas the contents of the JSON Schemas, with the name of their language server. One which isn't valid is
+     *                left out.
      */
-    static @NotNull String create(@NotNull List<String> schemas) {
+    static @NotNull String create(@NotNull Map<String, String> schemas) {
         var properties = new JsonObject();
         var definitions = new JsonObject();
-        for (int i = 0; i < schemas.size(); i++) {
-            JsonObject schema = parse(schemas.get(i));
+        for (var content : schemas.entrySet()) {
+            JsonObject schema = parse(content.getKey(), content.getValue());
             if (schema == null || !(schema.get(PROPERTIES) instanceof JsonObject own)) {
                 continue;
-            }
-            // The whole schema is a definition of the new one, for the references to a part of it
-            String definition = "server" + i;
-            if (moveReferences(schema, "#/" + DEFINITIONS + "/" + definition)) {
-                schema.remove("$id");
-                schema.remove("$schema");
-                definitions.add(definition, schema);
             }
             Map<String, JsonElement> settings = new LinkedHashMap<>();
             own.entrySet().stream()
@@ -71,7 +68,14 @@ final class VSCodeSettingsSchema {
                     .forEach(entry -> settings.put(entry.getKey(), entry.getValue()));
             own.entrySet().stream()
                     .filter(entry -> settings.containsKey(entry.getKey()))
-                    .forEach(entry -> addDottedKeys(entry.getKey(), entry.getValue(), settings));
+                    .forEach(entry -> addDottedKeys(entry.getKey(), entry.getValue(), schema, Set.of(), settings));
+            // The whole schema is a definition of the new one, for the references to a part of it
+            String definition = "server" + definitions.size();
+            if (moveReferences(schema, "#/" + DEFINITIONS + "/" + definition)) {
+                schema.remove("$id");
+                schema.remove("$schema");
+                definitions.add(definition, schema);
+            }
             settings.forEach((key, setting) -> add(properties, key, setting));
         }
         var result = new JsonObject();
@@ -82,11 +86,12 @@ final class VSCodeSettingsSchema {
         return result.toString();
     }
 
-    private static JsonObject parse(@NotNull String schema) {
+    private static @Nullable JsonObject parse(@NotNull String schema, @NotNull String serverName) {
         try {
             return JsonParser.parseString(schema) instanceof JsonObject object ? object : null;
         } catch (JsonParseException e) {
-            LOGGER.debug("A JSON Schema of a language server isn't valid", e);
+            LOGGER.warn("The JSON Schema of the configuration of {} isn't valid, and .vscode/settings.json has no"
+                    + " completion of its settings: {}", serverName, e.getMessage());
             return null;
         }
     }
@@ -115,16 +120,45 @@ final class VSCodeSettingsSchema {
         return moved;
     }
 
+    /**
+     * Adds the settings in the given one with their dotted keys.
+     *
+     * @param references the references which led to the setting: a definition can have itself in it.
+     */
     private static void addDottedKeys(@NotNull String key,
                                       @NotNull JsonElement setting,
+                                      @NotNull JsonObject schema,
+                                      @NotNull Set<String> references,
                                       @NotNull Map<String, JsonElement> settings) {
+        if (setting instanceof JsonObject object && object.get(REF) instanceof JsonPrimitive reference) {
+            String path = reference.getAsString();
+            JsonElement definition = references.contains(path) ? null : find(schema, path);
+            if (definition != null) {
+                addDottedKeys(key, definition, schema, ContainerUtil.union(references, Set.of(path)), settings);
+            }
+            return;
+        }
         if (setting instanceof JsonObject object && object.get(PROPERTIES) instanceof JsonObject members) {
             for (var member : members.entrySet()) {
                 String dotted = key + "." + member.getKey();
                 settings.putIfAbsent(dotted, member.getValue());
-                addDottedKeys(dotted, member.getValue(), settings);
+                addDottedKeys(dotted, member.getValue(), schema, references, settings);
             }
         }
+    }
+
+    /**
+     * Returns the part of the schema which the given reference is to, or null if it isn't a path in it.
+     */
+    private static @Nullable JsonElement find(@NotNull JsonObject schema, @NotNull String reference) {
+        if (!reference.startsWith("#/")) {
+            return null;
+        }
+        JsonElement found = schema;
+        for (String name : reference.substring(2).split("/")) {
+            found = found instanceof JsonObject object ? object.get(name) : null;
+        }
+        return found;
     }
 
     /**

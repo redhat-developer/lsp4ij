@@ -59,7 +59,8 @@ public class VSCodeSettingsJsonTest extends TestCase {
     }
 
     public void testABrokenFileIsRefused() {
-        for (String broken : List.of("{\"a\": ", "{\"a\": 1", "[1]", "null", "{\"a\": \"x", "{/* open", "text")) {
+        for (String broken : List.of("{\"a\": ", "{\"a\": 1", "[1]", "null", "{\"a\": \"x", "{/* open", "text",
+                "{\"a\": tru}", "{\"a\": 'x'}", "{a: 1}", "{\"a\": 01}")) {
             try {
                 JsonObject read = VSCodeSettingsJson.parse(broken);
                 fail(broken + " must be refused: " + read);

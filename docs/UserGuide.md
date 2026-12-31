@@ -441,7 +441,9 @@ keep the settings which they had of it.
 
 With the JSON plugin, the editor of the file completes the settings of your language servers, shows their
 descriptions, and marks their wrong values, with the JSON Schemas of their configurations. Other settings, as those of
-VS Code itself or of an extension, are never marked, nor are comments and trailing commas.
+VS Code itself or of an extension, are never marked, nor are comments and trailing commas. A setting which the JSON
+Schema has with a dotted key, as `rust-analyzer.check.command`, is completed and checked with that key only, not
+inside an object.
 
 ![Completion of the settings of a language server in .vscode/settings.json](./images/VSCodeSettingsCompletion.png)
 
