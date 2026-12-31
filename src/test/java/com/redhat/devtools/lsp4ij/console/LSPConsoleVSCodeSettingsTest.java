@@ -15,12 +15,15 @@ package com.redhat.devtools.lsp4ij.console;
 
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.Use;
@@ -31,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The detail of a language server in the LSP console keeps the edits which aren't applied yet when its settings of
@@ -79,18 +83,24 @@ public class LSPConsoleVSCodeSettingsTest extends BasePlatformTestCase {
             PlatformTestUtil.waitWithEventsDispatching("the file must be read",
                     () -> settings.getUse(definition) == Use.USED, TIMEOUT_SECONDS);
             detail.setConfigurationContent(EDITED);
+            var client = new SettingsClient(getProject());
+            Disposer.register(getTestRootDisposable(), client);
+            var wrapper = new LanguageServerWrapper(getProject(), definition);
+            Disposer.register(getTestRootDisposable(), wrapper);
+            client.setServerWrapper(wrapper);
             // What the language server gets as it starts, which the changes below replace
-            assertNotNull(settings.getSettingsToSend(definition));
+            settings.beforeConfigurationSent(client);
 
             settings.setUsed(false);
+            assertEquals("turned off", 1, client.changes.get());
             assertEquals("turned off", EDITED, detail.getConfigurationContent());
 
             settings.setUsed(true);
-            assertNotNull(settings.getSettingsToSend(definition));
+            assertEquals("turned on", 2, client.changes.get());
+            assertEquals("turned on", EDITED, detail.getConfigurationContent());
             write(2);
-            PlatformTestUtil.waitWithEventsDispatching("the file must be read again",
-                    () -> Objects.requireNonNull(settings.getSettingsToSend(definition)).toString().contains("2"),
-                    TIMEOUT_SECONDS);
+            PlatformTestUtil.waitWithEventsDispatching("the language server must be told that the file changed",
+                    () -> client.changes.get() == 3, TIMEOUT_SECONDS);
             assertEquals("the file changed", EDITED, detail.getConfigurationContent());
             assertTrue(detail.isModified());
         } finally {
@@ -105,5 +115,24 @@ public class LSPConsoleVSCodeSettingsTest extends BasePlatformTestCase {
 
     private @NotNull VirtualFile createFolder() throws IOException {
         return VfsUtil.createDirectoryIfMissing(getProject().getBasePath() + "/.vscode");
+    }
+
+    /**
+     * The client of a language server which runs, which counts the changes of the settings that it is told.
+     */
+    private static final class SettingsClient extends LanguageClientImpl {
+
+        private final AtomicInteger changes = new AtomicInteger();
+
+        private SettingsClient(@NotNull Project project) {
+            super(project);
+        }
+
+        @Override
+        public void triggerChangeConfiguration() {
+            changes.incrementAndGet();
+            // As the configuration is sent
+            VSCodeSettings.getInstance(getProject()).beforeConfigurationSent(this);
+        }
     }
 }

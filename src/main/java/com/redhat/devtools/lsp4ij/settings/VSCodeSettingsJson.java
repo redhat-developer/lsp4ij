@@ -267,11 +267,46 @@ public final class VSCodeSettingsJson {
             String key = entry.getKey();
             forEachSetting(expand ? List.of(key.split("[.]", -1)) : List.of(key), entry.getValue(), (path, value) -> {
                 if (!has(upperObject, path)) {
-                    put(merged, align(path, upperObject), value);
+                    putSetting(merged, align(path, upperObject), value);
                 }
             });
         }
-        return SettingsHelper.mergeSettings(merged, above);
+        if (above != null && !(above instanceof JsonObject)) {
+            return above.deepCopy();
+        }
+        for (var entry : upperObject.entrySet()) {
+            String key = entry.getKey();
+            if (!merged.has(key) && (findKey(merged, List.of(key)) != null || hasKeyBelow(merged, key))) {
+                // The lower configuration writes the section in the other form
+                forEachSetting(List.of(key), entry.getValue(), (path, value) -> putSetting(merged, path, value));
+            } else {
+                merged.add(key, SettingsHelper.mergeSettings(merged.get(key), entry.getValue()));
+            }
+        }
+        return merged;
+    }
+
+    /**
+     * Puts the given value in the given configuration, instead of the settings below it which have a dotted top-level
+     * key, as {@code server.log} for {@code server}. Only a top-level key is always the name of a setting: one in an
+     * object can be a file name pattern or a URL, which another one may start with.
+     */
+    private static void putSetting(@NotNull JsonObject configuration,
+                                   @NotNull List<String> path,
+                                   @NotNull JsonElement value) {
+        String key = String.join(".", path);
+        if (hasKeyBelow(configuration, key)) {
+            if (value.isJsonObject()) {
+                // An empty object merged over the settings below it changes nothing
+                return;
+            }
+            configuration.keySet().removeIf(name -> name.startsWith(key + "."));
+        }
+        put(configuration, path, value);
+    }
+
+    private static boolean hasKeyBelow(@NotNull JsonObject configuration, @NotNull String key) {
+        return configuration.keySet().stream().anyMatch(name -> name.startsWith(key + "."));
     }
 
     /**

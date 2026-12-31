@@ -201,6 +201,32 @@ public class VSCodeSettingsJsonTest extends TestCase {
                 "{\"srv\": {\"ui\": {\"b\": 2}}}", null, false);
     }
 
+    public void testASectionIsInOneFormAlsoIfTheConfigurationsWriteItInTwo() {
+        assertMerged("dotted below", "{\"s.a\": 1, \"s.b\": 2, \"s.c\": 3}",
+                "{\"s.a\": 1}", "{\"s.b\": 2}", "{\"s\": {\"c\": 3}}", false);
+        assertMerged("nested below", "{\"s\": {\"a\": 1, \"b\": 2, \"c\": 3}}",
+                "{\"s\": {\"a\": 1}}", "{\"s.b\": 2}", "{\"s.c\": 3}", false);
+        assertMerged("the upper one wins", "{\"s.a\": 3, \"s.b\": 2}",
+                "{\"s.a\": 1}", "{\"s.b\": 2}", "{\"s\": {\"a\": 3}}", false);
+    }
+
+    public void testAValueReplacesTheDottedSettingsBelowIt() {
+        for (String value : List.of("null", "false", "[1]")) {
+            String replaced = "{\"s\": " + value + ", \"sx.a\": 1}";
+            String lower = "{\"s.a\": 1, \"s.b.c\": 1, \"sx.a\": 1}";
+            assertMerged("the file", replaced, lower, "{\"s\": " + value + "}", null, false);
+            assertMerged("the upper one", replaced, lower, "{}", "{\"s\": " + value + "}", false);
+            assertMerged("in an object of the file", "{\"s.a\": 1, \"s.b\": " + value + "}",
+                    "{\"s.a\": 1, \"s.b.c\": 1}", "{\"s\": {\"b\": " + value + "}}", null, false);
+            assertMerged("the upper one has a setting below it", "{\"s\": {\"c\": 3}}",
+                    "{\"s.a\": 1}", "{\"s\": " + value + "}", "{\"s.c\": 3}", false);
+        }
+        assertMerged("an empty object replaces nothing", "{\"s.a\": 1}", "{\"s.a\": 1}", "{\"s\": {}}",
+                "{\"s\": {}}", false);
+        assertMerged("the keys in an object can be patterns", "{\"files\": {\"*.txt\": 1, \"*\": 2}}",
+                "{\"files\": {\"*.txt\": 1}}", "{\"files\": {\"*\": 2}}", null, false);
+    }
+
     public void testASettingOfGoplsKeepsTheNameWhichTheConfigurationHas() {
         // gopls reads the last segment only, and refuses a configuration which has the setting twice
         String configuration = "{\"gopls\": {\"ui.diagnostic.staticcheck\": false, \"formatting.gofumpt\": false}}";
