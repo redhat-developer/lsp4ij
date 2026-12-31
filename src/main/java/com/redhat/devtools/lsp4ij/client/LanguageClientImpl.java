@@ -18,6 +18,7 @@ import com.google.gson.JsonObject;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
@@ -52,6 +53,8 @@ import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -70,6 +73,8 @@ import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellabl
  * LSP {@link LanguageClient} implementation for IntelliJ.
  */
 public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider, Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageClientImpl.class);
 
     private static final String TELEMETRY_EVENT = "telemetry/event";
 
@@ -616,10 +621,19 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
     protected Object createSettings() {
         var definition = getServerDefinition();
         var project = getProject();
-        var vsCodeSettings = definition instanceof UserDefinedLanguageServerDefinition && !project.isDisposed()
-                ? VSCodeSettings.getInstance(project).getSettingsToSend(definition)
-                : null;
-        return LanguageServerConfigurations.merge(definition, project, vsCodeSettings);
+        if (definition instanceof UserDefinedLanguageServerDefinition && !project.isDisposed()) {
+            try {
+                return LanguageServerConfigurations.merge(definition, project,
+                        VSCodeSettings.getInstance(project).getSettingsToSend(definition));
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                LOGGER.error("Error while reading the settings of .vscode/settings.json for the language server '{}'",
+                        definition.getId(), e);
+            }
+        }
+        return LanguageServerConfigurations.merge(definition, project, null);
     }
 
     protected synchronized Runnable getDidChangeConfigurationListener() {

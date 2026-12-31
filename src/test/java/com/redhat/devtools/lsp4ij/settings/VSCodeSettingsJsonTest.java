@@ -17,10 +17,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.redhat.devtools.lsp4ij.client.SettingsHelper;
 import junit.framework.TestCase;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
 
@@ -71,6 +75,36 @@ public class VSCodeSettingsJsonTest extends TestCase {
                 "{\"java\": {\"home\": 1}}", "{\"rust-analyzer.check.command\": \"clippy\"}"));
         assertEquals("invalid or missing ones have none", Set.of(),
                 VSCodeSettingsJson.getSections("{\"properties\": ", null, "", "[1]"));
+    }
+
+    public void testTheSectionsOfVSCodeItselfAreNone() {
+        assertEquals(Set.of("server"), VSCodeSettingsJson.getSections("{\"properties\": {\"problems\": {}}}",
+                "{\"editor.tabSize\": 2, \"files\": {}, \"server\": {}}", "{\"search\": {}}"));
+    }
+
+    public void testEslintAndStylelintGetNothing() throws IOException {
+        JsonObject settings = object("""
+                {
+                  "problems.autoReveal": false,
+                  "editor.codeActionsOnSave": {"source.fixAll.eslint": "explicit"},
+                  "eslint.format.enable": true,
+                  "eslint.validate": ["javascript"],
+                  "stylelint.enable": true,
+                  "stylelint.validate": ["css"]
+                }""");
+        for (String template : List.of("vscode-eslint-language-server", "stylelint-lsp")) {
+            Set<String> sections = VSCodeSettingsJson.getSections(read(template, "settings.schema.json"),
+                    read(template, "settings.json"));
+            assertFalse(template + " has a configuration", sections.isEmpty());
+            assertEquals(template, new JsonObject(), VSCodeSettingsJson.filter(settings, sections, FOLDER));
+        }
+    }
+
+    private static @Nullable String read(@NotNull String template, @NotNull String file) throws IOException {
+        try (InputStream in = VSCodeSettingsJson.class
+                .getResourceAsStream("/templates/lsp/" + template + "/" + file)) {
+            return in != null ? new String(in.readAllBytes(), StandardCharsets.UTF_8) : null;
+        }
     }
 
     public void testOnlyTheSettingsOfTheSectionsAreFound() {
@@ -144,6 +178,22 @@ public class VSCodeSettingsJsonTest extends TestCase {
                     "{\"gopls\": {\"ui.a\": 1, \"ui.b\": 1}}",
                     "{\"gopls\": {\"ui.a\": 2, \"ui.c\": 2, \"build.d\": 2}, \"gopls.ui.b\": 1}", null, expand);
         }
+    }
+
+    public void testASectionIsNeverWrittenInTwoForms() {
+        String nested = "{\"srv\": {\"b\": 2, \"log\": {\"c\": 3}}}";
+        String flat = "{\"srv.a\": 1, \"srv.b\": 2, \"srv.log.c\": 3}";
+        for (JsonElement merged : List.of(
+                VSCodeSettingsJson.merge(json("{\"srv.a\": 1}"), object(nested), null, false),
+                VSCodeSettingsJson.merge(null, object(nested), json("{\"srv.a\": 1}"), false),
+                VSCodeSettingsJson.merge(null, object("{\"srv.a\": 1, " + nested.substring(1)), null, false))) {
+            assertEquals(json(flat), merged);
+            // As workspace/configuration asks
+            assertEquals(json(flat), SettingsHelper.findSettings("srv", (JsonObject) merged));
+            assertEquals(json("2"), SettingsHelper.findSettings("srv.b", (JsonObject) merged));
+        }
+        assertMerged("in an object too", "{\"srv\": {\"ui.a\": 1, \"ui.b\": 2}}", "{\"srv\": {\"ui.a\": 1}}",
+                "{\"srv\": {\"ui\": {\"b\": 2}}}", null, false);
     }
 
     public void testTheGivenElementsAreNotChanged() {

@@ -16,10 +16,12 @@ package com.redhat.devtools.lsp4ij.settings;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.intellij.ide.trustedProjects.TrustedProjectsListener;
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
@@ -37,9 +39,9 @@ import com.intellij.util.ui.UIUtil;
 import com.intellij.util.xmlb.XmlSerializer;
 import com.redhat.devtools.lsp4ij.LSPNotificationConstants;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.LanguageServerItem;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
@@ -59,6 +61,7 @@ import javax.swing.JLabel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -73,6 +76,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
 
+    // As a refresh of the disk can take on a busy machine
+    private static final int TIMEOUT_SECONDS = 30;
     private static final String CONFIGURATION = "{\"server\": {\"mode\": \"debug\", \"level\": 1}}";
     private static final String FILE = """
             {
@@ -83,8 +88,14 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     private static final String WITH_FILE = "{\"server\": {\"mode\": \"file\", \"level\": 1}}";
 
     private final MockLanguageServer server = new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
+    private final MockLanguageServer otherServer =
+            new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
     private final List<Notification> notifications = new CopyOnWriteArrayList<>();
     private UserDefinedLanguageServerDefinition definition;
+    // Of the language servers of the test, in all projects
+    private final List<UserDefinedLanguageServerDefinition> definitions = new ArrayList<>();
+    // Whether the notification fails
+    private volatile boolean fails;
     private Disposable projectLifetime;
     private Path base;
     private Project project;
@@ -97,16 +108,7 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "Test <server>", null,
-                null, "test-server", "", Map.of(), false, CONFIGURATION, true, null, null, null, "", "", null) {
-            @Override
-            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
-                return new MockConnectionProvider(server);
-            }
-        };
-        LanguageServersRegistry.getInstance().addServerDefinition(myFixture.getProject(), definition,
-                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(
-                        List.of("*.vscodesettings"), null)));
+        definition = addServer(server, CONFIGURATION);
         projectLifetime = Disposer.newDisposable();
         base = FileUtil.createTempDirectory("vscodeSettings", null, true).toPath();
     }
@@ -115,8 +117,10 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     protected void tearDown() throws Exception {
         try {
             server.waitBeforeTearDown();
+            otherServer.waitBeforeTearDown();
             NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
-            LanguageServersRegistry.getInstance().removeServerDefinition(myFixture.getProject(), definition);
+            definitions.forEach(added -> LanguageServersRegistry.getInstance()
+                    .removeServerDefinition(myFixture.getProject(), added));
         } catch (Throwable e) {
             addSuppressedException(e);
         } finally {
@@ -126,6 +130,31 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
                 super.tearDown();
             }
         }
+    }
+
+    private @NotNull UserDefinedLanguageServerDefinition addServer(@NotNull MockLanguageServer mock,
+                                                                   @NotNull String configuration) {
+        var added = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "Test <server>", null,
+                null, "test-server", "", Map.of(), false, configuration, true, null, null, null, "", "", null) {
+            @Override
+            public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
+                return new MockConnectionProvider(mock);
+            }
+
+            @Override
+            public @NotNull String getDisplayName() {
+                if (fails && StackWalker.getInstance().walk(frames -> frames
+                        .anyMatch(frame -> frame.getClassName().equals(VSCodeSettings.class.getName())))) {
+                    throw new IllegalStateException("The notification fails");
+                }
+                return super.getDisplayName();
+            }
+        };
+        LanguageServersRegistry.getInstance().addServerDefinition(myFixture.getProject(), added,
+                List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(
+                        List.of("*.vscodesettings"), null)));
+        definitions.add(added);
+        return added;
     }
 
     public void testAChangeOfTheFileIsSentToTheServerWhoseConfigurationItChanges() throws Exception {
@@ -173,6 +202,25 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         refreshBase();
         awaitChange(sent);
         assertSent("the file is changed", wrapper, sent, "{\"server\": {\"mode\": \"changed outside\", \"level\": 1}}");
+
+        sent = changes().size();
+        Files.delete(file());
+        refreshBase();
+        awaitChange(sent);
+        assertSent("the file is deleted", wrapper, sent, CONFIGURATION);
+    }
+
+    public void testAFileCreatedLaterInAFolderWithoutItIsSent() throws Exception {
+        Files.createDirectories(file().getParent());
+        open();
+        var wrapper = start();
+        assertSent("no file", wrapper, 0, CONFIGURATION);
+
+        int sent = changes().size();
+        writeFile(FILE);
+        refreshBase();
+        awaitChange(sent);
+        assertSent("the file is created", wrapper, sent, WITH_FILE);
     }
 
     public void testABrokenFileKeepsTheLastSettings() throws Exception {
@@ -201,15 +249,131 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             wrapper = start();
             assertSent("the project isn't trusted", wrapper, 0, CONFIGURATION);
             assertEquals(Use.NONE, settings().getUse(definition));
-            settings().projectTrusted();
+            tellTheTrust();
             assertSent("another folder is trusted", wrapper, 1);
             assertEquals(List.of(), notifications);
             sent = changes().size();
         }
-        // As the listener of the trust, which the IDE tells
-        settings().projectTrusted();
+        tellTheTrust();
         awaitChange(sent);
         assertSent("it is trusted", wrapper, sent, WITH_FILE);
+    }
+
+    public void testAProjectTrustedWithoutAnEventGetsTheSettings() throws Exception {
+        writeFile(FILE);
+        open();
+        LanguageServerWrapper wrapper;
+        int sent;
+        try (var ignored = ProjectServerTestSupport.distrust(project)) {
+            wrapper = start();
+            sent = changes().size();
+        }
+        // As a folder which is added to the trusted locations, which names no project: once the settings page opens
+        settings().getUse(definition);
+        awaitChange(sent);
+        assertSent("it is trusted", wrapper, sent, WITH_FILE);
+        assertEquals(Use.USED, settings().getUse(definition));
+    }
+
+    public void testAChangeWhileTheProjectIsNotTrustedIsReadOnceItIs() throws Exception {
+        writeFile(FILE);
+        open();
+        var wrapper = start();
+        awaitReads();
+        int sent = changes().size();
+        try (var ignored = ProjectServerTestSupport.distrust(project)) {
+            assertEquals(Use.NONE, settings().getUse(definition));
+            writeFile("{\"server.mode\": \"while untrusted\"}");
+        }
+        tellTheTrust();
+        awaitChange(sent);
+        assertSent("it is trusted again", wrapper, sent, "{\"server\": {\"mode\": \"while untrusted\", \"level\": 1}}");
+    }
+
+    public void testANewSectionOfTheSchemaOrOfTheConfigurationIsSent() throws Exception {
+        writeFile("{\"tool.x\": 1, \"other.y\": 2}");
+        open();
+        var wrapper = start();
+        assertSent("neither has a section of the file", wrapper, 0, CONFIGURATION);
+
+        int sent = changes().size();
+        setSchema("{\"properties\": {\"none\": {}}}");
+        assertSent("a section which the file doesn't have", wrapper, sent);
+        setSchema("{\"properties\": {\"tool.x\": {}}}");
+        assertSent("a section of the JSON Schema alone", wrapper, sent,
+                "{\"server\": {\"mode\": \"debug\", \"level\": 1}, \"tool\": {\"x\": 1}}");
+        assertEquals(Use.USED, settings().getUse(definition));
+
+        sent = changes().size();
+        setSchema("");
+        assertSent("the section is gone", wrapper, sent, CONFIGURATION);
+
+        sent = changes().size();
+        setProjectConfiguration(definition, "{\"other\": {}}", true);
+        assertSent("a section of the configuration of the project", wrapper, sent,
+                "{\"server\": {\"mode\": \"debug\", \"level\": 1}, \"other\": {\"y\": 2}}");
+    }
+
+    public void testOnlyTheServerOfTheSectionIsTold() throws Exception {
+        writeFile("{\"server.mode\": \"file\", \"tool.x\": 1}");
+        var other = addServer(otherServer, "{\"tool\": {}}");
+        open();
+        var wrapper = start();
+        var otherWrapper = getWrapper(other);
+        PlatformTestUtil.waitWithEventsDispatching("the other language server must get its configuration",
+                () -> !changesOf(otherServer).isEmpty(), TIMEOUT_SECONDS);
+        assertSent("its own section", otherWrapper, otherServer, 0, "{\"tool\": {\"x\": 1}}");
+        int sent = changes().size();
+        int otherSent = changesOf(otherServer).size();
+
+        writeInTheIde("{\"server.mode\": \"file\", \"tool.x\": 2}");
+
+        assertSent("the other one", otherWrapper, otherServer, otherSent, "{\"tool\": {\"x\": 2}}");
+        assertSent("this one", wrapper, sent);
+    }
+
+    public void testWithExpandOffTheFormOfTheConfigurationIsSent() throws Exception {
+        var global = Objects.requireNonNull(
+                GlobalLanguageServerSettings.getInstance().getLanguageServerSettings(definition.getId()));
+        global.setExpandConfiguration(false);
+        global.setConfigurationContent("{\"server.mode\": \"debug\"}");
+        writeFile("{\"server\": {\"mode\": \"file\", \"level\": 2}}");
+        open();
+        assertSent("the start", start(), 0, "{\"server.mode\": \"file\", \"server.level\": 2}");
+    }
+
+    public void testARenameOfTheFileIsSent() throws Exception {
+        writeFile(FILE);
+        open();
+        var wrapper = start();
+        awaitReads();
+        int sent = changes().size();
+        VirtualFile file = Objects.requireNonNull(findFile());
+
+        WriteAction.runAndWait(() -> file.rename(this, "settings.bak"));
+        awaitReads();
+        assertSent("renamed away", wrapper, sent, CONFIGURATION);
+
+        sent = changes().size();
+        WriteAction.runAndWait(() -> file.rename(this, "settings.json"));
+        awaitReads();
+        assertSent("renamed back", wrapper, sent, WITH_FILE);
+    }
+
+    public void testSettingsWhichTheConfigurationOfTheProjectReplacesAreNotTold() throws Exception {
+        writeFile(FILE);
+        open();
+        setProjectConfiguration("{\"server\": {\"mode\": \"project\"}}");
+        assertSent("the project wins", start(), 0, "{\"server\": {\"mode\": \"project\", \"level\": 1}}");
+        assertEquals(Use.NONE, settings().getUse(definition));
+        assertEquals(List.of(), notifications);
+    }
+
+    public void testAFailureLeavesTheServerItsConfiguration() throws Exception {
+        writeFile(FILE);
+        open();
+        fails = true;
+        assertSent("without the file", start(), 0, CONFIGURATION);
     }
 
     public void testTheUserIsToldOnceAndTurnsTheFileOff() throws Exception {
@@ -230,7 +394,7 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
 
         fire(notification, "language.server.vscode.settings.notification.open");
         PlatformTestUtil.waitWithEventsDispatching("the file must open", () -> List.of(
-                FileEditorManager.getInstance(project).getOpenFiles()).contains(findFile()), IN_MEMORY_TIMEOUT_SECONDS);
+                FileEditorManager.getInstance(project).getOpenFiles()).contains(findFile()), TIMEOUT_SECONDS);
 
         sent = changes().size();
         fire(notification, "language.server.vscode.settings.notification.turn.off");
@@ -245,6 +409,17 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         settings().setUsed(true);
         assertSent("it is used again", wrapper, sent, "{\"server\": {\"mode\": \"while off\", \"level\": 1}}");
         assertEquals("not told again", 1, notifications.size());
+
+        settings().setUsed(false);
+        var reopened = new VSCodeSettings(project);
+        try {
+            reopened.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(settings().getState()),
+                    UseState.class));
+            assertTrue(reopened.getState().turnedOff);
+            assertTrue(reopened.getState().notified);
+        } finally {
+            Disposer.dispose(reopened);
+        }
     }
 
     public void testAFileTurnedOffBeforeItIsReadIsReadOnceItIsUsedAgain() throws Exception {
@@ -276,7 +451,7 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             settings().addChangeListener(told::incrementAndGet, projectLifetime);
             PlatformTestUtil.waitWithEventsDispatching("the file must be read",
                     () -> settings().getSettingsToSend(definition) == null && told.get() > 0,
-                    IN_MEMORY_TIMEOUT_SECONDS);
+                    TIMEOUT_SECONDS);
             assertFalse("the file has no setting for the server", hint.isVisible());
 
             writeInTheIde(FILE);
@@ -337,6 +512,11 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(Use.NONE, settings().getUse(plugin));
     }
 
+    private void tellTheTrust() {
+        ApplicationManager.getApplication().getMessageBus().syncPublisher(TrustedProjectsListener.TOPIC)
+                .onProjectTrusted(project);
+    }
+
     private void open() {
         project = PlatformTestUtil.loadAndOpenProject(base, projectLifetime);
         project.getMessageBus().connect(projectLifetime).subscribe(Notifications.TOPIC, new Notifications() {
@@ -354,13 +534,16 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         FileEditorManager.getInstance(project).openFile(file, true);
         var psiFile = ReadAction.compute(() -> PsiManager.getInstance(project).findFile(file));
         assertNotNull(psiFile);
-        var wrapper = awaitLanguageServers(psiFile).stream()
-                .map(LanguageServerItem::getServerWrapper)
-                .filter(candidate -> candidate.getServerDefinition() == definition)
+        awaitLanguageServers(psiFile);
+        awaitChange(0);
+        return getWrapper(definition);
+    }
+
+    private @NotNull LanguageServerWrapper getWrapper(@NotNull LanguageServerDefinition started) {
+        return LanguageServiceAccessor.getInstance(project).getStartedServers().stream()
+                .filter(candidate -> candidate.getServerDefinition() == started)
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("the test server must start"));
-        awaitChange(0);
-        return wrapper;
     }
 
     private @NotNull VSCodeSettings settings() {
@@ -387,7 +570,8 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         // Only the files which the IDE knows are compared with the disk: the first read has told it the folder
         awaitReads();
         VirtualFile folder = Objects.requireNonNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(base));
-        VfsUtil.markDirtyAndRefresh(false, true, true, folder);
+        // Without the load of the files which the IDE doesn't know yet
+        VfsUtil.markDirtyAndRefresh(false, true, false, folder);
     }
 
     /**
@@ -407,7 +591,7 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
      */
     private void awaitReads() {
         PlatformTestUtil.waitWithEventsDispatching("the IDE must know the file", () -> settings().isRefreshed(),
-                IN_MEMORY_TIMEOUT_SECONDS);
+                TIMEOUT_SECONDS);
         NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
         ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
     }
@@ -417,9 +601,24 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     }
 
     private void setProjectConfiguration(@NotNull LanguageServerDefinition server, @NotNull String content) {
+        setProjectConfiguration(server, content, false);
+    }
+
+    private void setProjectConfiguration(@NotNull LanguageServerDefinition server, @NotNull String content,
+                                         boolean notify) {
         var settings = new LanguageServerSettings.LanguageServerDefinitionSettings();
         settings.setConfigurationContent(content);
-        ProjectLanguageServerSettings.getInstance(project).updateSettings(server.getId(), settings, false);
+        ProjectLanguageServerSettings.getInstance(project).updateSettings(server.getId(), settings, notify);
+    }
+
+    /**
+     * Applies the JSON Schema alone, as the settings page and the update of a template do.
+     */
+    private void setSchema(@NotNull String schema) {
+        var global = GlobalLanguageServerSettings.getInstance();
+        var changed = Objects.requireNonNull(global.getLanguageServerSettings(definition.getId())).copy();
+        changed.setConfigurationSchemaContent(schema);
+        global.updateSettings(definition.getId(), changed, true);
     }
 
     private static void fire(@NotNull Notification notification, @NotNull String key) {
@@ -432,12 +631,16 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
     }
 
     private @NotNull List<DidChangeConfigurationParams> changes() {
-        return server.getWorkspaceService().getConfigurationChanges();
+        return changesOf(server);
+    }
+
+    private static @NotNull List<DidChangeConfigurationParams> changesOf(@NotNull MockLanguageServer mock) {
+        return mock.getWorkspaceService().getConfigurationChanges();
     }
 
     private void awaitChange(int sent) {
         PlatformTestUtil.waitWithEventsDispatching("the configuration must be sent", () -> changes().size() > sent,
-                IN_MEMORY_TIMEOUT_SECONDS);
+                TIMEOUT_SECONDS);
     }
 
     /**
@@ -446,6 +649,11 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
      */
     private void assertSent(@NotNull String message, @NotNull LanguageServerWrapper wrapper, int since,
                             @NotNull String... expected) {
+        assertSent(message, wrapper, server, since, expected);
+    }
+
+    private void assertSent(@NotNull String message, @NotNull LanguageServerWrapper wrapper,
+                            @NotNull MockLanguageServer mock, int since, @NotNull String... expected) {
         var marker = new JsonObject();
         marker.addProperty("marker", UUID.randomUUID().toString());
         wrapper.sendNotification(languageServer -> {
@@ -453,9 +661,9 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             return languageServer;
         });
         PlatformTestUtil.waitWithEventsDispatching("the language server must receive the later notification",
-                () -> changes().stream().anyMatch(change -> marker.equals(change.getSettings())),
-                IN_MEMORY_TIMEOUT_SECONDS);
-        List<Object> received = List.copyOf(changes()).stream()
+                () -> changesOf(mock).stream().anyMatch(change -> marker.equals(change.getSettings())),
+                TIMEOUT_SECONDS);
+        List<Object> received = List.copyOf(changesOf(mock)).stream()
                 .skip(since)
                 .map(DidChangeConfigurationParams::getSettings)
                 .filter(settings -> !(settings instanceof JsonObject object && object.has("marker")))

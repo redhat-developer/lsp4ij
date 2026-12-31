@@ -311,7 +311,8 @@ holds the JSON which LSP4IJ sends it with `workspace/didChangeConfiguration` and
  * the configuration of this project, saved in the settings of the project, `.idea/LanguageServersSettings.xml`, which a
    team that commits `.idea` shares, as VS Code's `.vscode/settings.json`.
 
-With `All projects` shown, a hint tells when this project has a configuration of its own.
+With `All projects` shown, a hint tells when this project has a configuration of its own. A user-defined language
+server also gets [settings of `.vscode/settings.json`](#settings-of-vscodesettingsjson), between the two.
 
 The configuration of a project is a JSON object, which the language server gets merged over the configuration of all
 projects:
@@ -345,7 +346,7 @@ the language server of the project gets:
 ```
 
 A configuration of the project which is empty, or which has comments only (`//`, `/* */` or `#`), is none: the language
-server gets the configuration of all projects. `Apply` refuses a configuration of the project whose value isn't an
+server gets the configuration of all projects, with the settings of `.vscode/settings.json`, if any. `Apply` refuses a configuration of the project whose value isn't an
 object, such as `null`, an array or a word: clear it to use the configuration of all projects. A new project starts
 without a configuration of its own.
 
@@ -410,8 +411,11 @@ servers keep the settings which they had of it.
 
 A language server gets only the settings of its own sections: the first part of the keys which the JSON Schema of its
 configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`
-and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, add an empty
-section to its configuration, as `{"gopls": {}}`. Of its sections:
+and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, and reads its settings
+from a section which LSP4IJ doesn't know, add the empty section to its configuration, as `{"gopls": {}}`. ESLint and
+Stylelint get nothing for now: their configurations in LSP4IJ don't have the sections `eslint` and `stylelint` of
+VS Code, and the servers wouldn't read them there. Sections of VS Code itself, as `editor`, `files` or `problems`, are
+never sent. Of its sections:
 
  * a dotted key and nested objects are the same setting, also with `Expand JSON when configuration is sent to the
    server` off: `"server.log.level"` of the file replaces `{"server": {"log": {"level": ...}}}` of the configuration of

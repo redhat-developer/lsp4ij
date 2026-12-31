@@ -62,7 +62,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -114,14 +113,20 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     private final @Nullable Path base;
     // The last valid settings of the file, empty if it has none or isn't there, and null until it is read
     private volatile @Nullable JsonObject settings;
-    // Whether settings were asked for while the project wasn't trusted, which are told once it is
+    // Whether settings were asked for while the project wasn't trusted, which are given once it is
     private volatile boolean withheld;
     // Whether the IDE knows the file since its first read, which a test waits for
     private volatile boolean refreshed;
     private volatile @NotNull UseState state = new UseState();
     private volatile @Nullable LocalFileSystem.WatchRequest watchRequest;
+    // Guarded by this service
+    private boolean watched;
+    // The last content of the file which wasn't valid, which was logged
+    private volatile @Nullable String brokenContent;
     // The sections of each language server, by its id, with what they were read from
     private final Map<String, Sections> sections = new ConcurrentHashMap<>();
+    // The settings of the file which each language server got last, by its id, without those which got none
+    private final Map<String, JsonObject> given = new ConcurrentHashMap<>();
     private final List<Runnable> changeListeners = ContainerUtil.createConcurrentList();
 
     private record Sections(@Nullable String schema,
@@ -148,11 +153,13 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
      * @return its settings, as the file writes them, or null if it gets none.
      */
     public @Nullable JsonObject getSettingsToSend(@NotNull LanguageServerDefinition definition) {
-        if (state.turnedOff || !canRead()) {
+        JsonObject found = !state.turnedOff && canRead() ? find(definition, read()) : null;
+        if (found == null) {
+            given.remove(definition.getId());
             return null;
         }
-        JsonObject found = find(definition, read());
-        if (found != null) {
+        given.put(definition.getId(), found);
+        if (!state.notified && isConfigurationChanged(definition, null, found)) {
             notifyOnce(definition);
         }
         return found;
@@ -160,10 +167,13 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
 
     /**
      * Returns what the given language server gets from the file, as far as it is read: {@link #readLater()} reads it.
+     * It is nothing too if the configuration of the project replaces all of it.
      */
     public @NotNull Use getUse(@NotNull LanguageServerDefinition definition) {
+        // First, as it reads the file of a project which is trusted since
+        boolean trusted = canRead();
         JsonObject current = settings;
-        if (current == null || !canRead() || find(definition, current) == null) {
+        if (!trusted || current == null || !isConfigurationChanged(definition, null, find(definition, current))) {
             return Use.NONE;
         }
         return state.turnedOff ? Use.TURNED_OFF : Use.USED;
@@ -193,15 +203,12 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
             }
             state = state.with(!used, state.notified);
         }
-        JsonObject current = settings;
-        if (current == null && used) {
+        if (used && settings == null) {
             // Nothing read it while it was turned off
             giveLater();
             return;
         }
-        if (current != null && canRead()) {
-            tell(used ? new JsonObject() : current, used ? current : new JsonObject());
-        }
+        tell();
         changeListeners.forEach(Runnable::run);
     }
 
@@ -209,14 +216,12 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
      * Gives the language servers the settings which they didn't get while the project wasn't trusted.
      */
     public void projectTrusted() {
-        if (withheld && canRead()) {
-            withheld = false;
-            giveLater();
-        }
+        // Which gives them if some were withheld
+        canRead();
     }
 
     /**
-     * Reads the file in the background, and tells the language servers which have none of its settings yet.
+     * Reads the file in the background if it isn't yet, and tells the language servers which don't have its settings.
      */
     private void giveLater() {
         if (!canRead()) {
@@ -226,10 +231,7 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
             if (!project.isDisposed()) {
                 read();
                 onUiThread(() -> {
-                    JsonObject current = settings;
-                    if (current != null && !state.turnedOff) {
-                        tell(new JsonObject(), current);
-                    }
+                    tell();
                     changeListeners.forEach(Runnable::run);
                 });
             }
@@ -245,13 +247,26 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
         Disposer.register(parent, () -> changeListeners.remove(listener));
     }
 
+    /**
+     * Returns true if the project is trusted. Once it is, after settings were asked for while it wasn't, the language
+     * servers get them: the IDE doesn't tell that the user trusted a folder in the trusted locations of its settings.
+     */
     private boolean canRead() {
         if (base == null || project.isDisposed()) {
             return false;
         }
         if (!TrustedProjects.isProjectTrusted(project)) {
+            if (!withheld) {
+                LOGGER.debug("The project isn't trusted: {} isn't read", getFile());
+            }
             withheld = true;
+            // It may change until the project is trusted again
+            settings = null;
             return false;
+        }
+        if (withheld) {
+            withheld = false;
+            giveLater();
         }
         return true;
     }
@@ -297,7 +312,10 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
                 return current;
             }
             // Before the read: a change after it is read again
-            watch();
+            if (!watched) {
+                watched = true;
+                watch();
+            }
             Path file = getFile();
             try {
                 current = parse(Files.readString(file, StandardCharsets.UTF_8));
@@ -311,7 +329,7 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
             }
             settings = current;
         }
-        // The IDE tells the changes of the files only which it knows
+        // The IDE tells the changes of the files only which it knows, or which were looked up when they weren't there
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             if (!project.isDisposed()) {
                 refresh();
@@ -332,14 +350,19 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
-     * Returns the settings of the given content, or null if it is broken, which is logged.
+     * Returns the settings of the given content, or null if it is broken, which is logged once per content.
      */
     private @Nullable JsonObject parse(@NotNull String content) {
         try {
             return VSCodeSettingsJson.parse(content);
         } catch (JsonParseException e) {
-            LOGGER.warn("{} isn't valid: {}. The language servers keep the settings which they have of it", getFile(),
-                    e.getMessage());
+            if (!content.equals(brokenContent)) {
+                brokenContent = content;
+                JsonObject current = settings;
+                LOGGER.warn("{} isn't valid, {}: {}", getFile(), current == null || current.isEmpty()
+                        ? "and its settings aren't used"
+                        : "and the language servers keep the settings which they have of it", e.getMessage());
+            }
             return null;
         }
     }
@@ -350,15 +373,6 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
         VirtualFile virtualFile = fileSystem.refreshAndFindFileByNioFile(file);
         if (virtualFile != null) {
             virtualFile.refresh(false, false);
-            return;
-        }
-        // Its creation is told only if the IDE knows the files of its folder
-        VirtualFile folder = fileSystem.findFileByNioFile(file.getParent());
-        if (folder == null) {
-            folder = fileSystem.findFileByNioFile(Objects.requireNonNull(base));
-        }
-        if (folder != null && folder.isDirectory()) {
-            folder.getChildren();
         }
     }
 
@@ -419,11 +433,6 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
         VirtualFile file = LocalFileSystem.getInstance().findFileByNioFile(getFile());
         JsonObject read;
         if (file == null || file.isDirectory()) {
-            VirtualFile folder = LocalFileSystem.getInstance().findFileByNioFile(getFile().getParent());
-            if (folder != null && folder.isDirectory()) {
-                // As a folder which was just created, whose files are told once the IDE knows them
-                folder.getChildren();
-            }
             read = new JsonObject();
         } else {
             try {
@@ -442,33 +451,42 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     private void changed(@NotNull JsonObject read) {
-        JsonObject before = settings;
-        if (read.equals(before)) {
+        if (!canRead() || read.equals(settings)) {
             return;
         }
         settings = read;
-        if (!state.turnedOff && before != null) {
-            tell(before, read);
-        }
+        tell();
         changeListeners.forEach(Runnable::run);
     }
 
     /**
-     * Tells the language servers whose configuration differs with the given settings of the file: a change of another
-     * key of the file, or of one which the configuration of the project replaces, tells none.
+     * Tells the language servers whose configuration isn't the one which they got: a change of another key of the file,
+     * or of one which the configuration of the project replaces, tells none.
      */
-    private void tell(@NotNull JsonObject before, @NotNull JsonObject after) {
-        List<String> changed = new ArrayList<>();
-        for (var definition : getUserDefinedServers()) {
-            JsonObject settingsBefore = find(definition, before);
-            JsonObject settingsAfter = find(definition, after);
-            if (!Objects.equals(settingsBefore, settingsAfter)
-                    && !Objects.equals(merge(definition, settingsBefore), merge(definition, settingsAfter))) {
-                changed.add(definition.getId());
-            }
-        }
+    private void tell() {
+        List<String> changed = getUserDefinedServers().stream()
+                .filter(this::isOutdated)
+                .map(LanguageServerDefinition::getId)
+                .toList();
         var projectSettings = ProjectLanguageServerSettings.getInstance(project);
-        changed.forEach(projectSettings::fireConfigurationChanged);
+        changed.forEach(projectSettings::tellLanguageClients);
+    }
+
+    /**
+     * Returns true if the configuration of the given language server isn't the one which it got last, as the file, its
+     * use, or the sections of the language server changed since.
+     */
+    public boolean isOutdated(@NotNull LanguageServerDefinition definition) {
+        JsonObject current = settings;
+        JsonObject found = current != null && !state.turnedOff && canRead() ? find(definition, current) : null;
+        return isConfigurationChanged(definition, given.get(definition.getId()), found);
+    }
+
+    private boolean isConfigurationChanged(@NotNull LanguageServerDefinition definition,
+                                           @Nullable JsonObject before,
+                                           @Nullable JsonObject after) {
+        return !Objects.equals(before, after)
+                && !Objects.equals(merge(definition, before), merge(definition, after));
     }
 
     private @Nullable JsonElement merge(@NotNull LanguageServerDefinition definition, @Nullable JsonObject found) {

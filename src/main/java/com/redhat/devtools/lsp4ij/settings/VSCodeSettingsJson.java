@@ -46,12 +46,20 @@ public final class VSCodeSettingsJson {
     private static final String WORKSPACE_FOLDER = "${workspaceFolder}";
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{[^}]*}");
 
+    /**
+     * The first segments of settings of VS Code itself, which are never those of a language server, though its
+     * configuration or its JSON Schema can have a key of that name: ESLint has {@code problems}, where VS Code has
+     * {@code problems.autoReveal}. The others are names which a language server may well use too.
+     */
+    private static final Set<String> SECTIONS_OF_VS_CODE = Set.of("debug", "editor", "extensions", "files", "http",
+            "output", "problems", "search", "security", "terminal", "testing", "window", "workbench");
+
     private VSCodeSettingsJson() {
     }
 
     /**
-     * Parses the given content as VS Code does: comments and trailing commas are allowed, and a file without a value
-     * has no settings.
+     * Parses the given content, in which comments and trailing commas are allowed. A file without a value has no
+     * settings.
      *
      * @param content the content of the file.
      * @return the settings of the file.
@@ -120,7 +128,7 @@ public final class VSCodeSettingsJson {
 
     /**
      * Returns the sections of the settings of a language server, as {@code gopls} or {@code rust-analyzer}: the first
-     * segments of the keys which its JSON Schema and its configurations have.
+     * segments of the keys which its JSON Schema and its configurations have, without those of VS Code itself.
      *
      * @param schema         the content of its JSON Schema, or null.
      * @param configurations the contents of its configurations, each of which may be null.
@@ -145,7 +153,7 @@ public final class VSCodeSettingsJson {
                 // As "$schema", which is no setting
                 .filter(key -> !key.startsWith("$"))
                 .map(VSCodeSettingsJson::getSection)
-                .filter(section -> !section.isEmpty())
+                .filter(section -> !section.isEmpty() && !SECTIONS_OF_VS_CODE.contains(section))
                 .forEach(sections::add);
     }
 
@@ -297,12 +305,24 @@ public final class VSCodeSettingsJson {
             rest = after(key, rest);
             current = current.get(key) instanceof JsonObject child ? child : null;
         }
-        aligned.addAll(rest);
+        aligned.addAll(current != null ? flattenAsSiblings(current, rest) : rest);
         return aligned;
     }
 
-    private static void put(@NotNull JsonObject object, @NotNull List<String> path, @NotNull JsonElement value) {
-        String found = findKey(object, path);
+    /**
+     * Returns the given path, of which the given object has no key, as one dotted key if the object writes the other
+     * settings below its first segment so, as {@code server.mode} for {@code server} and {@code log}: with both forms,
+     * a request of the section {@code server} would find the settings of one of them only.
+     */
+    private static @NotNull List<String> flattenAsSiblings(@NotNull JsonObject object, @NotNull List<String> path) {
+        return path.size() > 1 && object.keySet().stream().anyMatch(key -> key.startsWith(path.get(0) + "."))
+                ? List.of(String.join(".", path))
+                : path;
+    }
+
+    private static void put(@NotNull JsonObject object, @NotNull List<String> givenPath, @NotNull JsonElement value) {
+        String found = findKey(object, givenPath);
+        List<String> path = found != null ? givenPath : flattenAsSiblings(object, givenPath);
         String key = found != null ? found : path.get(0);
         List<String> rest = found != null ? after(found, path) : path.subList(1, path.size());
         JsonElement existing = object.get(key);
