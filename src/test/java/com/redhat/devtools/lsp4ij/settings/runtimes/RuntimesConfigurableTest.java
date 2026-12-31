@@ -25,6 +25,7 @@ import com.intellij.ui.ComponentUtil;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.EnvironmentUtil;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
@@ -220,6 +221,22 @@ public class RuntimesConfigurableTest extends HeavyPlatformTestCase {
         assertEmpty(installedRows());
         assertEquals(questions.get(0), questions.get(1));
         assertFalse(questions.get(0), questions.get(0).contains("next start"));
+    }
+
+    public void testAServerWhoseInstallerHasNoCheckIsNotOfferedTheDownload() throws IOException {
+        InstalledRuntimes.setDirectory(getTempDir().createDir(), getTestRootDisposable());
+        Path old = getTempDir().createDir();
+        script(old.resolve("node"), "echo v16.1.0", "@echo v16.1.0");
+        add(languageServer("typescript-language-server", "Before the check", old, null, "{\"name\": \"Test\"}"));
+        configurable.createComponent();
+        waitForRows();
+
+        var runtime = assertOneElement(Objects.requireNonNull(configurable.getTable()).getItems().stream()
+                .filter(row -> row.usedBy().contains("Before the check (language server)")).toList()).runtime();
+
+        assertEquals(State.TOO_OLD, runtime.state());
+        assertFalse(runtime.downloadable());
+        assertEquals(LanguageServerBundle.message("runtimes.problem.old.installer"), runtime.problem());
     }
 
     public void testTheRemovalNamesTheServersOfEachRow() throws IOException {

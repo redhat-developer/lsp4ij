@@ -252,7 +252,8 @@ public class CheckRuntimeTask extends InstallerTask {
                 : LanguageServerBundle.message("runtimes.download.reason.missing", server);
         if (!context.isUserInitiated()) {
             // No dialog while the user types: the notification of an installation which fails offers it
-            context.addFailureNotificationAction(createDownloadAction(reason, null, context.getProject()));
+            context.addFailureNotificationAction(createDownloadAction(reason, context.getStartAgain(),
+                    context.getProject()));
             return;
         }
         var indicator = context.getProgressIndicator();
@@ -429,12 +430,24 @@ public class CheckRuntimeTask extends InstallerTask {
      * shorter time, and says what it finds without a message. It installs, sets and creates nothing, not even the
      * directory where the command runs. Not on the EDT.
      *
-     * @param context the context of a start of the server.
-     * @param cache   what the other servers of the list found.
+     * @param context        the context of a start of the server.
+     * @param cache          what the other servers of the list found.
+     * @param checkedAtStart whether the start of the server runs this task, and so can use the Node.js of LSP4IJ.
      * @return what is found.
      */
-    @NotNull RuntimeLookup lookUp(@NotNull InstallerContext context, @NotNull RuntimeLookup.Cache cache) {
+    @NotNull RuntimeLookup lookUp(@NotNull InstallerContext context,
+                                  @NotNull RuntimeLookup.Cache cache,
+                                  boolean checkedAtStart) {
         var lookup = lookUpInEnvironment(context, cache);
+        if (!checkedAtStart) {
+            // Its start never looks for the Node.js of LSP4IJ
+            return switch (lookup.state()) {
+                case MISSING, DOES_NOT_RUN, TOO_OLD, TOO_NEW -> findInstalledRuntime() != null
+                        || isDownloadable(context)
+                        ? lookup.withProblem(LanguageServerBundle.message("runtimes.problem.old.installer")) : lookup;
+                case FOUND, NOT_CHECKED -> lookup;
+            };
+        }
         var installed = switch (lookup.state()) {
             case MISSING, DOES_NOT_RUN, TOO_OLD, TOO_NEW -> findInstalledRuntime();
             case FOUND, NOT_CHECKED -> null;

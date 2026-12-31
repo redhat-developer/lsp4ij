@@ -324,6 +324,9 @@ Node.js is missing or not supported: yours comes first, as does one which the co
 To remove it, select it in the list and click `Remove`. The question names the servers which use it. On Windows, stop
 them first. LSP4IJ doesn't update it by itself: for a newer version, remove it, and download it again.
 
+A server which you added before its template had a runtime check can't use it: apply the
+[update of its template](#template-updates) first. The tooltip of its row says so.
+
 There is no download when the project is in WSL, nor for a platform without an archive of Node.js, as Windows on 32 bits.
 The one for Linux needs glibc, so it doesn't run on Alpine Linux.
 

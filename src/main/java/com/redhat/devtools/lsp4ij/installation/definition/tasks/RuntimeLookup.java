@@ -64,6 +64,14 @@ public record RuntimeLookup(@NotNull String runtime,
     }
 
     /**
+     * Returns this runtime with the given text after its problem.
+     */
+    @NotNull RuntimeLookup withProblem(@NotNull String text) {
+        return new RuntimeLookup(runtime, state, version, path, shimOf, shimTarget, neededVersion,
+                problem != null ? problem + "\n" + text : text, downloadable);
+    }
+
+    /**
      * Returns this runtime as one which LSP4IJ offers to download (#3017).
      */
     @NotNull RuntimeLookup asDownloadable() {
@@ -113,18 +121,22 @@ public record RuntimeLookup(@NotNull String runtime,
      * Looks up the runtimes which the {@code start} of the given installer checks. It runs them, so not on the EDT. The
      * ones which only an {@code onFail} checks aren't among them: a server which starts without it doesn't need them.
      *
-     * @param installer the installer of the server.
-     * @param context   the context of a start of the server.
-     * @param cache     what the other servers of the list found.
+     * @param installer      the installer of the server.
+     * @param context        the context of a start of the server.
+     * @param cache          what the other servers of the list found.
+     * @param checkedAtStart true if the installer is the one of the server, and false if it is the current one of its
+     *                       template, as its own has no check, so that the server can't use the Node.js of LSP4IJ
+     *                       (#3017).
      * @return the runtimes.
      */
     public static @NotNull List<RuntimeLookup> of(@NotNull ServerInstallerDescriptor installer,
                                                   @NotNull InstallerContext context,
-                                                  @NotNull Cache cache) {
+                                                  @NotNull Cache cache,
+                                                  boolean checkedAtStart) {
         List<RuntimeLookup> runtimes = new ArrayList<>();
         for (InstallerTask task = installer.getStart(); task != null; task = task.getOnSuccess()) {
             if (task instanceof CheckRuntimeTask checkRuntime) {
-                runtimes.add(checkRuntime.lookUp(context, cache));
+                runtimes.add(checkRuntime.lookUp(context, cache, checkedAtStart));
             }
         }
         return runtimes;

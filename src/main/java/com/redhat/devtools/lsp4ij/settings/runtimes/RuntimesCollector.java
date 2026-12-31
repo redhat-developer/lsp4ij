@@ -149,7 +149,8 @@ final class RuntimesCollector {
                 return;
             }
             var installer = getInstaller.get();
-            if (!checksRuntime(installer)) {
+            boolean checkedAtStart = checksRuntime(installer);
+            if (!checkedAtStart) {
                 // As the one of a server created before its template had a check (#3010)
                 installer = getTemplateInstaller.get();
             }
@@ -159,7 +160,7 @@ final class RuntimesCollector {
             }
             var context = ServerInstallerManager.createLookupContext(installer, project, start.command(),
                     start.directory(), start.environment());
-            for (var runtime : RuntimeLookup.of(installer, context, cache)) {
+            for (var runtime : RuntimeLookup.of(installer, context, cache, checkedAtStart)) {
                 servers.computeIfAbsent(runtime, key -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER))
                         .add(nameWithKind);
             }

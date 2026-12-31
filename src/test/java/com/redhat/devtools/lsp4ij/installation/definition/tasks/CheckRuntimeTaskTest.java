@@ -20,6 +20,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressManagerListener;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.ProjectUtil;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.util.text.StringUtil;
@@ -29,6 +30,9 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallationStatus;
+import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTask;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
@@ -41,6 +45,7 @@ import com.redhat.devtools.lsp4ij.installation.download.NodejsInstallation;
 import com.redhat.devtools.lsp4ij.installation.download.Reporter;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -54,6 +59,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -461,7 +467,7 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         var context = ServerInstallerManager.createLookupContext(installer, getProject(), "server --stdio",
                 getTempDir().createDir().toString(), nodePath(path));
         return assertInstanceOf(installer.getStart(), CheckRuntimeTask.class)
-                .lookUp(context, new RuntimeLookup.Cache());
+                .lookUp(context, new RuntimeLookup.Cache(), true);
     }
 
     public void testTheCommandsOfAnInstallationFindTheInstalledNodejs() throws IOException {
@@ -521,6 +527,64 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
         assertEquals(List.of(question, question), questions);
         assertNull("the next start uses it", startPath(brokenNode(), "server --stdio").failure());
         assertNoNotification();
+    }
+
+    public void testAnInstallationWhichFailedWithoutNodejsRunsAgainOnceItIsDownloaded() throws Exception {
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        offerNodejs(new CopyOnWriteArrayList<>(), () -> {
+            installNode(runtimes, "26.15.1");
+            return true;
+        });
+        var runs = new AtomicInteger();
+        String type = "lsp4ijTestFailingRun";
+        ServerInstallerManager.getInstance().registerFactory(type, (json, descriptor) ->
+                new InstallerTask(null, "Fail", null, null, descriptor) {
+                    @Override
+                    public boolean run(@NotNull InstallerContext context) {
+                        runs.incrementAndGet();
+                        return false;
+                    }
+                });
+        Disposer.register(getTestRootDisposable(), () -> ServerInstallerManager.getInstance().unregisterFactory(type));
+        String installerJson = """
+                {
+                  "name": "%s",
+                  "check": { "%s": {} },
+                  "run": { "%s": {} },
+                  "start": {
+                    "checkRuntime": {
+                      "runtime": "Node.js",
+                      "program": "node",
+                      "command": "\\"${runtime.program}\\" --version",
+                      "version": ">=22"
+                    }
+                  }
+                }""".formatted(SERVER, type, type);
+        var definition = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, SERVER, null, null,
+                "server --stdio", null, Map.of(), false, null, false, null, null, null, null, installerJson, null);
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(getProject(), definition, List.of());
+        Disposer.register(getTestRootDisposable(), () -> registry.removeServerDefinition(getProject(), definition));
+        var installer = assertInstanceOf(definition.getServerInstaller(), ServerInstallerBase.class);
+        var first = installer.checkInstallation();
+        PlatformTestUtil.waitWithEventsDispatching("the installation fails", first::isDone, 30);
+        int before = runs.get();
+        assertSame("a start doesn't install again by itself", first.get(), installer.checkInstallation().get());
+        assertEquals(before, runs.get());
+
+        var again = new CompletableFuture<ServerInstallationStatus>();
+        var failure = Objects.requireNonNull(installer.checkStart(getProject(), "server --stdio",
+                getTempDir().createDir().toString(), nodePath(brokenNode()),
+                () -> installer.checkInstallation().whenComplete((status, error) -> again.complete(status)),
+                runtimePath -> {
+                }));
+        var notification = failure.createNotification();
+        invokeDownload(notification, LanguageServerBundle.message("runtimes.download.action"));
+        PlatformTestUtil.waitWithEventsDispatching("the installation runs again", again::isDone, 30);
+
+        assertEquals(2 * before, runs.get());
+        notifications.clear();
     }
 
     public void testNoDownloadIsOfferedWhenItWouldNotHelp() throws IOException {
