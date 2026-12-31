@@ -13,8 +13,10 @@ package com.redhat.devtools.lsp4ij.installation.download;
 import com.intellij.execution.ExecutionException;
 import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.execution.process.CapturingProcessHandler;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.util.SystemProperties;
@@ -23,6 +25,7 @@ import com.redhat.devtools.lsp4ij.installation.definition.tasks.RuntimeVersionRa
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,6 +91,8 @@ public final class InstalledRuntimes {
         void check(@NotNull InstalledRuntime runtime, @NotNull ProgressIndicator indicator) throws IOException;
     }
 
+    private static volatile @NotNull InstalledRuntimes instance = new InstalledRuntimes();
+
     private final @NotNull Path directory;
     private final @NotNull RunCheck runCheck;
 
@@ -101,6 +106,20 @@ public final class InstalledRuntimes {
     InstalledRuntimes(@NotNull Path directory, @NotNull RunCheck runCheck) {
         this.directory = directory;
         this.runCheck = runCheck;
+    }
+
+    public static @NotNull InstalledRuntimes getInstance() {
+        return instance;
+    }
+
+    /**
+     * For the tests: has LSP4IJ use the versions in the given folder until the given parent is disposed.
+     */
+    @TestOnly
+    public static void setDirectory(@NotNull Path directory, @NotNull Disposable parent) {
+        var before = instance;
+        instance = new InstalledRuntimes(directory, InstalledRuntimes::checkRuns);
+        Disposer.register(parent, () -> instance = before);
     }
 
     /**

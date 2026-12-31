@@ -189,6 +189,8 @@ public class InstallerContext implements Reporter {
     private @Nullable Runnable startAgain;
     // The environment of the server, which the commands of a start run in, or null for the IDE's
     private @Nullable Map<String, String> environment;
+    // The PATH of that environment with the runtime which LSP4IJ installed first, or null when it isn't used
+    private @Nullable String runtimePath;
     private @Nullable Consumer<@NotNull Notification> notificationListener;
     private @Nullable Consumer<@NotNull Notification> notificationPreparer;
 
@@ -871,6 +873,25 @@ public class InstallerContext implements Reporter {
     public @NotNull Map<String, String> getEnvironment() {
         Map<String, String> environment = this.environment;
         return environment != null ? environment : EnvironmentUtil.getEnvironmentMap();
+    }
+
+    /**
+     * Sets the PATH with which the commands of the tasks, and the server after its check before a start, find the
+     * runtime which LSP4IJ installed, as the one of the user is missing or not supported (#3017).
+     *
+     * @param runtimePath the PATH, or null for the one of the environment.
+     */
+    @ApiStatus.Internal
+    public void setRuntimePath(@Nullable String runtimePath) {
+        this.runtimePath = runtimePath;
+    }
+
+    /**
+     * Returns the PATH which {@link #setRuntimePath(String)} set, or null when the runtime of the user is used.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getRuntimePath() {
+        return runtimePath;
     }
 
     /**

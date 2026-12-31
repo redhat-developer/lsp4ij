@@ -29,8 +29,10 @@ import com.redhat.devtools.lsp4ij.installation.definition.InstallerTaskRegistry;
 import com.redhat.devtools.lsp4ij.installation.definition.PrintOutput;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.installation.download.InstalledRuntimes;
 import com.redhat.devtools.lsp4ij.internal.NotificationLinks;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -381,6 +383,139 @@ public class CheckRuntimeTaskTest extends HeavyPlatformTestCase {
             assertNull(range, started.getStartFailure());
         }
         assertNoNotification();
+    }
+
+    public void testAServerGetsTheInstalledNodejsWhenTheOneOfItsPathDoesNotRunOrIsNotSupported() throws IOException {
+        Path none = brokenNode();
+        Path old = node(getTempDir().createDir(), "20.1.0");
+        Path supported = node(getTempDir().createDir(), "24.0.0");
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+
+        // Without an installed one, as before: only one which doesn't run fails
+        assertNotNull(startPath(none, "server --stdio").failure());
+        assertEquals(new Started(null, null), startPath(old, "server --stdio"));
+
+        // One which the server doesn't support isn't used
+        installNode(runtimes, "21.0.0");
+        assertNotNull(startPath(none, "server --stdio").failure());
+        assertEquals(new Started(null, null), startPath(old, "server --stdio"));
+
+        Path bin = installNode(runtimes, "26.15.1");
+        for (Path path : List.of(none, old)) {
+            assertEquals(new Started(null, bin + File.pathSeparator + path), startPath(path, "server --stdio"));
+        }
+        assertEquals("the user's comes first", new Started(null, null), startPath(supported, "server --stdio"));
+        // The command says which one runs
+        Path oldNode = old.resolve(SystemInfo.isWindows ? "node.cmd" : "node");
+        assertEquals(new Started(null, null), startPath(none, "\"" + oldNode + "\" server.js"));
+        assertNoNotification();
+    }
+
+    public void testAnInstalledNodejsWhichDoesNotRunIsNotUsed() throws IOException {
+        Path none = brokenNode();
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path bin = installNode(runtimes, "26.15.1");
+        script(bin.resolve("node"), "exit 1", "@exit /b 1");
+
+        var started = startPath(none, "server --stdio");
+
+        assertNull(started.path());
+        assertNotNull("the message is the one about the user's PATH", started.failure());
+        assertTrue(started.failure().content(), started.failure().content().contains("is in your PATH"));
+    }
+
+    public void testTheCommandsOfAnInstallationFindTheInstalledNodejs() throws IOException {
+        Path none = brokenNode();
+        Path supported = node(getTempDir().createDir(), "24.0.0");
+        Path runtimes = getTempDir().createDir();
+        InstalledRuntimes.setDirectory(runtimes, getTestRootDisposable());
+        Path bin = installNode(runtimes, "26.15.1");
+        // As the npm of its folder
+        script(bin.resolve("lsp4ij-test-npm"), "exit 0", "@exit /b 0");
+
+        var context = context(InstallerContext.InstallerAction.RUN);
+        context.setShowNotification(false);
+        context.setEnvironment(nodePath(none));
+        assertTrue(ServerInstallerManager.getInstance().install(nodeInstaller(), context));
+        assertEquals(bin + File.pathSeparator + none, context.getRuntimePath());
+
+        // The user's Node.js is supported, and has no such program
+        var own = context(InstallerContext.InstallerAction.RUN);
+        own.setShowNotification(false);
+        own.setEnvironment(nodePath(supported));
+        assertFalse(ServerInstallerManager.getInstance().install(nodeInstaller(), own));
+        assertNull(own.getRuntimePath());
+    }
+
+    /**
+     * How a check before a start ended: why the server can't start, and the PATH which it has to start with.
+     */
+    private record Started(@Nullable InstallerContext.StartFailure failure, @Nullable String path) {
+    }
+
+    private @NotNull Started startPath(@NotNull Path path, @NotNull String command) throws IOException {
+        var runtimePath = new AtomicReference<@Nullable String>();
+        var failure = ServerInstallerManager.checkStart(nodeInstaller(), getProject(), command,
+                getTempDir().createDir().toString(), nodePath(path), null, runtimePath::set, List::of);
+        return new Started(failure, runtimePath.get());
+    }
+
+    private static @NotNull ServerInstallerDescriptor nodeInstaller() {
+        return ServerInstallerManager.getInstance().loadInstaller("""
+                {
+                  "name": "%s",
+                  "run": { "exec": { "command": "lsp4ij-test-npm install" } },
+                  "start": {
+                    "checkRuntime": {
+                      "runtime": "Node.js",
+                      "program": ["node", "nodejs"],
+                      "command": "\\"${runtime.program}\\" --version",
+                      "version": ">=22"
+                    }
+                  }
+                }""".formatted(SERVER));
+    }
+
+    /**
+     * Returns an environment with the given PATH, in which Windows finds a script as {@code node} before the
+     * {@code node.exe} of an installed version, which is no program here.
+     */
+    private static @NotNull Map<String, String> nodePath(@NotNull Path path) {
+        Map<String, String> environment = new HashMap<>(withPath(path.toString()));
+        if (SystemInfo.isWindows) {
+            environment.keySet().removeIf("PATHEXT"::equalsIgnoreCase);
+            environment.put("PATHEXT", ".CMD;.EXE");
+        }
+        return environment;
+    }
+
+    /**
+     * Returns a folder whose Node.js doesn't run. Not one without it, as a lookup then falls back to the PATH of the
+     * IDE, where the computer which runs the test can have one.
+     */
+    private @NotNull Path brokenNode() throws IOException {
+        Path directory = getTempDir().createDir();
+        script(directory.resolve("node"), "exit 1", "@exit /b 1");
+        return directory;
+    }
+
+    private static @NotNull Path node(@NotNull Path directory, @NotNull String version) throws IOException {
+        script(directory.resolve("node"), "echo v" + version, "@echo v" + version);
+        return directory;
+    }
+
+    /**
+     * Installs a script as the given version of Node.js, and returns the folder of its programs.
+     */
+    private static @NotNull Path installNode(@NotNull Path runtimes, @NotNull String version) throws IOException {
+        Path home = Files.createDirectories(runtimes.resolve(version));
+        if (SystemInfo.isWindows) {
+            Files.createFile(home.resolve("node.exe"));
+            return node(home, version);
+        }
+        return node(Files.createDirectories(home.resolve("bin")), version);
     }
 
     public void testAnInstallerWithoutStartLetsTheServerStart() {

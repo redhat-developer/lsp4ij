@@ -1037,7 +1037,8 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
                                                               @Nullable Runnable startAgain) throws Exception {
         var installer = installerOf(program);
         return inBackground(() -> installer.checkStart(getProject(), "\"" + program + "\" --stdio",
-                directory.toString(), environment(), startAgain));
+                directory.toString(), environment(), startAgain, path -> {
+                }));
     }
 
     private static <T> T inBackground(@NotNull Callable<T> callable) throws Exception {

@@ -14,6 +14,7 @@ import com.intellij.execution.CantRunException;
 import com.intellij.execution.ExecutionListener;
 import com.intellij.execution.ExecutionManager;
 import com.intellij.execution.RunManager;
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.execution.configurations.ConfigurationType;
 import com.intellij.execution.executors.DefaultDebugExecutor;
 import com.intellij.execution.process.OSProcessHandler;
@@ -42,6 +43,7 @@ import com.redhat.devtools.lsp4ij.installation.InstallerMessageShownException;
 import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.definition.InstallerContext;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -158,6 +160,18 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
             }
             super.tearDown();
         }
+    }
+
+    public void testTheRunGetsThePathWithTheInstalledRuntimeOverItsOwn() {
+        // The other environment variables stay, also whether those of the IDE are passed (#3017)
+        var own = DAPDebugRunner.withPath(EnvironmentVariablesData.create(
+                Map.of("PATH", "own", "A", "1"), false), "runtime");
+        assertEquals(Map.of("PATH", "runtime", "A", "1"), own.getEnvs());
+        assertFalse(own.isPassParentEnvs());
+
+        var none = DAPDebugRunner.withPath(null, "runtime");
+        assertEquals(Map.of("PATH", "runtime"), none.getEnvs());
+        assertTrue(none.isPassParentEnvs());
     }
 
     public void testADebugAdapterWhoseRuntimeDoesNotRunWhereItStartsHasNoDebugSession() throws Exception {
@@ -490,7 +504,8 @@ public class DAPStartCheckRunTest extends HeavyPlatformTestCase {
                                                                  @Nullable String commandLine,
                                                                  @Nullable String startDirectory,
                                                                  @Nullable Map<String, String> environment,
-                                                                 @Nullable Runnable startAgain) {
+                                                                 @Nullable Runnable startAgain,
+                                                                 @NotNull Consumer<String> runtimePath) {
             commands.add(String.valueOf(commandLine));
             variables.add(String.valueOf(environment != null ? environment.get(EnvironmentRecordingDebugAdapter.VARIABLE) : null));
             checking.countDown();

@@ -45,4 +45,12 @@ public interface ServerProcessStart {
      * @return the environment of the process of the language server.
      */
     @NotNull Map<String, String> getStartEnvironment();
+
+    /**
+     * Sets the PATH of the process of the language server, with which it finds the runtime which LSP4IJ installed, as
+     * the check before the start says (#3017).
+     *
+     * @param path the PATH.
+     */
+    void setStartPath(@NotNull String path);
 }

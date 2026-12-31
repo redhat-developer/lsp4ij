@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.installation.updates.ReleaseUpdateChecker;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
+import java.util.function.Consumer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -213,9 +214,10 @@ public abstract class DeclarativeLanguageServerInstaller extends LanguageServerI
                                                              @Nullable String commandLine,
                                                              @Nullable String startDirectory,
                                                              @Nullable Map<String, String> environment,
-                                                             @Nullable Runnable startAgain) {
+                                                             @Nullable Runnable startAgain,
+                                                             @NotNull Consumer<String> runtimePath) {
         return ServerInstallerManager.checkStart(getServerInstallerDescriptor(), project, commandLine, startDirectory,
-                environment, startAgain, this::getConsoleProviders);
+                environment, startAgain, runtimePath, this::getConsoleProviders);
     }
 
     /**

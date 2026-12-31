@@ -11,6 +11,7 @@ import com.google.gson.JsonElement;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
+import com.redhat.devtools.lsp4ij.server.ServerProcessStart;
 import com.redhat.devtools.lsp4ij.server.SocketStreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.SocketTestConnectingServer;
 
@@ -101,6 +102,21 @@ public class UserDefinedSocketConnectionTest extends BasePlatformTestCase {
         assertEquals("checked", environment.get("LSP4IJ_TEST_VARIABLE"));
         assertTrue("the system environment is still included, as when the check ran",
                 environment.size() > 1);
+    }
+
+    public void testAStartedLanguageServerGetsThePathWhichItsStartCheckSets() {
+        // Over stdio and over a socket, over the PATH of its own environment variables (#3017)
+        for (var mode : List.of(UserDefinedTransport.Mode.STDIO, UserDefinedTransport.Mode.START_AND_ACCEPT)) {
+            var definition = definition("server --port ${port}", null);
+            definition.setTransport(new UserDefinedTransport(mode, null, 0));
+            definition.setUserEnvironmentVariables(Map.of("PATH", "own"));
+            var start = assertInstanceOf(definition.createConnectionProvider(getProject()), ServerProcessStart.class);
+            assertEquals("own", start.getStartEnvironment().get("PATH"));
+
+            start.setStartPath("runtime");
+
+            assertEquals(mode.name(), "runtime", start.getStartEnvironment().get("PATH"));
+        }
     }
 
     public void testAStartedLanguageServerConnectsToTheFreePortItsCommandLineTakes() throws Exception {
