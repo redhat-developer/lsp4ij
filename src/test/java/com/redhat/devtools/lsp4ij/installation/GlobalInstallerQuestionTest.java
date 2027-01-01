@@ -1029,7 +1029,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         var opened = recordSettings();
         var installation = askWithTheNotification();
         var question = questionNotification();
-        assertEquals(List.of("Install", "Not now", "Edit Server"),
+        assertEquals(List.of("Install", "Not now", "Edit Settings..."),
                 question.getActions().stream().map(AnAction::getTemplateText).toList());
 
         fire(question, 2);
@@ -1054,7 +1054,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         var notification = notInstalledNotifications().get(0);
         // Before the documentation, which goes into More first when the actions don't fit
         int edit = notification.getActions().size() - 2;
-        assertEquals("Edit Server", notification.getActions().get(edit).getTemplateText());
+        assertEquals("Edit Settings...", notification.getActions().get(edit).getTemplateText());
         fire(notification, edit);
 
         assertEquals(List.of(LanguageServerListConfigurable.class), opened);

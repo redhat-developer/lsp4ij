@@ -160,7 +160,7 @@ public class LanguageServersWidgetItemsProviderTest extends LSPCodeInsightFixtur
                     LanguageServerWidgetItem.State.of(languageServer));
             var item = LanguageServerWidgetItem.create(languageServer, LanguageServicePopupSection.Other);
             assertFalse(item.isError());
-            assertEquals(List.of("Edit Server"), textsOf(item.createWidgetInlineActions()));
+            assertEquals(List.of("Edit Settings..."), textsOf(item.createWidgetInlineActions()));
 
             for (var stopped : List.of(ServerStatus.stopping, ServerStatus.stopped)) {
                 status.set(stopped);
@@ -348,7 +348,8 @@ public class LanguageServersWidgetItemsProviderTest extends LSPCodeInsightFixtur
                 ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.plugin-test"), "plaintext")));
         try {
             var file = startWith("a.plugin-test");
-            assertEquals(List.of("Edit Server"), textsOf(assertOneElement(items(file)).createWidgetInlineActions()));
+            assertEquals(List.of("Edit Settings..."),
+                    textsOf(assertOneElement(items(file)).createWidgetInlineActions()));
 
             isEnabledFails.set(true);
             assertEquals("An exception must not reach the widget, which it would stop",
@@ -363,7 +364,7 @@ public class LanguageServersWidgetItemsProviderTest extends LSPCodeInsightFixtur
         var item = assertOneElement(items(startWith("a.widget-test")));
 
         assertEquals(item.getName(), textOf(item.createWidgetMainAction()));
-        assertEquals(List.of("Restart", "Edit Server"), textsOf(item.createWidgetInlineActions()));
+        assertEquals(List.of("Restart", "Edit Settings..."), textsOf(item.createWidgetInlineActions()));
     }
 
     public void testTheWidgetIsUpdatedUntilItIsDisposed() {

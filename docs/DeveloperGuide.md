@@ -447,8 +447,7 @@ public class MyLanguageServer extends ProcessStreamConnectionProvider {
 
 This builder takes care of filling command with the current Java runtime, and adds additional debug flags if the settings of the
 language server `myLanguageServerId` defines a debug port. The `Debug` tab of the language server, in the
-[Language Servers preferences](./UserGuide.md#language-servers-preferences) and in the [LSP console](./UserGuide.md#lsp-console),
-sets this `Debug port`, and `Suspend and wait for a debugger?`, which makes the language server wait for a debugger
+[Language Servers preferences](./UserGuide.md#language-servers-preferences), sets this `Debug port`, and `Suspend and wait for a debugger?`, which makes the language server wait for a debugger
 before it runs.
 
 You can see a complete example
@@ -1425,7 +1424,7 @@ but you can use your own provider with the `semanticTokensColorsProvider` extens
 
 # Contribute to UI settings
 
-When you integrate a **Language Server** into an IntelliJ plugin, the **LSP console** does not automatically show tabs like `Configuration` or `Installer`.
+When you integrate a **Language Server** into an IntelliJ plugin, its settings page does not automatically show tabs like `Configuration` or `Installer`.
 
 If your plugin needs to expose a **JSON-based configuration editor** (like VS Code), you can contribute to the UI by implementing the `LanguageServerSettingsContributor` interface.
 

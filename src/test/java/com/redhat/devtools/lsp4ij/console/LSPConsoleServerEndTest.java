@@ -120,8 +120,9 @@ public class LSPConsoleServerEndTest extends LSPCodeInsightFixtureTestCase {
     }
 
     public void testTheTabsSayWhoWritesInThem() {
-        assertEquals(List.of("LSP Trace", "Server Log", "Errors"), panel.getTabTitles(node));
+        assertEquals(List.of("Info", "LSP Trace", "Server Log", "Errors"), panel.getTabTitles(node));
         assertEquals(List.of(
+                        "The state of the process, the actions for it, and the setup of its language server",
                         "The messages between the IDE and the language server, and the output of its installation",
                         "What the language server itself writes: its log messages, its own trace and its standard error",
                         "The errors of the other two tabs, and why the language server didn't start or stopped "
@@ -188,7 +189,7 @@ public class LSPConsoleServerEndTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("The last words of the language server\n" + LINE, textOf(panel.getLogsConsoleView(node)));
         // The line is no trace and no log
         PlatformTestUtil.waitWithEventsDispatching(() -> "The titles must not count it: " + panel.getTabTitles(node),
-                () -> List.of("LSP Trace (1)", "Server Log (1)", "Errors (1)").equals(panel.getTabTitles(node)),
+                () -> List.of("Info", "LSP Trace (1)", "Server Log (1)", "Errors (1)").equals(panel.getTabTitles(node)),
                 TIMEOUT);
 
         // The link of the line

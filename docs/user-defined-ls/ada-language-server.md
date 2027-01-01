@@ -37,10 +37,8 @@ click **OK**, so that LSP4IJ doesn't install the server.
 
 ### Troubleshooting Installation
 
-If the installation fails, you can customize the installation settings in the **Installer** tab,  
-then click on the **Run Installation** hyperlink to reinstall the server:
-
-   ![Installer tab](../images/user-defined-ls/ada-language-server/installer_tab.png)
+If the installation fails, you can customize the installation settings in the **Installer** tab of its settings page,
+then click **Reinstall** in the context menu of the server, there or in the LSP console.
 
 See [Installer descriptor](../Installer.md) for more information.
 

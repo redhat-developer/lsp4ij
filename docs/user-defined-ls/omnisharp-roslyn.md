@@ -60,7 +60,7 @@ The assets which the installer selects are:
 The releases also have `.tar.gz` assets, builds for musl (Alpine Linux) and Android (bionic), and the
 `omnisharp.http-*` assets, of the HTTP server of OmniSharp, which doesn't talk LSP. To take one of the musl builds, as
 `omnisharp-linux-musl-x64.zip`, change the `asset` of the `Installer` tab before you click **OK**, or later in the
-`Installer` tab of the language server in the LSP console, and click **Run Installation** there.
+`Installer` tab of its settings page, and then click **Reinstall** in the context menu of the language server.
 
 ### The .NET version
 
@@ -69,8 +69,8 @@ The version that the installer checks follows the target framework of OmniSharp:
 latest OmniSharp release, so if a later release is built for a later .NET, the check of the installer must ask for
 that version: until the template does, change the two `outputMatches` of the `Installer` tab, as to
 `(?m)^(1[2-9]|[2-9]\d|[1-9]\d{2,})\.\d+\.\d+\s` for the .NET SDK 12 or later, with each `\` written `\\` in the
-JSON, before you click **OK**, or later in the `Installer` tab of the language server in the LSP console, and click
-**Run Installation** there.
+JSON, before you click **OK**, or later in the `Installer` tab of its settings page, and then click **Reinstall**
+in the context menu of the language server.
 
 LSP4IJ 0.30.1 and earlier ignore `outputMatches`: there, the check passes whenever `dotnet --list-sdks` runs, whatever
 SDKs it lists.

@@ -58,7 +58,6 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.DisabledLanguageServers;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement.Scope;
-import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.actions.EnableAndStartLanguageServerAction;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.jetbrains.annotations.NotNull;
@@ -337,35 +336,25 @@ public class LanguageServerDisableActionsTest extends LSPCodeInsightFixtureTestC
         }
     }
 
-    public void testTheDetailOfTheLSPConsolesShowsADisableFromTheTreeAndKeepsItsEdits() {
+    public void testTheInfoTabOfTheLanguageServerSaysWhereItIsDisabled() {
         var panel = new LSPConsoleToolWindowPanel(project);
         try {
             var serverNode = awaitNode(panel.getExplorer(), definition);
-            var detail = panel.getDetailView(serverNode);
-            assertNotNull(detail);
-            assertTrue(detail.isEnabledInAllProjects());
-            assertTrue(detail.isEnabledInThisProject());
-            assertFalse(detail.isModified());
+            var infoPanel = panel.getInfoPanel(serverNode);
+            assertNotNull(infoPanel);
+            assertNull(infoPanel.getInfo().state());
+            assertEmpty(infoPanel.getInfo().actions());
 
             runTreeAction(new DisableServerAction.InThisProject(), serverNode);
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
-            assertTrue(detail.isEnabledInAllProjects());
-            assertFalse(detail.isEnabledInThisProject());
-            assertFalse(detail.isModified());
-
-            // An edit which isn't applied yet stays
-            detail.setServerTrace(ServerTrace.verbose);
-            assertTrue(detail.isModified());
+            assertEquals("Disabled in this project", infoPanel.getInfo().state());
+            assertEquals(List.of(EnableAndStartServerAction.ACTION_ID), infoPanel.getInfo().actions());
 
             runTreeAction(new DisableServerAction.InAllProjects(), serverNode);
             PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
 
-            assertFalse(detail.isEnabledInAllProjects());
-            assertFalse(detail.isEnabledInThisProject());
-            assertEquals(ServerTrace.verbose, detail.getServerTrace());
-            detail.setServerTrace(ServerTrace.off);
-            assertFalse("only the edit differs from the settings", detail.isModified());
+            assertEquals("Disabled in all projects", infoPanel.getInfo().state());
         } finally {
             Disposer.dispose(panel);
         }

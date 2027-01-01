@@ -52,13 +52,13 @@ import java.util.stream.Collectors;
  * The question which LSP4IJ asks before an installer which installs its server into the user's environment outside
  * LSP4IJ, one with {@code "scope": "global"}, as those which run {@code go install}, {@code gem install} or
  * {@code pip install}, runs by itself, as at the first start of the server (#1958): a notification names the server
- * and the commands of the installer, with the actions Install, Not now and Edit Server, which opens the settings of the
- * server and leaves the question open (#2924).
+ * and the commands of the installer, with the actions Install, Not now and Edit Settings, which opens the settings of
+ * the server and leaves the question open (#2924).
  *
  * @param serverName the name of the server.
  * @param commands   the commands of the {@code exec} tasks of the {@code run} of the installer, with their macros, such
  *                   as {@code $USER_HOME$}, and {@code ${server.command.program}} expanded.
- * @param settings   the settings of the server, which Edit Server opens, or null for a question without that action.
+ * @param settings   the settings of the server, which Edit Settings opens, or null for a question without that action.
  * @param versionOffer the offer to set the version of the runtime for the project, if that is what is missing, or null.
  */
 @ApiStatus.Internal
@@ -303,7 +303,7 @@ public record InstallQuestion(@NotNull String serverName,
                 notification.addAction(NotificationAction.createSimple(
                         LanguageServerBundle.message("server.installer.global.question.not.now"),
                         () -> answer.complete(false)));
-                // Whether Edit Server opens the settings right now
+                // Whether Edit Settings opens the settings right now
                 var editing = new AtomicBoolean();
                 if (question.settings() != null) {
                     notification.addAction(NotificationAction.create(

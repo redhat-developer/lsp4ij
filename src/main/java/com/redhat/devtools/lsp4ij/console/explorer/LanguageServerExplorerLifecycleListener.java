@@ -246,8 +246,7 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     // (#2725)
                     explorer.showPendingLogs(node, languageServer);
                 }
-                if (select && !explorer.isEditingCommand(serverNode)) {
-                    // The LSP console is selected only if the command used to start the language server is not editing.
+                if (select) {
                     explorer.selectAndExpand(node);
                 }
             });

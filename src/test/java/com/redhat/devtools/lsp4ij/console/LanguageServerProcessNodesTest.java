@@ -572,7 +572,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
     public void testTheTabsOfAProcessNodeShowHowManyTracesLogsAndErrorsTheyGot() {
         startBoth();
         var node = processNode(second);
-        assertEquals(List.of("LSP Trace", "Server Log", "Errors"), panel.getTabTitles(node));
+        assertEquals(List.of("Info", "LSP Trace", "Server Log", "Errors"), panel.getTabTitles(node));
         var settings = ProjectLanguageServerSettings.getInstance(project);
         settings.updateSettings(definition.getId(),
                 new LanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(ServerTrace.verbose));
@@ -595,7 +595,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
             lifecycleManager.logLSPMessage(cancelledResponse, received, second);
 
             PlatformTestUtil.waitWithEventsDispatching("The tabs must count the traces and the error among them",
-                    () -> panel.getTabTitles(node).equals(List.of("LSP Trace (3)", "Server Log", "Errors (1)")),
+                    () -> panel.getTabTitles(node).equals(List.of("Info", "LSP Trace (3)", "Server Log", "Errors (1)")),
                     TIMEOUT);
             String errors = textOf(panel.getErrorsConsoleView(node));
             assertTrue(errors, errors.contains("Unhandled method test/request"));
@@ -613,7 +613,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         ServerMessageHandler.logStandardError(second, "A line of the standard error of the second");
 
         PlatformTestUtil.waitWithEventsDispatching("The tabs must count the logs, the error log and the exception",
-                () -> panel.getTabTitles(node).equals(List.of("LSP Trace (3)", "Server Log (3)", "Errors (3)")),
+                () -> panel.getTabTitles(node).equals(List.of("Info", "LSP Trace (3)", "Server Log (3)", "Errors (3)")),
                 TIMEOUT);
         String errors = textOf(panel.getErrorsConsoleView(node));
         assertTrue(errors, errors.contains("An error of the second"));
@@ -621,12 +621,12 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         assertFalse(errors, errors.contains("An info of the second"));
         assertFalse(errors, errors.contains("A line of the standard error of the second"));
         assertTrue(logOf(second).contains("A line of the standard error of the second"));
-        assertEquals(List.of("LSP Trace", "Server Log", "Errors"), panel.getTabTitles(processNode(first)));
+        assertEquals(List.of("Info", "LSP Trace", "Server Log", "Errors"), panel.getTabTitles(processNode(first)));
 
         // Clearing a tab sets its number back to 0. The console clears its text later than the title changes
         panel.getErrorsConsoleView(node).clear();
         PlatformTestUtil.waitWithEventsDispatching("Clear must empty the tab Errors and set its number back to 0",
-                () -> panel.getTabTitles(node).equals(List.of("LSP Trace (3)", "Server Log (3)", "Errors"))
+                () -> panel.getTabTitles(node).equals(List.of("Info", "LSP Trace (3)", "Server Log (3)", "Errors"))
                         && textOf(panel.getErrorsConsoleView(node)).isEmpty(), TIMEOUT);
     }
 
@@ -660,14 +660,14 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         startBoth();
         // Its process never ran, so that it wrote no log
         LanguageServerLifecycleManager.getInstance(project).onError(second, new Exception("Cannot run program"));
-        waitForTabTitles(second, "LSP Trace", "Server Log", "Errors (1)");
+        waitForTabTitles(second, "Info", "LSP Trace", "Server Log", "Errors (1)");
 
         LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
         assertEquals("Errors (1)", panel.getSelectedTabTitle(processNode(second)));
 
         // The log says more once there is one
         ServerMessageHandler.logStandardError(second, "A line of the standard error of the second");
-        waitForTabTitles(second, "LSP Trace", "Server Log (1)", "Errors (1)");
+        waitForTabTitles(second, "Info", "LSP Trace", "Server Log (1)", "Errors (1)");
         LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
         assertEquals("Server Log (1)", panel.getSelectedTabTitle(processNode(second)));
 
@@ -679,14 +679,14 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
     public void testTheLogFromBeforeTheLastStartDoesNotHideItsError() {
         startBoth();
         ServerMessageHandler.logStandardError(second, "A line of the start which succeeded");
-        waitForTabTitles(second, "LSP Trace", "Server Log (1)", "Errors");
+        waitForTabTitles(second, "Info", "LSP Trace", "Server Log (1)", "Errors");
         second.updateStatus(ServerStatus.started);
 
         // Started again by the user, once its command is gone
         second.updateStatus(ServerStatus.stopped);
         second.updateStatus(ServerStatus.starting);
         LanguageServerLifecycleManager.getInstance(project).onError(second, new Exception("Cannot run program"));
-        waitForTabTitles(second, "LSP Trace", "Server Log (1)", "Errors (1)");
+        waitForTabTitles(second, "Info", "LSP Trace", "Server Log (1)", "Errors (1)");
 
         LSPConsoleToolWindowPanel.selectLogTab(definition, second.getInstanceRoot(), project);
         assertEquals("Errors (1)", panel.getSelectedTabTitle(processNode(second)));
@@ -697,7 +697,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
         ServerMessageHandler.logStandardError(second, "The reason, which the language server wrote itself");
         second.setServerError(new LanguageServerException("The start failed"));
         LanguageServerLifecycleManager.getInstance(project).onError(second, second.getServerError());
-        waitForTabTitles(second, "LSP Trace", "Server Log (1)", "Errors (1)");
+        waitForTabTitles(second, "Info", "LSP Trace", "Server Log (1)", "Errors (1)");
 
         // LSP4IJ tries again by itself, with the error of the failed start
         second.updateStatus(ServerStatus.stopped);
@@ -713,7 +713,7 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
 
         LSPConsoleToolWindowPanel.showServer(definition, first.getInstanceRoot(), project, false);
         assertSame(processNode(first), selectedNode());
-        assertEquals("LSP Trace", panel.getSelectedTabTitle(processNode(first)));
+        assertEquals("Info", panel.getSelectedTabTitle(processNode(first)));
 
         LSPConsoleToolWindowPanel.showServer(definition, second.getInstanceRoot(), project, false);
         assertSame(processNode(second), selectedNode());
