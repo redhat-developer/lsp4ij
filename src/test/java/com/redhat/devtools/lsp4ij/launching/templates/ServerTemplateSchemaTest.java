@@ -14,10 +14,14 @@
 package com.redhat.devtools.lsp4ij.launching.templates;
 
 import com.google.gson.JsonObject;
+import com.intellij.codeInsight.daemon.impl.HighlightInfo;
+import com.intellij.lang.annotation.HighlightSeverity;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
+import com.redhat.devtools.lsp4ij.settings.jsonSchema.UnknownTemplateKeyInspection;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
@@ -26,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The schemas which the editor gives to the {@code template.json} of the language servers and of the debug adapters
@@ -46,6 +51,15 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         super(LSP_SCHEMA, DAP_SCHEMA);
     }
 
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        myFixture.enableInspections(new UnknownTemplateKeyInspection());
+    }
+
+    /**
+     * Neither a wrong value nor an unknown key: the bundled templates belong to this version of LSP4IJ.
+     */
     public void testEveryBundledTemplateFollowsItsSchema() throws Exception {
         var templates = BundledTemplateCommandsTest.bundledTexts("template\\.json");
         assertTrue("the bundled templates: " + templates.keySet(), templates.size() > 60);
@@ -90,14 +104,52 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
     }
 
     /**
-     * A file which was written for a newer LSP4IJ may have keys which this one doesn't know.
+     * A file which was written for a newer LSP4IJ may have keys which this one doesn't know, so they are no error. The
+     * keys in an unknown one aren't marked too (#3064).
      */
-    public void testAKeyWhichLsp4ijDoesNotKnowIsNoProblem() {
+    public void testAKeyWhichLsp4ijDoesNotKnowIsAWeakWarning() {
+        for (String folder : List.of("lsp", "dap")) {
+            var problems = problemsOf(".lsp4ij/" + folder + "/newer/template.json", """
+                    {
+                      "$schema": "./my.schema.json",
+                      "name": "Newer",
+                      "newKey": { "a": 1 },
+                      "socket": { "mode": "stdio", "newPort": 1 },
+                      "fileTypeMappings": [ { "fileType": { "name": "My", "pattern": ["*.my"] }, "languageId": "my" } ],
+                      "env": { "variables": { "ANY_NAME": "1" }, "includeSystemEnvironmentVariable": true }
+                    }
+                    """);
+            assertSameElements(problems, unknown("newKey"), unknown("newPort"), unknown("pattern"),
+                    unknown("includeSystemEnvironmentVariable"));
+        }
+        assertEquals(Set.of(HighlightSeverity.WEAK_WARNING), myFixture.doHighlighting().stream()
+                .filter(info -> info.getDescription() != null && info.getDescription().startsWith("Unknown key"))
+                .map(HighlightInfo::getSeverity)
+                .collect(Collectors.toSet()));
+    }
+
+    public void testAMisspeltKeyOfTheOtherKindOfServerIsMarked() {
         String text = """
-                { "name": "Newer", "newKey": { "a": 1 }, "socket": { "mode": "stdio", "newKey": true } }
+                { "programArg": "my-server", "launch": { "default": "my-adapter", "linux": "my-adapter" } }
                 """;
-        assertEquals(List.of(), problemsOf(".lsp4ij/lsp/newer/template.json", text));
-        assertEquals(List.of(), problemsOf(".lsp4ij/dap/newer/template.json", text));
+        assertSameElements(problemsOf(".lsp4ij/lsp/misspelt/template.json", text), unknown("programArg"),
+                unknown("launch"));
+        assertSameElements(problemsOf(".lsp4ij/dap/misspelt/template.json", text), unknown("programArg"),
+                unknown("linux"));
+        assertEquals("a template.json elsewhere", List.of(), problemsOf("misspelt/template.json", text));
+    }
+
+    /**
+     * Only the commands for default, windows, mac and unix are read.
+     */
+    public void testACommandForAnUnknownOSIsMarked() {
+        assertSameElements(problemsOf(".lsp4ij/lsp/os/template.json", """
+                { "programArgs": { "default": "my", "unix": "my", "linux": "my", "macos": "my" } }
+                """), unknown("linux"), unknown("macos"));
+    }
+
+    private static @NotNull String unknown(@NotNull String key) {
+        return LanguageServerBundle.message("inspection.template.unknown.key", key) + " at \"" + key + "\"";
     }
 
     /**
@@ -120,8 +172,9 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         String text = """
                 { "programArgs": "my-server", "launch": "my-adapter" }
                 """;
-        assertSize(1, problemsOf(".lsp4ij/lsp/server/template.json", text));
-        assertSize(1, problemsOf(".lsp4ij/dap/adapter/template.json", text));
+        // A wrong value, and a key of the other kind of server
+        assertSize(2, problemsOf(".lsp4ij/lsp/server/template.json", text));
+        assertSize(2, problemsOf(".lsp4ij/dap/adapter/template.json", text));
         for (String path : List.of("template.json", "lsp/server/template.json", ".lsp4ij/template.json",
                 ".lsp4ij/lsp/template.json", ".lsp4ij/lsp/server/base/template.json",
                 ".lsp4ij/lsp/server/settings.json")) {

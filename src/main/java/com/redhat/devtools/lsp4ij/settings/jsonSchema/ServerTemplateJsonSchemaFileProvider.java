@@ -18,6 +18,8 @@ import com.redhat.devtools.lsp4ij.project.ProjectServersLoader;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.stream.Stream;
+
 import static com.redhat.devtools.lsp4ij.templates.ServerTemplate.TEMPLATE_FILE_NAME;
 
 /**
@@ -29,10 +31,12 @@ class ServerTemplateJsonSchemaFileProvider extends AbstractLSPJsonSchemaFileSyst
     private static final String LANGUAGE_SERVER_SCHEMA_JSON_PATH = "/jsonSchema/languageServerTemplate.schema.json";
     private static final String DEBUG_ADAPTER_SCHEMA_JSON_PATH = "/jsonSchema/debugAdapterTemplate.schema.json";
 
+    private final @NotNull String schemaPath;
     private final @NotNull String serversFolder;
 
     private ServerTemplateJsonSchemaFileProvider(@NotNull String jsonSchemaPath, @NotNull String serversFolder) {
         super(jsonSchemaPath, TEMPLATE_FILE_NAME);
+        this.schemaPath = jsonSchemaPath;
         this.serversFolder = serversFolder;
     }
 
@@ -50,6 +54,18 @@ class ServerTemplateJsonSchemaFileProvider extends AbstractLSPJsonSchemaFileSyst
     static @NotNull ServerTemplateJsonSchemaFileProvider forDebugAdapters() {
         return new ServerTemplateJsonSchemaFileProvider(DEBUG_ADAPTER_SCHEMA_JSON_PATH,
                 ProjectServersLoader.DEBUG_ADAPTERS_FOLDER);
+    }
+
+    /**
+     * Returns the path of the schema which the given file gets, and null if it isn't the {@code template.json} of a
+     * shared language server or debug adapter.
+     */
+    static @Nullable String findSchemaPath(@NotNull VirtualFile file) {
+        return Stream.of(forLanguageServers(), forDebugAdapters())
+                .filter(provider -> provider.isAvailable(file))
+                .map(provider -> provider.schemaPath)
+                .findFirst()
+                .orElse(null);
     }
 
     @Override
