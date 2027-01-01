@@ -123,6 +123,32 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
                 """, schema));
     }
 
+    /**
+     * The settings of the TypeScript language server which are for no language were marked as not allowed (#3062).
+     */
+    public void testTheSchemaOfTypeScriptTakesTheSettingsOfNoLanguage() throws Exception {
+        String schema = BundledTemplateCommandsTest.bundledTexts("settings\\.schema\\.json")
+                .get("lsp/typescript-language-server/settings.schema.json");
+        assertNotNull(schema);
+        String settings = """
+                {
+                  "diagnostics": { "ignoredCodes": [6133], "eagerClear": true },
+                  "implicitProjectConfiguration": {
+                    "checkJs": true, "experimentalDecorators": true, "module": "NodeNext", "strict": false,
+                    "strictFunctionTypes": false, "strictNullChecks": false, "target": "ES2022"
+                  }
+                }
+                """;
+        assertEquals(List.of(), problemsOfSettings(settings, schema));
+        assertEquals("each is described", List.of(), unknownKeys(settings, parse(schema)));
+        assertSize(1, problemsOfSettings("""
+                { "diagnostics": { "ignoredCodes": ["6133"] } }
+                """, schema));
+        assertSize(1, problemsOfSettings("""
+                { "implicitProjectConfiguration": { "checkJs": "yes" } }
+                """, schema));
+    }
+
     public void testEverySchemaIsASchema() throws Exception {
         var schemas = BundledTemplateCommandsTest.bundledTexts("settings\\.schema\\.json");
         for (String path : OWN_SCHEMAS) {
