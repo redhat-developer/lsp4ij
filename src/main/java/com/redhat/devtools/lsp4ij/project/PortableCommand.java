@@ -98,16 +98,21 @@ public record PortableCommand(@NotNull String path, @NotNull String name, @NotNu
     /**
      * Returns true if the given files are the same, as a link of Homebrew and the program which it leads to, and start
      * the same program. The Python of a virtual environment is a link to another Python, but has the packages of the
-     * environment, which it finds from the path that it is started with: only the folder of the environment has it.
+     * environment, which it finds from the path that it is started with: only the folder of the environment has it,
+     * whichever of the two files is in one.
      */
     private static boolean isSameProgram(@NotNull Path found, @NotNull Path program) throws IOException {
         if (!Files.isSameFile(found, program)) {
             return false;
         }
+        return !isInVirtualEnvironment(found) && !isInVirtualEnvironment(program)
+                || Files.isSameFile(found.getParent(), program.getParent());
+    }
+
+    private static boolean isInVirtualEnvironment(@NotNull Path program) {
         Path directory = program.getParent();
         Path environment = directory != null ? directory.getParent() : null;
-        return environment == null || !Files.exists(environment.resolve("pyvenv.cfg"))
-                || Files.isSameFile(found.getParent(), directory);
+        return environment != null && Files.exists(environment.resolve("pyvenv.cfg"));
     }
 
     /**

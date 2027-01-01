@@ -128,6 +128,9 @@ class PortableCommandTest {
 
         assertStays(linked + " -m pylsp", bin);
         assertCommand("python3 -m pylsp", linked + " -m pylsp", environment, bin);
+        // The PATH finds the one of the environment first, which doesn't have the packages of the other
+        assertStays(python + " -m pylsp", environment, bin);
+        assertCommand("python3 -m pylsp", python + " -m pylsp", bin, environment);
     }
 
     @Test
