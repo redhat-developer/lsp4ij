@@ -80,6 +80,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -881,17 +882,21 @@ public final class ProjectServersLoader implements Disposable {
     /**
      * Loads all of {@code .lsp4ij} again, as the project opened, as for a project which opened before a test distrusted
      * it: the load finds it untrusted, as one which opened untrusted, and loads nothing, until the user trusts it.
+     *
+     * @return the task of the load, which is done after {@link #whenLoaded()} for an untrusted project: it loads the
+     * project if it finds it trusted by then.
      */
     @TestOnly
-    void loadAsOpened() {
+    @NotNull Future<?> loadAsOpened() {
         int loadGeneration;
         synchronized (lock) {
             if (disposed) {
-                return;
+                return CompletableFuture.completedFuture(null);
             }
             loadGeneration = nextGeneration();
         }
-        ApplicationManager.getApplication().executeOnPooledThread(() -> load(loadGeneration, false, null));
+        return ApplicationManager.getApplication()
+                .executeOnPooledThread(() -> load(loadGeneration, false, null));
     }
 
     /**
