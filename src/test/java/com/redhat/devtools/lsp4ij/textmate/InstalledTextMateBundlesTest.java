@@ -453,6 +453,7 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
     public void testTheLibrariesOfTheExtensionAreNotUnpacked() throws Exception {
         Path archive = base.resolve("libraries.vsix");
         try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            put(zip, "extension/node_modules/", "");
             put(zip, "extension/node_modules/svelte/package.json", "{}");
             put(zip, "extension/my_node_modules/readme.md", "not a library");
             for (var file : files("source.lsptm", "hello").entrySet()) {

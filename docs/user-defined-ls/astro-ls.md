@@ -6,7 +6,7 @@ To enable [Astro](https://astro.build/) language support in your IDE, you can in
 
 ---
 
-## Step 1: Install the Language Server
+## Install the Language Server
 
 1. Open an `.astro` file in your project.
 2. Click on **Install Astro Language Server**:
@@ -52,11 +52,17 @@ See [Installer descriptor](../Installer.md) for more information.
 
 ---
 
-## Step 2: Syntax highlighting
+## Syntax highlighting
 
-IntelliJ has no TextMate grammar for Astro. At the first start of the server, the installer therefore [installs the
-grammars](../Installer.md#task-textmatebundle) of [the Astro extension of VS
-Code](https://open-vsx.org/extension/astro-build/astro-vscode) into `$USER_HOME$/.lsp4ij/textmate/astro`, unless your
-IDE has colors for Astro, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server
-which you created before LSP4IJ 0.31.3 installs them once you take the [update of its
-template](../UserGuide.md#template-updates).
+IntelliJ has no TextMate grammar for Astro, and LSP4IJ installs one automatically: at the first start of the server,
+the [installer](../Installer.md#task-textmatebundle) downloads the grammars of
+[the Astro extension of VS Code](https://open-vsx.org/extension/astro-build/astro-vscode) into
+`$USER_HOME$/.lsp4ij/textmate/astro`. The open files get their colors without a restart of the IDE.
+
+It installs no grammars in these cases:
+
+* Your IDE has colors for Astro already, as of a plugin or of your own bundle in
+  `Settings | Editor | TextMate Bundles`.
+* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
+  remove only the `check` and the `run` of the installer, and keep its `start`.
+* You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).
