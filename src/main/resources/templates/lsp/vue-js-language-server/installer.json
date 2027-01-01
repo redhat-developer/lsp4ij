@@ -57,6 +57,15 @@
       "versionManagers": {
         "mise": "node",
         "asdf": "nodejs"
+      },
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Vue.js TextMate grammars",
+          "bundle": "vue",
+          "files": ["*.vue"],
+          "url": "https://open-vsx.org/api/Vue/volar/3.4.5/file/Vue.volar-3.4.5.vsix",
+          "sha256": "0020f3c3ae6b81c1952ff8c442dae5a15b02729ceeb4a4a2ee8c5e1573a80dc0"
+        }
       }
     }
   }

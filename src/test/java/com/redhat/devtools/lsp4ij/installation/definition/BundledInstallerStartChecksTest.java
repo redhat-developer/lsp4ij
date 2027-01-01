@@ -20,6 +20,7 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.installation.definition.tasks.CheckRuntimeTask;
+import com.redhat.devtools.lsp4ij.installation.definition.tasks.TextMateBundleTask;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -73,8 +75,10 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
             Map.entry("jdt-ls", "Python"),
             Map.entry("omnisharp-roslyn", ".NET"),
             Map.entry("erlang-ls", "Erlang/OTP"),
+            Map.entry("expert", "Elixir"),
             Map.entry("dart-lsp", "Dart"),
             Map.entry("gopls", "Go"),
+            Map.entry("r-languageserver", "R"),
             Map.entry("ruby-lsp", "Ruby"),
             Map.entry("sourcekit-lsp", "Swift"),
             Map.entry("go-delve", "Go"),
@@ -113,11 +117,49 @@ public class BundledInstallerStartChecksTest extends BasePlatformTestCase {
         Map<String, String> checked = new TreeMap<>();
         installers.forEach((id, json) -> {
             JsonObject start = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("start");
-            if (start != null) {
+            // A start can also only install the colors of the files (#3050)
+            if (start != null && !start.keySet().equals(Set.of("textMateBundle"))) {
                 checked.put(id, assertChecksARuntime(id, json, kinds.get(id), start));
             }
         });
         assertEquals(new TreeMap<>(RUNTIMES), checked);
+    }
+
+    /**
+     * The installers of the languages which IntelliJ has no colors for install their grammars, for files of their
+     * template (#3050).
+     */
+    public void testTheGrammarsWhichTheStartsInstallAreForTheFilesOfTheirTemplate() throws IOException {
+        Map<String, String> bundles = new TreeMap<>();
+        VirtualFile root = LanguageServerTemplateManager.getInstance().getTemplateRoot();
+        assertNotNull(root);
+        for (VirtualFile folder : root.getChildren()) {
+            VirtualFile file = folder.findChild("installer.json");
+            InstallerTask task = file == null ? null : ServerInstallerManager.getInstance()
+                    .loadInstaller(VfsUtilCore.loadText(file), ServerInstallerDescriptor.ServerKind.LANGUAGE_SERVER)
+                    .getStart();
+            if (task instanceof CheckRuntimeTask) {
+                task = task.getOnSuccess();
+            }
+            if (task instanceof TextMateBundleTask bundleTask) {
+                var bundle = bundleTask.getBundle();
+                assertNotNull(folder.getName() + " describes a bundle", bundle);
+                bundles.put(folder.getName(), bundle.name());
+                String template = VfsUtilCore.loadText(Objects.requireNonNull(folder.findChild("template.json")));
+                for (String pattern : bundle.files()) {
+                    assertTrue(folder.getName() + " maps " + pattern, template.contains("\"" + pattern + "\""));
+                }
+            }
+        }
+        assertEquals(new TreeMap<>(Map.of(
+                "astro-ls", "astro",
+                "expert", "elixir",
+                "metals", "scala",
+                "svelte-language-server", "svelte",
+                "tinymist", "typst",
+                "vue-js-language-server", "vue",
+                "wgsl-analyzer", "wgsl",
+                "zls", "zig")), bundles);
     }
 
     /**

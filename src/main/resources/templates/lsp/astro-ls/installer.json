@@ -57,6 +57,15 @@
       "versionManagers": {
         "mise": "node",
         "asdf": "nodejs"
+      },
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Astro TextMate grammars",
+          "bundle": "astro",
+          "files": ["*.astro"],
+          "url": "https://open-vsx.org/api/astro-build/astro-vscode/2.17.7/file/astro-build.astro-vscode-2.17.7.vsix",
+          "sha256": "8fab66009b0786e7a359026bb255154f5ded4838d98eb5a1c12c5846bd821231"
+        }
       }
     }
   }

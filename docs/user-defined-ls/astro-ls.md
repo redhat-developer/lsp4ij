@@ -6,7 +6,7 @@ To enable [Astro](https://astro.build/) language support in your IDE, you can in
 
 ---
 
-## Step 1: Install the Language Server
+## Install the Language Server
 
 1. Open an `.astro` file in your project.
 2. Click on **Install Astro Language Server**:
@@ -35,10 +35,10 @@ fix it, take the [update of its template](../UserGuide.md#template-updates), and
 `npm install typescript@6 --force` in `$USER_HOME$/.lsp4ij/lsp/astro-ls`.
 
 To install the server yourself, run `npm install -g @astrojs/language-server prettier-plugin-astro typescript@6`, keep
-the command of the template, `astro-ls --stdio` (`astro-ls.cmd --stdio` on Windows), and empty the `Installer` tab
-before you click **OK**, so that LSP4IJ doesn't install the server. Then set `typescript.tsdk` in the
-`Initialization Options` to `typescript/lib` in the directory that `npm root -g` prints, such as
-`/usr/local/lib/node_modules/typescript/lib`. The template sets it to
+the command of the template, `astro-ls --stdio` (`astro-ls.cmd --stdio` on Windows), and remove the `check` and the
+`run` in the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server. Then set
+`typescript.tsdk` in the `Initialization Options` to `typescript/lib` in the directory that `npm root -g` prints, such
+as `/usr/local/lib/node_modules/typescript/lib`. The template sets it to
 `$USER_HOME$/.lsp4ij/lsp/astro-ls/node_modules/typescript/lib`, which only the installer creates.
 
 ### Troubleshooting Installation
@@ -52,24 +52,17 @@ See [Installer descriptor](../Installer.md) for more information.
 
 ---
 
-## Step 2: Install TextMate Bundle
+## Syntax highlighting
 
-Since IntelliJ does not provide native Astro TextMate support, and the language server does not handle syntax highlighting, you need to set up a TextMate bundle manually.
+IntelliJ has no TextMate grammar for Astro, and LSP4IJ installs one automatically: at the first start of the server,
+the [installer](../Installer.md#task-textmatebundle) downloads the grammars of
+[the Astro extension of VS Code](https://open-vsx.org/extension/astro-build/astro-vscode) into
+`$USER_HOME$/.lsp4ij/textmate/astro`. The open files get their colors without a restart of the IDE.
 
-* Clone the Astro language tools repository:
+It installs no grammars in these cases:
 
-  ```bash
-  git clone https://github.com/withastro/language-tools.git
-  ```
-
-* Remove this [snippets section](https://github.com/withastro/language-tools/blob/main/packages/vscode/package.json#L45-L49) from the package.json
-  Otherwise, IntelliJ will fail to import the TextMate bundle.
-
-* Open TextMate Bundles settings
-
-![TextMate Bundles Settings](../images/user-defined-ls/textmate_bundles_settings.png)
-
-* Click the `+` button and select the folder [language-tools/packages/vscode](https://github.com/withastro/language-tools/tree/main/packages/vscode) folder.
-  This folder contains the modified package.json and the TextMate grammar.
-
-Once done, IntelliJ will apply syntax highlighting, bracket matching, and other basic editor features for .astro files.
+* Your IDE has colors for Astro already, as of a plugin or of your own bundle in
+  `Settings | Editor | TextMate Bundles`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
+* You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

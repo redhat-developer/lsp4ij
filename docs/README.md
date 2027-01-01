@@ -66,6 +66,7 @@ it up. Most templates install their language server the first time it starts.
 | [ESLint Language Server](./user-defined-ls/vscode-eslint-language-server.md)                   | JavaScript and TypeScript, with ESLint                     |
 | [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)                              | Erlang                                                     |
 | [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md) | Erlang                                                     |
+| [Expert](./user-defined-ls/expert.md)                                                          | Elixir                                                     |
 | [Go Language Server](./user-defined-ls/gopls.md)                                               | Go                                                         |
 | [Godot Language Server](./user-defined-ls/godot.md)                                            | GDScript                                                   |
 | [Harper Language Server](./user-defined-ls/harper-ls.md)                                       | English grammar, in the comments of source files and in commit messages |
@@ -76,6 +77,7 @@ it up. Most templates install their language server the first time it starts.
 | [Luau Language Server](./user-defined-ls/luau-lsp.md)                                          | Luau                                                       |
 | [Perl Language Server](./user-defined-ls/perl-lsp.md)                                          | Perl                                                       |
 | [PHP Language Server (php-lsp)](./user-defined-ls/php-lsp.md)                                  | PHP                                                        |
+| [R Language Server](./user-defined-ls/r-languageserver.md)                                     | R                                                          |
 | [Ruby LSP](./user-defined-ls/ruby-lsp.md)                                                      | Ruby                                                       |
 | [Rust Language Server](./user-defined-ls/rust-analyzer.md)                                     | Rust                                                       |
 | [Scala Language Server (Metals)](./user-defined-ls/metals.md)                                  | Scala                                                      |

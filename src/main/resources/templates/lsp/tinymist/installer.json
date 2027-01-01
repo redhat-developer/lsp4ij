@@ -68,5 +68,14 @@
         }
       }
     }
+  },
+  "start": {
+    "textMateBundle": {
+      "name": "Install Tinymist TextMate grammars",
+      "bundle": "typst",
+      "files": ["*.typ", "*.typc"],
+      "url": "https://open-vsx.org/api/myriad-dreamin/tinymist/0.15.14/file/myriad-dreamin.tinymist-0.15.14.vsix",
+      "sha256": "f7a6ecbc94757ffe8f8efd268ea805bcfba6d21bc2a4ecfd512214f2b0185d84"
+    }
   }
 }

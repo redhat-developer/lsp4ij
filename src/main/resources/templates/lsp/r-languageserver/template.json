@@ -1,0 +1,34 @@
+{
+  "id": "r-languageserver",
+  "name": "R Language Server",
+  "language": "R",
+  "type": "languageserver",
+  "description": "The language server for R, an R package",
+  "lastChanged": "0.31.3",
+  "programArgs": {
+    "default": "Rscript -e \"languageserver::run()\""
+  },
+  "expandConfiguration": true,
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": [
+          "*.R",
+          "*.r",
+          ".Rprofile"
+        ]
+      },
+      "languageId": "r"
+    },
+    {
+      "fileType": {
+        "name": "R Markdown",
+        "patterns": [
+          "*.Rmd",
+          "*.rmd"
+        ]
+      },
+      "languageId": "rmd"
+    }
+  ]
+}

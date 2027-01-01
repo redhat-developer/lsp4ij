@@ -4,7 +4,7 @@
   "language": "Scala",
   "type": "Metals",
   "description": "The Scala language server of Scalameta, for Scala and sbt files",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/metals/metals.bat\"",
     "default": "\"$USER_HOME$/.lsp4ij/lsp/metals/metals\""

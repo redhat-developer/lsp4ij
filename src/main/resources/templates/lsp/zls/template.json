@@ -4,7 +4,7 @@
   "language": "Zig",
   "type": "ZLS",
   "description": "The Zig language server",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "programArgs": {
     "default": "zls"
   },

@@ -95,6 +95,9 @@
         },
         "showMessage": {
           "$ref": "#/definitions/showMessage"
+        },
+        "textMateBundle": {
+          "$ref": "#/definitions/textMateBundle"
         }
       },
       "additionalProperties": {
@@ -604,6 +607,53 @@
       "additionalProperties": {
         "$ref": "#/definitions/osValue"
       }
+    },
+    "textMateBundle": {
+      "description": "Installs the TextMate grammars for the colors of the files of the server, in the background, unless the IDE has colors for them. It always succeeds, as the server works without colors. Since LSP4IJ 0.31.3.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/taskName"
+        },
+        "id": {
+          "$ref": "#/definitions/taskId"
+        },
+        "onSuccess": {
+          "$ref": "#/definitions/onSuccess"
+        },
+        "onFail": {
+          "$ref": "#/definitions/onFail"
+        },
+        "bundle": {
+          "description": "The name of the folder of the grammars in ~/.lsp4ij/textmate, as elixir.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "files": {
+          "description": "The files which the grammars color, as *.ex. Nothing is installed if the IDE has colors for one of them, as of a plugin or of a TextMate bundle of the user, and no earlier version of the grammars is installed.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "description": "The archive of a VS Code extension which has the grammars. Its path ends with .vsix or .zip.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 checksum of the archive. Nothing is installed if the file has another one.",
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        }
+      },
+      "required": [
+        "bundle",
+        "files",
+        "url",
+        "sha256"
+      ],
+      "additionalProperties": false
     },
     "showMessage": {
       "description": "Shows a notification, as when a tool that the server needs is missing. Without actions, it shows the message as an error and fails; with actions, it waits until the user clicks one, runs that task, and succeeds or fails as it does.",
