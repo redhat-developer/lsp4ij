@@ -1,0 +1,12 @@
+{
+  "vsCodeSettings": {
+    "sections": [
+      "stylelintplus"
+    ],
+    "names": {
+      "stylelint.enable": "stylelintplus.enable",
+      "stylelint.config": "stylelintplus.config",
+      "stylelint.configFile": "stylelintplus.configFile"
+    }
+  }
+}

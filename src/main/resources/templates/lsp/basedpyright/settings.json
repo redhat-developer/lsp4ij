@@ -1,0 +1,8 @@
+{
+  "basedpyright": {
+    "analysis": {
+      "autoSearchPaths": true,
+      "logLevel": "Information"
+    }
+  }
+}

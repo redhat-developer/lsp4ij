@@ -388,6 +388,7 @@ public class LanguageServerView implements Disposable {
                 unresolvedConflict = false;
             }
             updateLocalValuesHint();
+            updateVSCodeSettingsHint();
         } finally {
             suppressValidation = false;
         }
@@ -1371,6 +1372,8 @@ public class LanguageServerView implements Disposable {
                 applyEnablement(true, changes.enabledInAllProjects(), changes.enabledInThisProject());
             }
         }
+        // The configuration or the JSON Schema may have another section now
+        updateVSCodeSettingsHint();
     }
 
     /**
@@ -1524,8 +1527,23 @@ public class LanguageServerView implements Disposable {
         languageServerPanel.addPostInstallAction(() -> {
             languageServerDefinition.setEnabled(true, project);
         });
+        if (languageServerPanel.getVSCodeSettingsHint() != null) {
+            VSCodeSettings.getInstance(project).addChangeListener(this::updateVSCodeSettingsHint, this);
+        }
         this.mappingPanel = languageServerPanel.getMappingsPanel();
         return builder.getPanel();
+    }
+
+    /**
+     * Tells whether {@code .vscode/settings.json} has settings for the language server, once the file is read.
+     */
+    private void updateVSCodeSettingsHint() {
+        var hint = languageServerPanel.getVSCodeSettingsHint();
+        if (hint != null) {
+            var vsCodeSettings = VSCodeSettings.getInstance(project);
+            vsCodeSettings.readLater();
+            hint.update(vsCodeSettings.getUse(languageServerDefinition));
+        }
     }
 
     /**
@@ -1663,6 +1681,7 @@ public class LanguageServerView implements Disposable {
         configuration.setShowServerConfiguration(settingsContributor != null && settingsContributor.getServerConfigurationContributor() != null);
         // "Settings for New Projects" edit the default project, which has no configuration of its own
         configuration.setShowProjectConfiguration(!project.isDefault());
+        configuration.setShowVSCodeSettings(isUserDefined && !project.isDefault());
         configuration.setShowServerInitializationOptions(settingsContributor != null && settingsContributor.getServerInitializationOptionsContributor() != null);
         configuration.setShowServerExperimental(settingsContributor != null && settingsContributor.getServerExperimentalContributor() != null);
         configuration.setShowClientConfiguration(isUserDefined);

@@ -10,6 +10,8 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import org.jetbrains.annotations.ApiStatus;
+
 /**
  * Configuration class controlling the visibility and editability of various UI components
  * in the language server panel UI ({@link com.redhat.devtools.lsp4ij.settings.ui.LanguageServerPanel}).
@@ -32,6 +34,7 @@ public class UIConfiguration {
     // Configuration tab configuration
     private boolean showServerConfiguration;
     private boolean showProjectConfiguration;
+    private boolean showVSCodeSettings;
     private boolean showServerInitializationOptions;
     private boolean showServerExperimental;
     private boolean showClientConfiguration;
@@ -155,6 +158,24 @@ public class UIConfiguration {
      */
     public void setShowProjectConfiguration(boolean showProjectConfiguration) {
         this.showProjectConfiguration = showProjectConfiguration;
+    }
+
+    /**
+     * Returns whether the server configuration section tells that {@code .vscode/settings.json} has settings for the
+     * language server.
+     */
+    @ApiStatus.Internal
+    public boolean isShowVSCodeSettings() {
+        return showVSCodeSettings;
+    }
+
+    /**
+     * Sets whether the server configuration section tells that {@code .vscode/settings.json} has settings for the
+     * language server. It has no effect when the configuration of the project is not shown.
+     */
+    @ApiStatus.Internal
+    public void setShowVSCodeSettings(boolean showVSCodeSettings) {
+        this.showVSCodeSettings = showVSCodeSettings;
     }
 
     /**

@@ -6,40 +6,53 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "autoFixOnFormat": {
-      "type": "boolean",
-      "default": false,
-      "description": "Automatically apply fixes in response to format requests."
-    },
-    "autoFixOnSave": {
-      "type": "boolean",
-      "default": false,
-      "description": "Automatically apply fixes on save."
-    },
-    "config": {
+    "stylelintplus": {
       "type": "object",
-      "default": null,
-      "description": "Stylelint config to use."
-    },
-    "configFile": {
-      "type": "string",
-      "default": null,
-      "description": "Path to stylelint config file."
-    },
-    "enable": {
-      "type": "boolean",
-      "default": true,
-      "description": "If false, disable linting and auto-formatting."
-    },
-    "validateOnSave": {
-      "type": "boolean",
-      "default": false,
-      "description": "Lint on save."
-    },
-    "validateOnType": {
-      "type": "boolean",
-      "default": true,
-      "description": "Lint after changes."
+      "description": "Settings of the Stylelint language server.",
+      "additionalProperties": false,
+      "properties": {
+        "autoFixOnFormat": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically apply fixes in response to format requests."
+        },
+        "autoFixOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically apply fixes on save."
+        },
+        "config": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "default": null,
+          "description": "Stylelint config to use."
+        },
+        "configFile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Path to stylelint config file."
+        },
+        "enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "If false, disable linting and auto-formatting."
+        },
+        "validateOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Lint on save."
+        },
+        "validateOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Lint after changes."
+        }
+      }
     }
   }
 }

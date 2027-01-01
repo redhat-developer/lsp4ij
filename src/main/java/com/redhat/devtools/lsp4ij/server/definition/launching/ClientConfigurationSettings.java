@@ -15,10 +15,12 @@
 package com.redhat.devtools.lsp4ij.server.definition.launching;
 
 import com.redhat.devtools.lsp4ij.client.features.LSPFormattingFeature.FormattingScope;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Client-side settings for a user-defined language server configuration.
@@ -174,6 +176,26 @@ public class ClientConfigurationSettings {
          * highlighting, and unset otherwise.
          */
         public @Nullable Boolean augmentsSyntaxTokens;
+    }
+
+    /**
+     * The settings of {@code .vscode/settings.json} which the language server gets.
+     *
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public static class ClientConfigurationVSCodeSettings {
+        /**
+         * The sections, as {@code basedpyright} or {@code docker.lsp}, whose settings the language server gets with the
+         * names which they have in the file. Defaults to none.
+         */
+        public @Nullable List<String> sections;
+
+        /**
+         * The settings, or sections, which have another name in the configuration of the language server, by their name
+         * in the file, as {@code run} for {@code eslint.run}. Defaults to none.
+         */
+        public @Nullable Map<String, String> names;
     }
 
     /**
@@ -422,4 +444,13 @@ public class ClientConfigurationSettings {
      * JSON-RPC communication settings.
      */
     public @NotNull ClientConfigurationJsonRpcSettings jsonRpc = new ClientConfigurationJsonRpcSettings();
+
+    /**
+     * The settings of {@code .vscode/settings.json} which the language server gets. Defaults to null: those of the
+     * sections which the JSON Schema of its configuration, or one of its configurations, has.
+     *
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public @Nullable ClientConfigurationVSCodeSettings vsCodeSettings;
 }
