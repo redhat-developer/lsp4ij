@@ -548,7 +548,10 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
         Notifications.Bus.notify(notification, project);
     }
 
-    private void openFile() {
+    /**
+     * Opens the file in an editor, if the project still has it.
+     */
+    public void openFile() {
         VirtualFile file = base != null ? LocalFileSystem.getInstance().findFileByNioFile(getFile()) : null;
         if (file != null) {
             new OpenFileDescriptor(project, file).navigate(true);

@@ -1542,7 +1542,8 @@ public class LanguageServerView implements Disposable {
         if (hint != null) {
             var vsCodeSettings = VSCodeSettings.getInstance(project);
             vsCodeSettings.readLater();
-            hint.update(vsCodeSettings.getUse(languageServerDefinition));
+            hint.update(vsCodeSettings.getUse(languageServerDefinition),
+                    languageServerDefinition instanceof ProjectUserDefinedLanguageServerDefinition);
         }
     }
 

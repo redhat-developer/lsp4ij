@@ -65,9 +65,11 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JLabel;
+import javax.swing.JRadioButton;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -573,7 +575,10 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             view.reset();
             var hint = UIUtil.findComponentOfType(view.getComponent(), VSCodeSettingsHint.class);
             assertNotNull(hint);
-            var link = Objects.requireNonNull(UIUtil.findComponentOfType(hint, ActionLink.class));
+            var links = UIUtil.findComponentsOfType(hint, ActionLink.class);
+            assertSize(2, links);
+            assertEquals(".vscode/settings.json", links.get(0).getText());
+            var link = links.get(1);
             var label = Objects.requireNonNull(UIUtil.findComponentOfType(hint, JLabel.class));
             var told = new AtomicInteger();
             settings().addChangeListener(told::incrementAndGet, projectLifetime);
@@ -584,7 +589,25 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
 
             writeInTheIde(FILE);
             assertTrue("the file has one now", hint.isVisible());
-            assertEquals(LanguageServerBundle.message("language.server.vscode.settings.hint.used"), label.getText());
+            assertEquals(LanguageServerBundle.message("language.server.vscode.settings.hint.used.over"),
+                    label.getText());
+
+            var thisProject = UIUtil.findComponentsOfType(view.getComponent(), JRadioButton.class).stream()
+                    .filter(button -> LanguageServerBundle.message("language.server.configuration.scope.this.project")
+                            .equals(button.getText()))
+                    .findFirst().orElseThrow();
+            thisProject.setSelected(true);
+            assertEquals("the configuration of the project wins over the file",
+                    LanguageServerBundle.message("language.server.vscode.settings.hint.used.below"), label.getText());
+            UIUtil.findComponentsOfType(view.getComponent(), JRadioButton.class).stream()
+                    .filter(button -> LanguageServerBundle.message("language.server.configuration.scope.all.projects")
+                            .equals(button.getText()))
+                    .findFirst().orElseThrow().setSelected(true);
+
+            links.get(0).doClick();
+            var opened = FileEditorManager.getInstance(project).getOpenFiles();
+            assertEquals(List.of("settings.json"), Arrays.stream(opened).map(VirtualFile::getName).toList());
+            FileEditorManager.getInstance(project).closeFile(opened[0]);
 
             link.doClick();
             assertTrue(hint.isVisible());
@@ -594,7 +617,8 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
             assertFalse("the click needs no Apply", view.isModified());
 
             link.doClick();
-            assertEquals(LanguageServerBundle.message("language.server.vscode.settings.hint.used"), label.getText());
+            assertEquals(LanguageServerBundle.message("language.server.vscode.settings.hint.used.over"),
+                    label.getText());
             assertNotNull(settings().getSettingsToSend(definition));
 
             writeInTheIde("{}");

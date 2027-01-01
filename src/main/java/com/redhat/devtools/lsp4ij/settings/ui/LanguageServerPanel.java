@@ -780,7 +780,10 @@ public class LanguageServerPanel implements Disposable {
         scopePanel.add(hint, BorderLayout.CENTER);
         builder.addComponent(scopePanel);
         if (showVSCodeSettings && project != null) {
-            vsCodeSettingsHint = new VSCodeSettingsHint(used -> VSCodeSettings.getInstance(project).setUsed(used));
+            var vsCodeSettings = VSCodeSettings.getInstance(project);
+            var newHint = new VSCodeSettingsHint(vsCodeSettings::openFile, vsCodeSettings::setUsed);
+            thisProject.addItemListener(e -> newHint.setThisProject(thisProject.isSelected()));
+            vsCodeSettingsHint = newHint;
             builder.addComponent(vsCodeSettingsHint);
         }
         builder.addComponentFillVertically(editors).withoutGapAbove();

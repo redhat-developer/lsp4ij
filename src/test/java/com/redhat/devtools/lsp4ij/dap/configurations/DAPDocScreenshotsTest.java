@@ -455,7 +455,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "rust-analyzer", "typescript-language-server")
                 .vsCodeSettings("{\"gopls\": {\"ui.semanticTokens\": true}}")
                 .callout(ui -> ui.union(
-                        ui.label(LanguageServerBundle.message("language.server.vscode.settings.hint.used")),
+                        ui.button(".vscode/settings.json"),
+                        ui.label(LanguageServerBundle.message("language.server.vscode.settings.hint.used.over")),
                         ui.button(LanguageServerBundle.message("language.server.vscode.settings.hint.turn.off")))));
         // The Debug tab, its Error reporting, which the README points at, and the + of the toolbar, which creates a
         // language server (#2797)

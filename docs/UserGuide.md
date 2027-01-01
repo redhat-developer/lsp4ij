@@ -458,7 +458,8 @@ never sent. Of its sections:
  * the settings of a language, in a block such as `"[typescript]": {...}`, are left out: they are for the editor of
    VS Code.
 
-The `Configuration` tab tells when the file has settings for the language server. `Don't use in this project`, there or
+The `Configuration` tab tells when the file has settings for the language server, and whether they or the configuration
+which the tab shows win. The link `.vscode/settings.json` there opens the file. `Don't use in this project`, there or
 in the notification which LSP4IJ shows once per project, turns the file off for all the language servers of the project,
 at once and without `Apply`, and `Use in this project` uses it again. Your choice is kept in `.idea/workspace.xml`, for
 your IDE only:
