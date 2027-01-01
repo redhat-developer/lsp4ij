@@ -26,6 +26,7 @@ import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -845,6 +846,33 @@ public class LanguageServerInstancesTest extends LSPCodeInsightFixtureTestCase {
         waitUntilStarted(a);
         assertTrue(a.isEnabled());
         assertSameElements(wrappersOf(serversOf(file("a/two.per-folder"))), a);
+    }
+
+    public void testRestartInTheLSPConsolesLeavesAPausedInstancePaused() throws Exception {
+        var fileOfA = file("a/one.per-folder");
+        var fileOfB = file("b/one.per-folder");
+        myFixture.openFileInEditor(fileOfA.getVirtualFile());
+        myFixture.openFileInEditor(fileOfB.getVirtualFile());
+        var a = instanceOf(fileOfA);
+        var b = instanceOf(fileOfB);
+        PlatformTestUtil.waitWithEventsDispatching("Both files must be connected",
+                () -> a.isConnectedTo(a.toUri(fileOfA.getVirtualFile()))
+                        && b.isConnectedTo(b.toUri(fileOfB.getVirtualFile())), TIMEOUT);
+        waitUntilOpeningTheFileIsDone();
+        // As Pause does
+        b.stop();
+        PlatformTestUtil.waitWithEventsDispatching("The instance must stop",
+                () -> b.getServerStatus() == ServerStatus.stopped, TIMEOUT);
+        int servers = definition.servers.size();
+
+        RestartServerAction.restart(a);
+
+        PlatformTestUtil.waitWithEventsDispatching("The file must be connected again",
+                () -> a.getServerStatus() == ServerStatus.started
+                        && a.isConnectedTo(a.toUri(fileOfA.getVirtualFile())), TIMEOUT);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(ServerStatus.stopped, b.getServerStatus());
+        assertEquals("only the restarted instance has a new server", servers + 1, definition.servers.size());
     }
 
     public void testTooManyFailedStartsOfOneInstanceLeaveTheOthersWorking() throws Exception {

@@ -37,14 +37,19 @@ public class RestartServerAction extends TreeAction implements DumbAware {
     }
 
     /**
-     * Restarts the given language server, or starts the one of its root if it went meanwhile.
+     * Restarts the given language server, or starts the one of its root if it went meanwhile. The other instances of
+     * its definition stay as they are, as the ones which the user paused.
      *
      * @param languageServer the language server.
      */
     @ApiStatus.Internal
     public static void restart(@NotNull LanguageServerWrapper languageServer) {
         if (!languageServer.isDisposed()) {
-            languageServer.restart();
+            if (languageServer.getInstanceRoot() != null) {
+                languageServer.restartOnItsOwn();
+            } else {
+                languageServer.restart();
+            }
             return;
         }
         startTheLanguageServerOfItsRoot(languageServer);

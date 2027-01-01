@@ -14,6 +14,7 @@
 package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.panels.VerticalLayout;
@@ -29,6 +30,8 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.swing.Icon;
 import javax.swing.JButton;
@@ -41,8 +44,11 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The Info tab of a language server or of one of its processes in the LSP Consoles: its state, the actions for it, and
@@ -51,11 +57,15 @@ import java.util.List;
 @ApiStatus.Internal
 public class LanguageServerInfoPanel extends JPanel implements Scrollable {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageServerInfoPanel.class);
+
     private static final int GAP = 8;
+    private static final String ERROR = "error";
 
     private final @NotNull LanguageServerExplorer explorer;
     private final @NotNull DefaultMutableTreeNode node;
     private final @NotNull Runnable showErrors;
+    private final Map<String, JTextArea> texts = new HashMap<>();
     private @Nullable LanguageServerInfo shown;
     private @Nullable JButton firstButton;
 
@@ -79,31 +89,57 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
      * Shows the current state and setup, if they changed.
      */
     public void update() {
-        var info = node instanceof LanguageServerProcessTreeNode process ? LanguageServerInfo.of(process)
-                : LanguageServerInfo.of((LanguageServerTreeNode) node);
+        var info = createInfo();
         if (info.equals(shown)) {
             return;
         }
         shown = info;
         boolean hadFocus = UIUtil.isFocusAncestor(this);
+        String focused = hadFocus ? KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner().getName()
+                : null;
+        var oldTexts = Map.copyOf(texts);
+        texts.clear();
         removeAll();
         firstButton = null;
         add(createHeader(info));
         if (info.error() != null) {
-            add(createText(info.error()));
+            add(createText(ERROR, info.error(), oldTexts));
         }
         if (!info.actions().isEmpty()) {
             add(createButtons(info.actions()));
         }
-        if (info.processes() != null) {
+        // A disabled language server starts with no file, which the line for no process promises
+        if (info.processes() != null && !(info.processes().isEmpty() && info.state() != null)) {
             add(createProcesses(info.processes()));
         }
-        addRows(info.rows());
+        addRows(info.rows(), oldTexts);
         revalidate();
         repaint();
-        if (hadFocus && firstButton != null) {
-            // The button which had it, as the one of Stop, is gone
-            firstButton.requestFocusInWindow();
+        if (hadFocus) {
+            // The first button if the one which had the focus, as the one of Stop, is gone
+            var next = focused == null ? null : UIUtil.uiTraverser(this)
+                    .filter(component -> focused.equals(component.getName()))
+                    .traverse().first();
+            if (next == null) {
+                next = firstButton;
+            }
+            if (next != null) {
+                next.requestFocusInWindow();
+            }
+        }
+    }
+
+    private @NotNull LanguageServerInfo createInfo() {
+        try {
+            return node instanceof LanguageServerProcessTreeNode process ? LanguageServerInfo.of(process)
+                    : LanguageServerInfo.of((LanguageServerTreeNode) node);
+        } catch (ProcessCanceledException e) {
+            throw e;
+        } catch (RuntimeException | LinkageError e) {
+            // The client features of a plugin: the tree, and the other tabs, go on
+            LOGGER.warn("Error while getting the info of the language server '{}'", getServerId(), e);
+            return new LanguageServerInfo(getServerId(), LanguageServerBundle.message("lsp.console.info.failed"), null,
+                    List.of(), null, List.of());
         }
     }
 
@@ -124,15 +160,20 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
             header.add(new JBLabel(info.state(), UIUtil.ComponentStyle.REGULAR, UIUtil.FontColor.BRIGHTER));
         }
         if (info.error() != null) {
-            header.add(new ActionLink(LanguageServerBundle.message("lsp.console.see.errors.text"), event -> {
-                showErrors.run();
-            }));
+            header.add(createLink(LanguageServerBundle.message("lsp.console.see.errors.text"), showErrors));
         }
         var editSettings = LanguageServerBundle.message("action.lsp.console.explorer.edit.server.text");
-        header.add(new ActionLink(editSettings, event -> {
-            LanguageServerListConfigurable.showServer(explorer.getProject(), getServerId());
-        }));
+        header.add(createLink(editSettings,
+                () -> LanguageServerListConfigurable.showServer(explorer.getProject(), getServerId())));
         return header;
+    }
+
+    private static @NotNull ActionLink createLink(@NotNull String text, @NotNull Runnable action) {
+        var link = new ActionLink(text, event -> {
+            action.run();
+        });
+        link.setName(text);
+        return link;
     }
 
     private @Nullable Icon getIcon() {
@@ -152,6 +193,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         for (String actionId : actionIds) {
             var presentation = ActionManager.getInstance().getAction(actionId).getTemplatePresentation();
             var button = new JButton(presentation.getText(), presentation.getIcon());
+            button.setName(actionId);
             button.setToolTipText(presentation.getDescription());
             button.addActionListener(event -> perform(actionId));
             buttons.add(button);
@@ -190,23 +232,21 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         for (var process : processes) {
             var line = createLine();
             line.add(new JBLabel(process.node().getIcon()));
-            line.add(new ActionLink(process.name(), event -> {
-                explorer.selectAndExpand(process.node());
-            }));
+            line.add(createLink(process.name(), () -> explorer.selectAndExpand(process.node())));
             line.add(new JBLabel(process.state(), UIUtil.ComponentStyle.REGULAR, UIUtil.FontColor.BRIGHTER));
             list.add(line);
         }
         return list;
     }
 
-    private void addRows(@NotNull List<LanguageServerInfo.Row> rows) {
+    private void addRows(@NotNull List<LanguageServerInfo.Row> rows, @NotNull Map<String, JTextArea> oldTexts) {
         var labels = rows.stream().map(row -> new JBLabel(row.label())).toList();
         int width = labels.stream().mapToInt(label -> label.getPreferredSize().width).max().orElse(0);
         for (int i = 0; i < rows.size(); i++) {
             var label = labels.get(i);
             label.setVerticalAlignment(JBLabel.TOP);
             label.setPreferredSize(new Dimension(width, label.getPreferredSize().height));
-            var value = createText(rows.get(i).value());
+            var value = createText(rows.get(i).label(), rows.get(i).value(), oldTexts);
             label.setLabelFor(value);
             var line = new JPanel(new BorderLayout(JBUI.scale(GAP), 0));
             line.setOpaque(false);
@@ -228,10 +268,15 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     }
 
     /**
-     * Creates a text which wraps, and which can be selected and copied.
+     * Creates a text which wraps, and which can be selected and copied. A text which didn't change keeps its component,
+     * and so its selection.
      */
-    private static @NotNull JTextArea createText(@NotNull String text) {
-        var area = new JTextArea(text);
+    private @NotNull JTextArea createText(@NotNull String name, @NotNull String text,
+                                          @NotNull Map<String, JTextArea> oldTexts) {
+        var old = oldTexts.get(name);
+        var area = old != null && old.getText().equals(text) ? old : new JTextArea(text);
+        texts.put(name, area);
+        area.setName(name);
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);

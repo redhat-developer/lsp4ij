@@ -47,12 +47,13 @@ public class LSPConsoleProjectServerInfoTest extends ProjectLanguageServersTestC
 
             // As an Apply of the settings page
             LanguageServersRegistry.getInstance().updateServerDefinition(new UpdateServerDefinitionRequest(
-                    getProject(), projectServer, "Renamed server", null,
+                    getProject(), projectServer, projectServer.getDisplayName(), null,
                     "$PROJECT_DIR$/server --token ${input:token}", null, Map.of("TOKEN", "a secret"), true,
                     mappings("*.other"), null, null, null, UserDefinedTransport.STDIO, null), true);
 
             PlatformTestUtil.waitWithEventsDispatching("The Info tab must show the new settings",
-                    () -> infoPanel.getInfo().name().equals("Renamed server"), IN_MEMORY_TIMEOUT_SECONDS);
+                    () -> !infoPanel.getInfo().rows().get(0).value().equals("project-server"),
+                    IN_MEMORY_TIMEOUT_SECONDS);
             assertEquals("the command has its macros, whose values can be secrets, and no environment variables",
                     List.of(new Row("Command:", "$PROJECT_DIR$/server --token ${input:token}"),
                             new Row("Transport:", "Standard input and output (stdio)"),

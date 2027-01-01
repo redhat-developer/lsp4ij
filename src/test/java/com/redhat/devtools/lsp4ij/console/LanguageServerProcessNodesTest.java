@@ -36,6 +36,7 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.features.LSPWorkspaceFolderFeature;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
@@ -450,6 +451,16 @@ public class LanguageServerProcessNodesTest extends LSPCodeInsightFixtureTestCas
                 () -> "a: disabled".equals(processNode(first).getDisplayName()), TIMEOUT);
         assertEquals("b: starting", processNode(second).getDisplayName());
         assertNotSame(AllIcons.Actions.Cancel, processNode(second).getIcon());
+
+        // Their Info tabs (#3066)
+        var infoOfFirst = panel.getInfoPanel(processNode(first)).getInfo();
+        assertEquals("Disabled", infoOfFirst.state());
+        assertTrue(infoOfFirst.name(), infoOfFirst.name().endsWith(" · a"));
+        assertEquals(List.of(EnableAndStartServerAction.ACTION_ID), infoOfFirst.actions());
+        assertEquals("Starting", panel.getInfoPanel(processNode(second)).getInfo().state());
+        var processes = panel.getInfoPanel(serverNode()).getInfo().processes();
+        assertEquals(List.of("a: Disabled", "b: Starting"),
+                processes.stream().map(process -> process.name() + ": " + process.state()).toList());
     }
 
     public void testASwitchedOffDefinitionShowsOnAllItsInstances() {

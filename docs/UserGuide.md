@@ -47,9 +47,9 @@ when we need to troubleshoot issues with the language servers.
 The tree shows the language servers and, below each of them, its processes, with their state.
 
 The `Info` tab of a process (since LSP4IJ 0.31.3) says what runs: its state, with its PID and the port of a socket, or how
-often LSP4IJ restarted it after a crash and why it ended, with a link to the `Errors` tab. Below are the command, as the
-settings have it with its macros, the transport, the mappings, the name and version that the server reports, when it
-started, and when it will stop because no open file needs it:
+often LSP4IJ restarted it after a crash and why it ended, with a link to the `Errors` tab. Below are the command of a
+user-defined language server, as the settings have it with its macros, the transport, the mappings, the name and version
+that the server reports, when it started, and when it will stop because no open file needs it:
 
 ![The Info tab of a process of a language server](./images/LSPConsole_Info.png)
 

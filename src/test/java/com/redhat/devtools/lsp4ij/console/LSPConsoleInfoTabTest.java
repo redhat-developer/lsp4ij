@@ -20,6 +20,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.UIUtil;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
@@ -34,18 +35,25 @@ import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
+import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
+import com.redhat.devtools.lsp4ij.server.CannotStartServerException;
+import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.ProcessDataProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.ServerInfo;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.time.Clock;
 import java.time.Instant;
@@ -114,7 +122,9 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         var node = processNode();
 
         assertEquals("Info", panel.getSelectedTabTitle(node));
-        var info = awaitInfo(node, i -> ACTIONS_WHILE_IT_RUNS.equals(i.actions()));
+        // Not its actions, which it has while it starts too
+        var info = awaitInfo(node, i -> i.state().startsWith("Started"));
+        assertEquals(ACTIONS_WHILE_IT_RUNS, info.actions());
         assertEquals("name", info.name());
         assertEquals("Started · pid 4711 · connect to localhost:5008", info.state());
         assertNull(info.error());
@@ -212,6 +222,119 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
                 () -> panel.getSelectedTabTitle(node).startsWith("Errors"), TIMEOUT);
     }
 
+    public void testAFailedStartSaysItsCauseWithoutTheCommand() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+
+        fail(languageServer, new CannotStartServerException("Error while starting language server 'x' (pid=1)",
+                new IllegalStateException("Could not find tsserver")));
+        assertEquals("Could not find tsserver.", awaitInfo(node, i -> i.error() != null).error());
+
+        // The macros of the command are expanded there
+        fail(languageServer, new CannotStartProcessException("The language server ended before it accepted a "
+                + "connection: SocketStreamConnectionProvider [connect to localhost:5008, commandLine=server --token "
+                + "secret [x]]"));
+        assertEquals("The language server ended before it accepted a connection.",
+                awaitInfo(node, i -> i.error() != null && i.error().startsWith("The language")).error());
+
+        fail(languageServer, new CannotStartProcessException("Unable to start language server: "
+                + "OSProcessStreamConnectionProvider [commandLine=server --token secret]"));
+        assertEquals("Unable to start language server.",
+                awaitInfo(node, i -> i.error() != null && i.error().startsWith("Unable")).error());
+    }
+
+    public void testTooManyFailedStartsSayWhy() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+        languageServer.stopAndDisable();
+        awaitInfo(node, i -> "Disabled".equals(i.state()));
+        languageServer.setServerError(new CannotStartProcessException("Cannot run it"));
+        var disabledByFailedStarts = LanguageServerWrapper.class.getDeclaredField("disabledByFailedStarts");
+        disabledByFailedStarts.setAccessible(true);
+        disabledByFailedStarts.set(languageServer, true);
+        languageServer.updateStatus(ServerStatus.stopped);
+
+        var info = awaitInfo(node, i -> i.error() != null);
+
+        assertEquals("Disabled after 20 failed starts", info.state());
+        assertEquals("Cannot run it.", info.error());
+        assertEquals(List.of(EnableAndStartServerAction.ACTION_ID), info.actions());
+        assertNotNull(link(node, "See Errors"));
+        assertEquals("Disabled after 20 failed starts",
+                panel.getInfoPanel(explorer.findNodeForServer(definition)).getInfo().state());
+
+        // The user switched it off: the last error is no reason
+        LanguageServerEnablement.setEnabled(definition, LanguageServerEnablement.Scope.PROJECT, false, project);
+        try {
+            languageServer.updateStatus(ServerStatus.stopped);
+            assertNull(awaitInfo(node, i -> "Disabled in this project".equals(i.state())).error());
+        } finally {
+            LanguageServerEnablement.setEnabled(definition, LanguageServerEnablement.Scope.PROJECT, true, project);
+        }
+    }
+
+    public void testALanguageServerWhichIsNotInstalledSaysHowToInstallIt() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+
+        languageServer.updateStatus(ServerStatus.not_installed);
+        languageServer.reportNotInstalled(new ServerNotInstalledException("It isn't installed: run gem install it"));
+
+        var info = awaitInfo(node, i -> i.error() != null);
+        assertEquals("Not installed", info.state());
+        assertEquals("It isn't installed: run gem install it.", info.error());
+        assertEquals("Restart asks again", List.of(RestartServerAction.ACTION_ID), info.actions());
+    }
+
+    public void testClientFeaturesWhichFailLeaveTheTreeAndTheOtherTabs() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+
+        definition.failing = true;
+        languageServer.updateStatus(ServerStatus.starting);
+
+        var info = awaitInfo(node, i -> i.rows().isEmpty());
+        assertEquals("The IDE log says why its state can't be shown", info.state());
+        assertEquals("starting pid:4711", node.getDisplayName());
+
+        definition.failing = false;
+        languageServer.updateStatus(ServerStatus.started);
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+    }
+
+    public void testADisabledLanguageServerWithoutAProcessDoesNotPromiseThatItStarts() {
+        var infoPanel = panel.getInfoPanel(explorer.findNodeForServer(definition));
+        var noProcess = LanguageServerBundle.message("lsp.console.info.no.process");
+        assertTrue(labels(infoPanel).contains(noProcess));
+
+        LanguageServerEnablement.setEnabled(definition, LanguageServerEnablement.Scope.PROJECT, false, project);
+        try {
+            PlatformTestUtil.waitWithEventsDispatching("The tab must show that the language server is disabled",
+                    () -> "Disabled in this project".equals(infoPanel.getInfo().state()), TIMEOUT);
+            assertFalse(labels(infoPanel).contains(noProcess));
+        } finally {
+            LanguageServerEnablement.setEnabled(definition, LanguageServerEnablement.Scope.PROJECT, true, project);
+        }
+    }
+
+    public void testASelectedTextStaysSelectedWhenTheStateChanges() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started"));
+        var mappings = text(node, "*.info-tab, *.info");
+        mappings.select(0, 10);
+
+        languageServer.updateStatus(ServerStatus.stopped);
+        awaitInfo(node, i -> "Stopped".equals(i.state()));
+
+        assertSame(mappings, text(node, "*.info-tab, *.info"));
+        assertEquals("*.info-tab", mappings.getSelectedText());
+    }
+
     public void testALanguageServerWhichTheUserCantStopHasNoActionsWhileItRuns() throws Exception {
         definition.canStopServerByUser = false;
         var languageServer = start();
@@ -272,6 +395,16 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         languageServer.updateStatus(ServerStatus.stopped);
         awaitInfo(node, i -> "Stopped".equals(i.state()));
         assertEquals("LSP Trace", panel.getSelectedTabTitle(node));
+
+        // Which the user reads
+        fail(languageServer, new CannotStartProcessException("Cannot run it"));
+        awaitInfo(node, i -> i.error() != null);
+        link(node, "See Errors").doClick();
+        PlatformTestUtil.waitWithEventsDispatching("The link must select the tab Errors",
+                () -> panel.getSelectedTabTitle(node).startsWith("Errors"), TIMEOUT);
+        languageServer.updateStatus(ServerStatus.installing);
+        awaitInfo(node, i -> "Installing".equals(i.state()));
+        assertTrue(panel.getSelectedTabTitle(node).startsWith("Errors"));
     }
 
     private @NotNull LanguageServerWrapper start() throws Exception {
@@ -306,6 +439,22 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
 
     private void click(@NotNull DefaultMutableTreeNode node, @NotNull String text) {
         buttons(node).stream().filter(button -> text.equals(button.getText())).findFirst().orElseThrow().doClick();
+    }
+
+    private void fail(@NotNull LanguageServerWrapper languageServer, @NotNull LanguageServerException error) {
+        languageServer.setServerError(error);
+        languageServer.updateStatus(ServerStatus.stopped);
+        LanguageServerLifecycleManager.getInstance(project).onError(languageServer, error);
+    }
+
+    private @NotNull JTextArea text(@NotNull DefaultMutableTreeNode node, @NotNull String text) {
+        return UIUtil.findComponentsOfType(panel.getInfoPanel(node), JTextArea.class).stream()
+                .filter(area -> text.equals(area.getText()))
+                .findFirst().orElseThrow();
+    }
+
+    private static @NotNull List<String> labels(@NotNull JComponent component) {
+        return UIUtil.findComponentsOfType(component, JLabel.class).stream().map(JLabel::getText).toList();
     }
 
     private @NotNull ActionLink link(@NotNull LanguageServerProcessTreeNode node, @NotNull String text) {
@@ -348,6 +497,7 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
 
         final List<MockLanguageServer> servers = new CopyOnWriteArrayList<>();
         volatile boolean canStopServerByUser = true;
+        volatile boolean failing;
 
         InfoDefinition() {
             super("info-tab-server", false);
@@ -366,6 +516,9 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
             return new LSPClientFeatures() {
                 @Override
                 public boolean canStopServerByUser() {
+                    if (failing) {
+                        throw new IllegalStateException("The plugin fails");
+                    }
                     return canStopServerByUser;
                 }
             };

@@ -349,7 +349,9 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
      * Tells whether the save tip balloon is shown when changing language server configuration
      *
      * @return true if the balloon should be shown, false otherwise
+     * @deprecated the LSP console no longer changes the settings, so nothing shows the balloon (#3066).
      */
+    @Deprecated(since = "0.31.3", forRemoval = true)
     public boolean showSaveTipOnConfigurationChange() {
         return this.myState.showSaveTipOnConfigurationChange;
     }
@@ -359,7 +361,9 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
      * There is no way to set this value to true at the moment, it can only be disabled
      *
      * @param value true if the balloon should be shown, false otherwise
+     * @deprecated the LSP console no longer changes the settings, so nothing shows the balloon (#3066).
      */
+    @Deprecated(since = "0.31.3", forRemoval = true)
     public void showSaveTipOnConfigurationChange(boolean value) {
         this.myState.showSaveTipOnConfigurationChange = value;
     }

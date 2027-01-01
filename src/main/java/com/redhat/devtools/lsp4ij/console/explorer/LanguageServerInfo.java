@@ -21,6 +21,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
+import com.redhat.devtools.lsp4ij.server.CannotStartServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -32,6 +33,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -53,6 +55,9 @@ public record LanguageServerInfo(@NotNull String name,
                                  @NotNull List<String> actions,
                                  @Nullable List<ProcessRow> processes,
                                  @NotNull List<Row> rows) {
+
+    // The connection provider at the end of a message, as ": SocketStreamConnectionProvider [..., commandLine=...]"
+    private static final Pattern STARTED_COMMAND = Pattern.compile(":? [\\w$]+ \\[[^\\[]*commandLine=.*");
 
     private static final String SEPARATOR = " · ";
     private static final String STDIO = "stdio";
@@ -96,8 +101,7 @@ public record LanguageServerInfo(@NotNull String name,
         var languageServer = node.getLanguageServer();
         var definition = languageServer.getServerDefinition();
         String instance = languageServer.getInstanceLabel();
-        boolean crashed = !node.isDisabled() && node.getServerStatus() == ServerStatus.stopped;
-        var error = crashed ? languageServer.getServerError() : null;
+        var error = getError(node);
         boolean started = node.getServerStatus() == ServerStatus.started;
         List<Row> rows = new ArrayList<>(setup(definition,
                 started ? languageServer.getConnectionDescription() : null));
@@ -115,10 +119,41 @@ public record LanguageServerInfo(@NotNull String name,
         return new LanguageServerInfo(
                 instance != null ? definition.getDisplayName() + SEPARATOR + instance : definition.getDisplayName(),
                 getState(node),
-                error != null ? LSPConsoleToolWindowPanel.getReason(error) : null,
+                error != null ? getReason(error) : null,
                 node.getActionIds(),
                 null,
                 List.copyOf(rows));
+    }
+
+    /**
+     * Returns why the given process doesn't run: after a crash or a failed start, also once too many of them disabled
+     * the language server, and when it isn't installed.
+     */
+    private static @Nullable Throwable getError(@NotNull LanguageServerProcessTreeNode node) {
+        var languageServer = node.getLanguageServer();
+        var error = languageServer.getServerError();
+        if (node.isDisabled()) {
+            boolean disabledByUser = !languageServer.isDisabledByFailedStarts() || LanguageServerEnablement
+                    .getDisabledScope(languageServer.getServerDefinition(), languageServer.getProject()) != null;
+            return disabledByUser ? null : error;
+        }
+        return switch (node.getServerStatus()) {
+            case stopped -> error;
+            case not_installed -> error != null ? error : languageServer.getNotInstalledError();
+            default -> null;
+        };
+    }
+
+    /**
+     * Returns the reason of the given error, as the other tabs say it, without the command which was started, whose
+     * macros are expanded: their values can be secrets.
+     */
+    private static @NotNull String getReason(@NotNull Throwable error) {
+        while (error instanceof CannotStartServerException && error.getCause() != null) {
+            // It only says which language server didn't start
+            error = error.getCause();
+        }
+        return STARTED_COMMAND.matcher(LSPConsoleToolWindowPanel.getReason(error)).replaceFirst(".");
     }
 
     private static @NotNull ProcessRow processRow(@NotNull LanguageServerProcessTreeNode node) {
