@@ -17,7 +17,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettingNames;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.ServerSchema;
 import org.jetbrains.annotations.NotNull;
@@ -122,6 +124,61 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         assertEquals(JsonParser.parseString("""
                 {"lint.run": {"type": "string"}, "lint.save.mode": {"type": "boolean"},
                  "lint.problems": {"properties": {"a": {}}}, "lint.problems.a": {}}"""), result.get("properties"));
+    }
+
+    public void testTheSettingsOfEslintAndBasedpyrightHaveTheirNamesInTheFile() {
+        JsonObject eslint = createOfTemplate("vscode-eslint-language-server");
+        assertContainsElements(eslint.keySet(), "eslint.run", "eslint.format.enable", "eslint.codeActionsOnSave.mode",
+                "eslint.rules.customizations", "eslint.codeAction.disableRuleComment.location");
+        assertEmpty("only those of the extension of VS Code",
+                eslint.keySet().stream().filter(key -> !key.startsWith("eslint.")).toList());
+        assertEquals("boolean", eslint.getAsJsonObject("eslint.format.enable").get("type").getAsString());
+
+        JsonObject basedpyright = createOfTemplate("basedpyright");
+        assertContainsElements(basedpyright.keySet(), "basedpyright", "basedpyright.analysis.typeCheckingMode",
+                "basedpyright.analysis.diagnosticSeverityOverrides", "basedpyright.analysis.inlayHints.variableTypes",
+                "python.pythonPath");
+    }
+
+    public void testTheConfigurationsOfEslintAndBasedpyrightHaveOnlySettingsOfTheirSchema() {
+        for (String id : List.of("vscode-eslint-language-server", "basedpyright")) {
+            var template = template(id);
+            assertHasSettings(id, JsonParser.parseString(template.getConfigurationSchema()).getAsJsonObject(),
+                    JsonParser.parseString(template.getConfiguration()).getAsJsonObject());
+        }
+    }
+
+    private static void assertHasSettings(@NotNull String path, @NotNull JsonObject schema,
+                                          @NotNull JsonObject configuration) {
+        var properties = schema.getAsJsonObject("properties");
+        if (properties == null) {
+            return;
+        }
+        for (var entry : configuration.entrySet()) {
+            String setting = path + "." + entry.getKey();
+            var property = properties.getAsJsonObject(entry.getKey());
+            assertNotNull(setting, property);
+            if (property.has("enum")) {
+                assertTrue(setting, property.getAsJsonArray("enum").contains(entry.getValue()));
+            }
+            if (entry.getValue() instanceof JsonObject child) {
+                assertHasSettings(setting, property, child);
+            }
+        }
+    }
+
+    private static @NotNull JsonObject createOfTemplate(@NotNull String id) {
+        var template = template(id);
+        var definition = new UserDefinedLanguageServerDefinition(id, null, "Test", null, null, "", "", Map.of(), false,
+                "", true, null, null, null, template.getClientConfiguration(), "", null);
+        var declared = VSCodeSettingNames.of(definition.getLanguageServerClientConfiguration());
+        var schema = new ServerSchema(template.getConfigurationSchema(), Objects.requireNonNull(declared));
+        return JsonParser.parseString(VSCodeSettingsSchema.create(Map.of(schema, "Test"))).getAsJsonObject()
+                .getAsJsonObject("properties");
+    }
+
+    private static @NotNull LanguageServerTemplate template(@NotNull String id) {
+        return Objects.requireNonNull(LanguageServerTemplateManager.getInstance().findTemplateById(id), id);
     }
 
     private static void assertReferences(@NotNull JsonObject root, @NotNull JsonElement element) {

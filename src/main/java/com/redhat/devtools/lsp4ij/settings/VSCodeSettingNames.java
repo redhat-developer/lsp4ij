@@ -37,7 +37,7 @@ public record VSCodeSettingNames(@NotNull Map<String, String> names) {
      * Returns the settings which the given client configuration declares, or null if it declares none: the sections of
      * the language server are those of its JSON Schema and of its configurations then.
      */
-    static @Nullable VSCodeSettingNames of(@Nullable ClientConfigurationSettings clientConfiguration) {
+    public static @Nullable VSCodeSettingNames of(@Nullable ClientConfigurationSettings clientConfiguration) {
         var declared = clientConfiguration != null ? clientConfiguration.vsCodeSettings : null;
         if (declared == null) {
             return null;

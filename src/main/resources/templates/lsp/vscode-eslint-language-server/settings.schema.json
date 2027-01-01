@@ -1,1 +1,219 @@
-{}
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/vscode-eslint-language-server/settings.schema.json",
+  "title": "LSP4IJ ESLint language server settings JSON schema",
+  "description": "JSON schema for ESLint language server settings.",
+  "type": "object",
+  "properties": {
+    "validate": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off",
+        "probe"
+      ],
+      "default": "on",
+      "description": "Whether ESLint checks the files. With \"probe\", it checks a file only if ESLint can."
+    },
+    "packageManager": {
+      "type": "string",
+      "enum": [
+        "npm",
+        "yarn",
+        "pnpm"
+      ],
+      "default": "npm",
+      "description": "The package manager you use to install node modules."
+    },
+    "useESLintClass": {
+      "type": "boolean",
+      "default": false,
+      "description": "Since version 7 ESLint offers a new API call ESLint. Use it even if the old CLIEngine is available. From version 8 on forward on ESLint class is available."
+    },
+    "useFlatConfig": {
+      "type": [
+        "boolean",
+        "null"
+      ],
+      "default": null,
+      "description": "Whether the flat config (eslint.config.js) is used. ESLint 8.57 reads it, with the default false, and ESLint 9, with the default true. Later versions always use it."
+    },
+    "experimental": {
+      "type": "object",
+      "description": "Experimental settings.",
+      "properties": {
+        "useFlatConfig": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enables the flat config (eslint.config.js) of ESLint from 8.21 to before 8.57. Use \"useFlatConfig\" from 8.57 on."
+        }
+      }
+    },
+    "quiet": {
+      "type": "boolean",
+      "default": false,
+      "description": "Turns on quiet mode, which ignores warnings and info diagnostics."
+    },
+    "onIgnoredFiles": {
+      "type": "string",
+      "enum": [
+        "warn",
+        "off"
+      ],
+      "default": "off",
+      "description": "Whether ESLint should issue a warning on ignored files."
+    },
+    "options": {
+      "type": "object",
+      "default": {},
+      "description": "The eslint options object to provide args normally passed to eslint when executed from a command line (see https://eslint.org/docs/developer-guide/nodejs-api#eslint-class)."
+    },
+    "run": {
+      "type": "string",
+      "enum": [
+        "onSave",
+        "onType"
+      ],
+      "default": "onType",
+      "description": "Run the linter on save (onSave) or on type (onType)"
+    },
+    "problems": {
+      "type": "object",
+      "description": "How the problems are shown.",
+      "properties": {
+        "shortenToSingleLine": {
+          "type": "boolean",
+          "default": false,
+          "description": "Shortens the text spans of underlined problems to their first related line."
+        }
+      }
+    },
+    "nodePath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": "",
+      "description": "A path added to `NODE_PATH` when resolving the eslint module."
+    },
+    "codeAction": {
+      "type": "object",
+      "description": "The quick fixes of ESLint.",
+      "properties": {
+        "disableRuleComment": {
+          "type": "object",
+          "default": {
+            "enable": true,
+            "location": "separateLine",
+            "commentStyle": "line"
+          },
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "default": true,
+              "description": "Show the disable code actions."
+            },
+            "location": {
+              "type": "string",
+              "enum": [
+                "separateLine",
+                "sameLine"
+              ],
+              "default": "separateLine",
+              "description": "Configure the disable rule code action to insert the comment on the same line or a new line."
+            },
+            "commentStyle": {
+              "type": "string",
+              "enum": [
+                "line",
+                "block"
+              ],
+              "default": "line",
+              "description": "The comment style to use when disabling a rule on a specific line."
+            }
+          },
+          "description": "Show disable lint rule in the quick fix menu."
+        },
+        "showDocumentation": {
+          "type": "object",
+          "default": {
+            "enable": true
+          },
+          "properties": {
+            "enable": {
+              "type": "boolean",
+              "default": true,
+              "description": "Show the documentation code actions."
+            }
+          },
+          "description": "Show open lint rule documentation web page in the quick fix menu."
+        }
+      }
+    },
+    "codeActionOnSave": {
+      "type": "object",
+      "description": "The fixes of ESLint when a file is saved.",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "all",
+            "problems"
+          ],
+          "enumDescriptions": [
+            "Fixes all possible problems in the file. This option might take some time.",
+            "Fixes only reported problems that have non-overlapping textual edits. This option runs a lot faster."
+          ],
+          "default": "all",
+          "description": "Specifies the code action mode. Possible values are 'all' and 'problems'."
+        },
+        "rules": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rules that should be executed when computing the code actions on save or formatting a file. Defaults to the rules configured via the ESLint configuration"
+        }
+      }
+    },
+    "format": {
+      "type": "boolean",
+      "default": false,
+      "description": "Enables ESLint as a formatter."
+    },
+    "rulesCustomizations": {
+      "items": {
+        "properties": {
+          "severity": {
+            "enum": [
+              "downgrade",
+              "error",
+              "info",
+              "default",
+              "upgrade",
+              "warn",
+              "off"
+            ],
+            "type": "string",
+            "description": "The severity of the problems of the rule."
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule, or a glob such as \"*\"."
+          }
+        },
+        "type": "object"
+      },
+      "type": "array",
+      "description": "Override the severity of one or more rules, regardless of the project's ESLint config. Use globs to apply default severities for multiple rules."
+    }
+  }
+}
