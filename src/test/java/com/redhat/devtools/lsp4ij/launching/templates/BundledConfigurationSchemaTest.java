@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * The client settings, the settings and the debug configurations of the bundled templates follow their schemas, and the
@@ -40,6 +41,11 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
             "/jsonSchema/languageServerTemplate.schema.json",
             "/jsonSchema/workspaceFolders.schema.json");
     private static final String DRAFT_7 = "http://json-schema.org/draft-07/schema#";
+
+    /**
+     * The template whose schema is empty, so that nothing checks its settings.
+     */
+    private static final Set<String> WITHOUT_KEYS = Set.of("lsp/vscode-eslint-language-server/settings.json");
 
     private final @NotNull List<Integer> usedProviders = new ArrayList<>();
 
@@ -76,6 +82,7 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
         assertTrue("the schemas: " + schemas.keySet(), schemas.size() > 30);
         var settings = BundledTemplateCommandsTest.bundledTexts("settings\\.json");
         var problems = new TreeMap<String, List<String>>();
+        var unchecked = new TreeSet<String>();
         schemas.forEach((schemaFile, schema) -> {
             String file = schemaFile.replace("settings.schema.json", "settings.json");
             String text = settings.get(file);
@@ -86,8 +93,34 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
             var found = new ArrayList<>(problemsOfSettings(text, schema));
             found.addAll(unknownKeys(text, parse(schema)));
             putIfAny(problems, file, found);
+            if (!parse(schema).has("properties") && !parse(text).isEmpty()) {
+                unchecked.add(file);
+            }
         });
         assertEquals("the problems of the settings", Map.of(), problems);
+        assertEquals("the settings whose schema has no keys", WITHOUT_KEYS, unchecked);
+    }
+
+    /**
+     * The preferences of TypeScript which take a boolean or a string took no value at all, as their type was an object.
+     */
+    public void testTheSchemaOfTypeScriptTakesItsPreferencesForTheOrderOfImports() throws Exception {
+        String schema = BundledTemplateCommandsTest.bundledTexts("settings\\.schema\\.json")
+                .get("lsp/typescript-language-server/settings.schema.json");
+        assertNotNull(schema);
+        assertEquals(List.of(), problemsOfSettings("""
+                { "typescript": { "preferences": {
+                  "organizeImportsIgnoreCase": "auto", "organizeImportsCaseFirst": false
+                } } }
+                """, schema));
+        assertEquals(List.of(), problemsOfSettings("""
+                { "typescript": { "preferences": {
+                  "organizeImportsIgnoreCase": true, "organizeImportsCaseFirst": "upper"
+                } } }
+                """, schema));
+        assertSize(1, problemsOfSettings("""
+                { "typescript": { "preferences": { "organizeImportsCaseFirst": "middle" } } }
+                """, schema));
     }
 
     public void testEverySchemaIsASchema() throws Exception {
@@ -158,7 +191,7 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
      * Returns the problems which the editor of the {@code Configuration} tab finds in the given settings.
      */
     private @NotNull List<String> problemsOfSettings(@NotNull String settings, @NotNull String schema) {
-        // A provider of its own for each schema, as IntelliJ caches the schema of a provider
+        // As each editor of the settings has a provider of its own
         var manager = LSPServerConfigurationJsonSchemaManager.getInstance(getProject());
         Integer index = manager.getUnusedIndex();
         assertNotNull("a free provider", index);
@@ -200,8 +233,8 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
 
     /**
      * Returns the keys of the given settings which the given schema doesn't describe, also where it allows others: the
-     * server of a bundled template ignores a misspelt one. A key with dots and nested keys are the same, as the
-     * settings are sent expanded.
+     * server of a bundled template ignores a misspelt one. Nested keys may be those of a key with dots in the schema,
+     * as the settings are sent expanded.
      */
     private static @NotNull List<String> unknownKeys(@NotNull String settings, @NotNull JsonObject schema) {
         List<String> unknown = new ArrayList<>();
