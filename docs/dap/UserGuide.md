@@ -646,6 +646,10 @@ In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or w
 
 The environment variables go along on this machine, as the folder doesn't have them.
 
+When the command starts with a path of this machine, outside of your home and of the project, and the `PATH` finds the
+same program by its name, LSP4IJ asks whether the project shares [the name or the
+path](../UserDefinedLanguageServer.md#the-path-of-the-program) (since LSP4IJ 0.31.3).
+
 `-` of a debug adapter of the project deletes its folder, which the local history keeps, for everybody who uses the
 project once the change is committed.
 

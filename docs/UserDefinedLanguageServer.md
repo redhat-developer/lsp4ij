@@ -516,6 +516,9 @@ In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or w
 
 The environment variables and the values of the inputs go along on this machine, as the folder doesn't have them.
 
+A command which starts with a path of this machine may not work for the others: see [The path of the
+program](#the-path-of-the-program).
+
 `Delete Server` of a language server of the project, in the settings or in the LSP console, deletes its folder, which
 the local history keeps, for everybody who uses the project once the change is committed.
 
@@ -574,6 +577,20 @@ notification says that the update was only partly written: check the folder, or 
 A mapping which this IDE can't resolve, as one of a language which a teammate's plugin has, stays in the folder for the
 teammates who have it, and an update doesn't change it here: a change of the template to the mappings compares and
 merges the ones which this IDE resolves.
+
+### The path of the program
+
+A command which starts with a path of this machine, such as `/opt/homebrew/bin/lua-language-server`, doesn't work for a
+teammate who has the program in another folder. When `Copy to Project`, `Move to Project` or the `New Language Server`
+dialog stores such a command in the project, and the `PATH` finds the same program by its name, LSP4IJ asks which one
+the project shares (since LSP4IJ 0.31.3):
+
+![Share the name of the program](./images/user-defined-ls/ShareNameOfProgram.png)
+
+ * `Use lua-language-server` stores the name. It works on each machine whose `PATH` has the program.
+ * `Keep Path` stores the path.
+
+A path in your home or in the project has `$USER_HOME$` or `$PROJECT_DIR$` instead, without a question.
 
 ## Using template
 Template can be used to quickly create user defined language server pre-filled 

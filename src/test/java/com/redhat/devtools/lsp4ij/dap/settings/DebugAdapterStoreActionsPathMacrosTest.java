@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.dap.settings;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.io.FileUtil;
@@ -30,6 +31,7 @@ import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.SystemProgram;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
@@ -272,5 +274,28 @@ public class DebugAdapterStoreActionsPathMacrosTest extends ProjectDebugAdapters
     private static boolean hasTheHome(@Nullable String text) {
         return text != null && FileUtil.toSystemIndependentName(text)
                 .contains(FileUtil.toSystemIndependentName(SystemProperties.getUserHome()));
+    }
+
+    public void testCopyToProjectSharesTheNameOfTheProgramIfTheUserChoosesIt() {
+        var program = SystemProgram.get();
+        var ideAdapter = new UserDefinedDebugAdapterServerDefinition(UUID.randomUUID().toString(), "System adapter",
+                program.path() + " --dap", List.of(), List.of());
+        ideAdapter.setUserEnvironmentVariables(program.environment().getEnvs());
+        ideAdapter.setIncludeSystemEnvironmentVariables(false);
+        DebugAdapterManager.getInstance().addDebugAdapterServer(ideAdapter);
+        ideAdapterIds.add(ideAdapter.getId());
+        List<String> questions = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            questions.add(message);
+            return Messages.YES;
+        });
+
+        var projectAdapter = DebugAdapterStoreActions.copyToProject(getProject(), ideAdapter);
+
+        assertNotNull(projectAdapter);
+        projectAdapters.add(projectAdapter);
+        assertEquals(1, questions.size());
+        assertEquals(program.name() + " --dap", projectAdapter.getModel().command());
+        assertEquals("the one of the IDE keeps its command", program.path() + " --dap", ideAdapter.getCommandLine());
     }
 }

@@ -207,7 +207,8 @@ public class CommandUtils {
      * @param environment the environment of the process.
      * @return the executable, or null if it is a path, or none is found.
      */
-    static @Nullable File findExecutable(@NotNull String executable, @NotNull Map<String, String> environment) {
+    @ApiStatus.Internal
+    public static @Nullable File findExecutable(@NotNull String executable, @NotNull Map<String, String> environment) {
         if (isPath(executable)) {
             return null;
         }
@@ -278,6 +279,23 @@ public class CommandUtils {
     static boolean hasWindowsExecutableExtension(@NotNull String executable, @Nullable String pathExt) {
         return getWindowsExecutableExtensions(pathExt).stream()
                 .anyMatch(extension -> StringUtil.endsWithIgnoreCase(executable, extension));
+    }
+
+    /**
+     * Returns the given name of an executable without its executable extension of Windows, as {@code node} for
+     * {@code node.exe}, which {@link #findExecutable} finds too, and which the other operating systems have. On them,
+     * the name stays as it is.
+     *
+     * @param executable  the name of the executable.
+     * @param environment the environment of the process.
+     * @return the name without the extension.
+     */
+    @ApiStatus.Internal
+    public static @NotNull String withoutWindowsExecutableExtension(@NotNull String executable,
+                                                                    @NotNull Map<String, String> environment) {
+        return SystemInfo.isWindows && hasWindowsExecutableExtension(executable, getVariable(environment, "PATHEXT"))
+                ? executable.substring(0, executable.lastIndexOf('.'))
+                : executable;
     }
 
     /**

@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateBase;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplateManager;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.PortableCommand;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
@@ -464,7 +465,8 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
     /**
      * Creates the debug adapter in the project, which shares it in {@code .lsp4ij/dap}, as the user chose: its folder is
      * written, and it is registered. A project which can no longer store it, as one which isn't trusted any more, or a
-     * folder which can't be written, is told in the dialog.
+     * folder which can't be written, is told in the dialog. The user chooses first how its command names its program,
+     * if it has a path of this machine.
      *
      * @return true if the debug adapter was created.
      */
@@ -476,11 +478,18 @@ public class NewDebugAdapterServerDialog extends DialogWrapper {
             return false;
         }
         var projectAdapters = ProjectDebugAdapters.getInstance(project);
-        var model = ProjectDebugAdapterModel.of(createDefinition());
+        // The environment belongs to this machine, which the project doesn't share: its workspace keeps it (#2815)
+        var environment = debugAdapterServerPanel.getEnvData();
+        var definition = createDefinition();
+        var builder = ProjectDebugAdapterModel.of(definition).toBuilder();
+        if (!PortableCommand.ask(project, definition.getDisplayName(), definition.getCommandLine(), environment,
+                builder::command)) {
+            return false;
+        }
+        var model = builder.build();
         ProjectDebugAdapters.CreateResult result;
         try {
-            // The environment belongs to this machine, which the project doesn't share: its workspace keeps it (#2815)
-            result = projectAdapters.create(model, debugAdapterServerPanel.getEnvData());
+            result = projectAdapters.create(model, environment);
         } catch (RuntimeException e) {
             // Registered, as a listener cancelled what it does, which goes on up: the debug adapter stays, with its
             // folder, and the dialog closes, as another OK would create another one

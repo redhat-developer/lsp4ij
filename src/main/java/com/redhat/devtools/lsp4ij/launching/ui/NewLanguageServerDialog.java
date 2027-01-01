@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.dap.DAPBundle;
 import com.redhat.devtools.lsp4ij.installation.CommandLineUpdater;
 import com.redhat.devtools.lsp4ij.internal.StringUtils;
+import com.redhat.devtools.lsp4ij.project.PortableCommand;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
@@ -565,6 +566,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
      * Creates the language server in the project, which shares it in {@code .lsp4ij/lsp}, as the user chose: its
      * folder is written, and it is registered, with the values of its inputs on this machine. A project which can no
      * longer store it, as one which isn't trusted any more, or a folder which can't be written, is told in the dialog.
+     * The user chooses first how its command names its program, if it has a path of this machine.
      *
      * @return true if the language server was created.
      */
@@ -576,16 +578,22 @@ public class NewLanguageServerDialog extends DialogWrapper {
             return false;
         }
         var definition = createDefinition();
-        var model = ProjectLanguageServerModel.of(definition).toBuilder()
-                .mappings(this.languageServerPanel.getMappingsPanel().getAllMappings())
-                .build();
+        // The environment and the values of the inputs belong to this machine, which the project doesn't share: its
+        // workspace keeps them (#2815)
+        var environment = Objects.requireNonNullElse(this.languageServerPanel.getEnvData(),
+                EnvironmentVariablesData.DEFAULT);
+        var builder = ProjectLanguageServerModel.of(definition).toBuilder()
+                .mappings(this.languageServerPanel.getMappingsPanel().getAllMappings());
+        // Without the command which the dialog keeps, but doesn't show, for a language server which it only connects to
+        String command = definition.getTransport().startsLanguageServer() ? definition.getCommandLine() : null;
+        if (!PortableCommand.ask(project, definition.getDisplayName(), command, environment, builder::command)) {
+            return false;
+        }
+        var model = builder.build();
         var projectServers = ProjectLanguageServers.getInstance(project);
         ProjectLanguageServers.CreateResult result;
         try {
-            // The values of the inputs and the environment belong to this machine, which the project doesn't share:
-            // its workspace keeps them (#2815)
-            result = projectServers.create(model, this.languageServerPanel.getInputValues(),
-                    Objects.requireNonNullElse(this.languageServerPanel.getEnvData(), EnvironmentVariablesData.DEFAULT));
+            result = projectServers.create(model, this.languageServerPanel.getInputValues(), environment);
         } catch (RuntimeException e) {
             // Registered, as a listener cancelled what it does, which goes on up: the language server stays, with its
             // folder, and the dialog closes, as another OK would create another one
