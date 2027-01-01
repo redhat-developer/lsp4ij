@@ -374,7 +374,7 @@ public final class VSCodeSettingsJson {
     private static void forEachSetting(@NotNull List<String> path,
                                        @NotNull JsonElement value,
                                        @NotNull BiConsumer<List<String>, JsonElement> consumer) {
-        if (value instanceof JsonObject object && !object.isEmpty() && !isMap(object)) {
+        if (value instanceof JsonObject object && !object.isEmpty() && !isMap(path, object)) {
             for (var entry : object.entrySet()) {
                 List<String> memberPath = new ArrayList<>(path);
                 memberPath.add(entry.getKey());
@@ -386,11 +386,14 @@ public final class VSCodeSettingsJson {
     }
 
     /**
-     * Returns true if a key of the given object can't be the name of a setting, as a file name pattern or a URL: the
-     * object is the value of a setting then, and its keys must stay as they are.
+     * Returns true if a key of the given object can't be the name of a setting: the object is the value of a setting
+     * then, and its keys must stay as they are. So is one with a file name pattern or a URL, and one with a dotted key,
+     * as {@code foo.txt}, unless it is a whole section, as {@code gopls}, whose settings can have dotted names.
      */
-    private static boolean isMap(@NotNull JsonObject object) {
-        return !object.keySet().stream().allMatch(key -> SETTING_NAME.matcher(key).matches());
+    private static boolean isMap(@NotNull List<String> path, @NotNull JsonObject object) {
+        boolean section = path.size() == 1 && !path.get(0).contains(".");
+        return object.keySet().stream()
+                .anyMatch(key -> !SETTING_NAME.matcher(key).matches() || !section && key.contains("."));
     }
 
     private static boolean has(@NotNull JsonObject object, @NotNull List<String> path) {

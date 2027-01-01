@@ -211,16 +211,21 @@ public class VSCodeSettingsJsonTest extends TestCase {
     }
 
     public void testAMapKeepsItsKeys() {
-        String map = "{\"*.txt\": \"text\", \"Makefile\": \"make\"}";
-        String nested = "{\"srv\": {\"files\": " + map + "}}";
-        String expected = "{\"srv.mode\": 1, \"srv.x\": 2, \"srv.files\": " + map + "}";
-        assertMerged("of the upper configuration", expected, "{\"srv.mode\": 1}", "{\"srv.x\": 2}", nested, false);
-        assertMerged("of the file", expected, "{\"srv.mode\": 1, \"srv.x\": 2}", nested, null, false);
-        assertMerged("with an entry which has a dotted key", expected,
-                "{\"srv.mode\": 1, \"srv.files.Makefile\": \"old\"}", "{\"srv.x\": 2}", nested, false);
-        var merged = VSCodeSettingsJson.merge(json("{\"srv.mode\": 1}"), object("{\"srv.x\": 2}"), json(nested), false);
-        assertEquals("as workspace/configuration asks", json(map),
-                SettingsHelper.findSettings("srv.files", (JsonObject) merged));
+        for (String key : List.of("*.txt", "foo.txt", "https://x.y/z")) {
+            String map = "{\"" + key + "\": \"text\", \"Makefile\": \"make\"}";
+            String nested = "{\"srv\": {\"files\": " + map + "}}";
+            String expected = "{\"srv.mode\": 1, \"srv.x\": 2, \"srv.files\": " + map + "}";
+            assertMerged("of the upper configuration", expected, "{\"srv.mode\": 1}", "{\"srv.x\": 2}", nested, false);
+            assertMerged("of the file", expected, "{\"srv.mode\": 1, \"srv.x\": 2}", nested, null, false);
+            assertMerged("of the file, with a dotted name", expected, "{\"srv.mode\": 1, \"srv.x\": 2}",
+                    "{\"srv.files\": " + map + "}", null, false);
+            assertMerged("with an entry which has a dotted key", expected,
+                    "{\"srv.mode\": 1, \"srv.files.Makefile\": \"old\"}", "{\"srv.x\": 2}", nested, false);
+            var merged = VSCodeSettingsJson.merge(json("{\"srv.mode\": 1}"), object("{\"srv.x\": 2}"), json(nested),
+                    false);
+            assertEquals("as workspace/configuration asks", json(map),
+                    SettingsHelper.findSettings("srv.files", (JsonObject) merged));
+        }
         for (boolean expand : List.of(true, false)) {
             assertMerged("merged by key", "{\"srv\": {\"files\": {\"*\": 3, \"*.txt\": 2, \"*.txt.x\": 1}}}",
                     "{\"srv\": {\"files\": {\"*\": 1, \"*.txt\": 1, \"*.txt.x\": 1}}}",
