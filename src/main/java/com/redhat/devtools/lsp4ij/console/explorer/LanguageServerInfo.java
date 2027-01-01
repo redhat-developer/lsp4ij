@@ -60,7 +60,7 @@ public record LanguageServerInfo(@NotNull String name,
     // ": ProcessStreamConnectionProvider [commands=[...], ...]" for the language server of a plugin
     private static final Pattern STARTED_COMMAND = Pattern.compile(":? [\\w$]+ \\[[^\\[]*(commandLine|commands)=.*");
 
-    private static final String SEPARATOR = " · ";
+    static final String SEPARATOR = " · ";
     private static final String STDIO = "stdio";
 
     /**

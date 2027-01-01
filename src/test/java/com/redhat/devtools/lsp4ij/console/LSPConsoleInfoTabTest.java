@@ -18,6 +18,8 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.ui.SimpleColoredComponent;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.util.ui.UIUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
@@ -30,6 +32,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.Row;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
@@ -55,9 +58,11 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.tree.DefaultMutableTreeNode;
+import java.awt.Color;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -127,6 +132,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         assertEquals(ACTIONS_WHILE_IT_RUNS, info.actions());
         assertEquals("name", info.name());
         assertEquals("Started · pid 4711 · connect to localhost:5008", info.state());
+        assertEquals(List.of("Started", " · pid 4711 · connect to localhost:5008"), stateParts(node));
+        assertEquals(UIUtil.getLabelSuccessForeground(), stateColor(node));
         assertNull(info.error());
         assertEquals(List.of("Transport:", "Mappings:", "Server:", "Started at:"),
                 info.rows().stream().map(Row::label).toList());
@@ -137,7 +144,7 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         // A button has the text of its action, and its tooltip says what Stop and Pause do after the stop
         assertEquals(List.of("Restart", "Stop", "Pause"), buttons(node).stream().map(JButton::getText).toList());
         assertEquals(List.of("Restart the language server",
-                        "Stop the language server and disable it: it stays off until you enable it again",
+                        "Stop the language server and disable it until you enable it again or the IDE restarts",
                         "Stop the language server without disabling it: it starts again with the next file which "
                                 + "needs it"),
                 buttons(node).stream().map(JButton::getToolTipText).toList());
@@ -214,6 +221,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("Crashed · 0 of 20 restarts", crashed.state());
         assertEquals("Cannot run program \"missing\".", crashed.error());
         assertEquals(List.of(RestartServerAction.ACTION_ID), crashed.actions());
+        assertEquals(List.of("Crashed", " · 0 of 20 restarts"), stateParts(node));
+        assertEquals(SimpleTextAttributes.ERROR_ATTRIBUTES.getFgColor(), stateColor(node));
         assertEquals("the tab stays as it is", "Info", panel.getSelectedTabTitle(node));
 
         link(node, "See Errors").doClick();
@@ -365,6 +374,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
 
         assertEquals(ACTIONS_WHILE_IT_RUNS.stream().map(ActionManager.getInstance()::getAction).toList(),
                 menu.subList(0, 3));
+        assertEquals("the settings of its language server", 1,
+                menu.stream().filter(EditServerAction.class::isInstance).count());
     }
 
     public void testTheInfoTabOfALanguageServerListsItsProcessesAndLeadsToThem() throws Exception {
@@ -461,6 +472,29 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
 
     private static @NotNull List<String> labels(@NotNull JComponent component) {
         return UIUtil.findComponentsOfType(component, JLabel.class).stream().map(JLabel::getText).toList();
+    }
+
+    private @NotNull List<String> stateParts(@NotNull DefaultMutableTreeNode node) {
+        List<String> parts = new ArrayList<>();
+        for (var iterator = state(node).iterator(); iterator.hasNext(); ) {
+            parts.add(iterator.next());
+        }
+        return parts;
+    }
+
+    /**
+     * Returns the color of the first word of the state.
+     */
+    private @NotNull Color stateColor(@NotNull DefaultMutableTreeNode node) {
+        var iterator = state(node).iterator();
+        iterator.next();
+        return iterator.getTextAttributes().getFgColor();
+    }
+
+    private @NotNull SimpleColoredComponent state(@NotNull DefaultMutableTreeNode node) {
+        return UIUtil.findComponentsOfType(panel.getInfoPanel(node), SimpleColoredComponent.class).stream()
+                .filter(component -> "state".equals(component.getName()))
+                .findFirst().orElseThrow();
     }
 
     private @NotNull ActionLink link(@NotNull LanguageServerProcessTreeNode node, @NotNull String text) {

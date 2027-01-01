@@ -353,6 +353,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 if (LanguageServerEnablement.canUserDisable(serverWrapper.getServerDefinition(), getProject())) {
                     group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
                 }
+                group.addSeparator();
+                // For the whole language server too, as its Info tab has it
+                group.add(new EditServerAction(serverWrapper.getServerDefinition()));
 
                 if (serverStatus != ServerStatus.starting &&
                         serverStatus != ServerStatus.stopping &&

@@ -47,11 +47,13 @@ when we need to troubleshoot issues with the language servers.
 The tree shows the language servers and, below each of them, its processes, with their state.
 
 The `Info` tab of a process (since LSP4IJ 0.31.3) says what runs: its state, with its PID and the port of a socket, or how
-often LSP4IJ restarted it after a crash and why it ended, with a link to the `Errors` tab. Below are the command of a
+often LSP4IJ restarted it after a crash. Why it ended is in a red box, with a link to the `Errors` tab. Below are the command of a
 user-defined language server, as the settings have it with its macros, the transport, the mappings, the name and version
 that the server reports, when it started, and when it will stop because no open file needs it:
 
 ![The Info tab of a process of a language server](./images/LSPConsole_Info.png)
+
+![The Info tab of a process which crashed, with the reason in a red box](./images/LSPConsole_InfoCrashed.png)
 
 Its buttons, which the context menu of the process has too, depend on the state:
 
@@ -65,7 +67,8 @@ The `Info` tab of a language server lists its processes, whose names lead to the
 ![The Info tab of a language server, with its process](./images/LSPConsole_ServerInfo.png)
 
 The LSP console shows the settings, and doesn't change them: `Edit Settings...` opens the language server on the
-[settings page](#language-servers-preferences), as to set its trace level in the `Debug` tab.
+[settings page](#language-servers-preferences), as to set its trace level in the `Debug` tab. The context menus of the
+language server and of its processes have it too.
 
 The console of a process has three more tabs, whose tooltips say what is in them (since LSP4IJ 0.31.3, before that
 `LSP Trace` was called `Traces`, and `Server Log` was called `Logs`):

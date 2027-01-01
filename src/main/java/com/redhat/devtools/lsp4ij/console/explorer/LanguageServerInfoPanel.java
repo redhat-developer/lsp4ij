@@ -15,6 +15,8 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.ui.SimpleColoredComponent;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.panels.VerticalLayout;
@@ -22,6 +24,7 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.WrapLayout;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
@@ -39,6 +42,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.Scrollable;
+import javax.swing.SwingConstants;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -61,6 +65,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
 
     private static final int GAP = 8;
     private static final String ERROR = "error";
+    private static final String STATE = "state";
 
     private final @NotNull LanguageServerExplorer explorer;
     private final @NotNull DefaultMutableTreeNode node;
@@ -103,7 +108,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         firstButton = null;
         add(createHeader(info));
         if (info.error() != null) {
-            add(createText(ERROR, info.error(), oldTexts));
+            add(createError(info.error(), oldTexts));
         }
         if (!info.actions().isEmpty()) {
             add(createButtons(info.actions()));
@@ -157,15 +162,53 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         name.setFont(name.getFont().deriveFont(Font.BOLD));
         header.add(name);
         if (info.state() != null) {
-            header.add(new JBLabel(info.state(), UIUtil.ComponentStyle.REGULAR, UIUtil.FontColor.BRIGHTER));
-        }
-        if (info.error() != null) {
-            header.add(createLink(LanguageServerBundle.message("lsp.console.see.errors.text"), showErrors));
+            header.add(createState(info));
         }
         var editSettings = LanguageServerBundle.message("action.lsp.console.explorer.edit.server.text");
         header.add(createLink(editSettings,
                 () -> LanguageServerListConfigurable.showServer(explorer.getProject(), getServerId())));
         return header;
+    }
+
+    /**
+     * Creates the line of the state, whose first word is green while the process runs, and red when it failed.
+     */
+    private @NotNull JComponent createState(@NotNull LanguageServerInfo info) {
+        var state = new SimpleColoredComponent();
+        state.setName(STATE);
+        state.setOpaque(false);
+        state.setIpad(JBUI.emptyInsets());
+        int end = info.state().indexOf(LanguageServerInfo.SEPARATOR);
+        state.append(end < 0 ? info.state() : info.state().substring(0, end), getStateAttributes(info));
+        if (end >= 0) {
+            state.append(info.state().substring(end), SimpleTextAttributes.GRAYED_ATTRIBUTES);
+        }
+        return state;
+    }
+
+    private @NotNull SimpleTextAttributes getStateAttributes(@NotNull LanguageServerInfo info) {
+        if (info.error() != null) {
+            return SimpleTextAttributes.ERROR_ATTRIBUTES;
+        }
+        boolean started = node instanceof LanguageServerProcessTreeNode process && !process.isDisabled()
+                && process.getServerStatus() == ServerStatus.started;
+        return started ? new SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, UIUtil.getLabelSuccessForeground())
+                : SimpleTextAttributes.GRAYED_ATTRIBUTES;
+    }
+
+    /**
+     * Creates the box which says why the process doesn't run, with the link to its errors.
+     */
+    private @NotNull JComponent createError(@NotNull String error, @NotNull Map<String, JTextArea> oldTexts) {
+        var box = new JPanel(new BorderLayout(JBUI.scale(GAP), 0));
+        box.setBackground(JBUI.CurrentTheme.Banner.ERROR_BACKGROUND);
+        box.setBorder(JBUI.Borders.compound(JBUI.Borders.customLine(JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR),
+                JBUI.Borders.empty(GAP)));
+        box.add(createText(ERROR, error, oldTexts), BorderLayout.CENTER);
+        var link = createLink(LanguageServerBundle.message("lsp.console.see.errors.text"), showErrors);
+        link.setVerticalAlignment(SwingConstants.TOP);
+        box.add(link, BorderLayout.EAST);
+        return box;
     }
 
     private static @NotNull ActionLink createLink(@NotNull String text, @NotNull Runnable action) {
