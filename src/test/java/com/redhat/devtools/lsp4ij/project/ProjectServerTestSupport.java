@@ -124,10 +124,11 @@ public final class ProjectServerTestSupport {
     public static @NotNull Distrusted distrustAndLoad(@NotNull Project project) {
         var distrusted = distrust(project);
         var loader = ProjectServersLoader.getInstance(project);
-        loader.loadAsOpened();
+        var load = loader.loadAsOpened();
         var loaded = loader.whenLoaded();
         PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName() + " must end",
-                loaded::isDone, 30);
+                // Also its look at the trust after that, which would load the servers once a test trusts the project
+                () -> loaded.isDone() && load.isDone(), 30);
         if (loaded.join() != LoadState.NOT_TRUSTED) {
             distrusted.close();
             throw new AssertionError("the load must find " + project.getName() + " untrusted: " + loaded.join());
