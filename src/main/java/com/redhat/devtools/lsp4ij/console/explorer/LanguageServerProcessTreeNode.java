@@ -23,6 +23,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerA
 import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
+import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -179,13 +180,24 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
      * @return the ids of the actions.
      */
     @NotNull List<String> getActionIds() {
+        return getActionIds(IntelliJPlatformUtils.isDevMode());
+    }
+
+    @NotNull List<String> getActionIds(boolean devMode) {
         if (isDisabled()) {
             return List.of(EnableAndStartServerAction.ACTION_ID);
         }
         return switch (serverStatus) {
-            case starting, started -> languageServer.getClientFeatures().canStopServerByUser()
-                    ? List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID, PauseServerAction.ACTION_ID)
-                    : List.of();
+            case starting, started -> {
+                if (!languageServer.getClientFeatures().canStopServerByUser()) {
+                    yield List.of();
+                }
+                // Pause is for testing LSP4IJ: the next request for an open file starts the language server again
+                yield devMode
+                        ? List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID,
+                                PauseServerAction.ACTION_ID)
+                        : List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID);
+            }
             // Not installed, as when the user answered Not now to the question of its installer, which a restart asks
             // again (#1958)
             case stopping, stopped, installed, not_installed -> List.of(RestartServerAction.ACTION_ID);

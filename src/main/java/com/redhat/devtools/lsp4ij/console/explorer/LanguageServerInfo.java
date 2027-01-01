@@ -43,7 +43,8 @@ import java.util.stream.Stream;
  *
  * @param name      the name of the language server, with that of its instance for a process which has one.
  * @param state     the state, as "started · pid 4711", and null for a language server whose processes tell theirs.
- * @param error     why the process ended, in one line, which comes with a link to the tab "Errors", or null.
+ * @param error     why the process doesn't run, in one line, or null.
+ * @param inErrors  true if the tab "Errors" has the error, so that a link leads to it.
  * @param actions   the ids of the actions which the tab has a button for.
  * @param processes the processes of the language server, and null for a process.
  * @param rows      the setup, and what the process reports.
@@ -52,13 +53,15 @@ import java.util.stream.Stream;
 public record LanguageServerInfo(@NotNull String name,
                                  @Nullable String state,
                                  @Nullable String error,
+                                 boolean inErrors,
                                  @NotNull List<String> actions,
                                  @Nullable List<ProcessRow> processes,
                                  @NotNull List<Row> rows) {
 
     // The connection provider at the end of a message, as ": SocketStreamConnectionProvider [..., commandLine=...]", or
     // ": ProcessStreamConnectionProvider [commands=[...], ...]" for the language server of a plugin
-    private static final Pattern STARTED_COMMAND = Pattern.compile(":? [\\w$]+ \\[[^\\[]*(commandLine|commands)=.*");
+    private static final Pattern STARTED_COMMAND = Pattern.compile(
+            "[:.]? [\\w$]*ConnectionProvider \\[.*?(commandLine|commands)=.*");
 
     static final String SEPARATOR = " · ";
     private static final String STDIO = "stdio";
@@ -90,6 +93,7 @@ public record LanguageServerInfo(@NotNull String name,
         return new LanguageServerInfo(node.getDisplayName(),
                 disabled ? getDisabledState(definition, node) : null,
                 null,
+                false,
                 disabled ? List.of(EnableAndStartServerAction.ACTION_ID) : List.of(),
                 processes,
                 setup(definition, null));
@@ -103,6 +107,11 @@ public record LanguageServerInfo(@NotNull String name,
         var definition = languageServer.getServerDefinition();
         String instance = languageServer.getInstanceLabel();
         var error = getError(node);
+        String reason = error != null ? getReason(error) : null;
+        if (reason == null && node.getServerStatus() == ServerStatus.not_installed) {
+            // While the question whether to install it is open, which nothing reports as an error
+            reason = LanguageServerBundle.message("server.installer.lsp.not.installed", definition.getDisplayName());
+        }
         boolean started = node.getServerStatus() == ServerStatus.started;
         List<Row> rows = new ArrayList<>(setup(definition,
                 started ? languageServer.getConnectionDescription() : null));
@@ -120,7 +129,8 @@ public record LanguageServerInfo(@NotNull String name,
         return new LanguageServerInfo(
                 instance != null ? definition.getDisplayName() + SEPARATOR + instance : definition.getDisplayName(),
                 getState(node),
-                error != null ? getReason(error) : null,
+                reason,
+                error != null,
                 node.getActionIds(),
                 null,
                 List.copyOf(rows));

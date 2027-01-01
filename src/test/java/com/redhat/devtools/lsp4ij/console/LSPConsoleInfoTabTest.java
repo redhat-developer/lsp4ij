@@ -34,7 +34,6 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.Row;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
-import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
@@ -78,8 +77,9 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
     // Only ends a hang: a wait whose condition is met returns at once
     private static final int TIMEOUT = 60;
 
+    // The tests run outside the development mode, as the IDE of a user does: no Pause
     private static final List<String> ACTIONS_WHILE_IT_RUNS = List.of(RestartServerAction.ACTION_ID,
-            StopServerAction.ACTION_ID, PauseServerAction.ACTION_ID);
+            StopServerAction.ACTION_ID);
 
     private Project project;
     private InfoDefinition definition;
@@ -141,12 +141,10 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("*.info-tab, *.info", info.rows().get(1).value());
         assertEquals("Info server 1.2.3", info.rows().get(2).value());
 
-        // A button has the text of its action, and its tooltip says what Stop and Pause do after the stop
-        assertEquals(List.of("Restart", "Stop", "Pause"), buttons(node).stream().map(JButton::getText).toList());
+        // A button has the text of its action, and its tooltip says what Stop does after the stop
+        assertEquals(List.of("Restart", "Stop"), buttons(node).stream().map(JButton::getText).toList());
         assertEquals(List.of("Restart the language server",
-                        "Stop the language server and disable it until you enable it again or the IDE restarts",
-                        "Stop the language server without disabling it: it starts again with the next file which "
-                                + "needs it"),
+                        "Stop the language server and disable it until you enable it again or the IDE restarts"),
                 buttons(node).stream().map(JButton::getToolTipText).toList());
 
         languageServer.setClock(Clock.fixed(Instant.parse("2027-01-01T10:15:00Z"), ZoneOffset.UTC));
@@ -161,12 +159,13 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         awaitInfo(node, i -> i.rows().size() == 4);
     }
 
-    public void testPauseStopsTheProcessAndRestartStartsItAgain() throws Exception {
-        start();
+    public void testRestartStartsAStoppedProcessAndOneWhichRuns() throws Exception {
+        var languageServer = start();
         var node = processNode();
         awaitInfo(node, i -> ACTIONS_WHILE_IT_RUNS.equals(i.actions()));
 
-        click(node, "Pause");
+        // As Pause does in the development mode, and the end of its last file
+        languageServer.stop();
 
         var paused = awaitInfo(node, i -> "Stopped".equals(i.state()));
         assertEquals(List.of(RestartServerAction.ACTION_ID), paused.actions());
@@ -252,6 +251,12 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         assertEquals("Unable to start language server.",
                 awaitInfo(node, i -> i.error() != null && i.error().startsWith("Unable")).error());
 
+        fail(languageServer, new CannotStartProcessException("No connection within 5 s. Let it listen on localhost "
+                + "instead. SocketStreamConnectionProvider [connect to 127.0.0.1:5007 or [::1]:5007, "
+                + "commandLine=server --token secret]"));
+        assertEquals("No connection within 5 s. Let it listen on localhost instead.",
+                awaitInfo(node, i -> i.error() != null && i.error().startsWith("No connection")).error());
+
         // The language server of a plugin
         fail(languageServer, new CannotStartProcessException("Cannot run it: "
                 + "ProcessStreamConnectionProvider [commands=[server, --token, secret], workingDir=/work]"));
@@ -296,10 +301,22 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         awaitInfo(node, i -> i.state().startsWith("Started"));
 
         languageServer.updateStatus(ServerStatus.not_installed);
+        // While the question whether to install it is open
+        var asking = awaitInfo(node, i -> i.error() != null);
+        assertEquals("Not installed", asking.state());
+        assertEquals("name isn't installed, so it doesn't start. To install it, choose Install if Needed in its menu "
+                + "in the LSP Consoles.", asking.error());
+        assertFalse("the tab Errors has nothing yet", asking.inErrors());
+        Color yellow = stateColor(node);
+        assertFalse(yellow.equals(SimpleTextAttributes.ERROR_ATTRIBUTES.getFgColor()));
+        assertFalse(yellow.equals(SimpleTextAttributes.GRAYED_ATTRIBUTES.getFgColor()));
+
         languageServer.reportNotInstalled(new ServerNotInstalledException("It isn't installed: run gem install it"));
 
-        var info = awaitInfo(node, i -> i.error() != null);
+        var info = awaitInfo(node, LanguageServerInfo::inErrors);
         assertEquals("Not installed", info.state());
+        assertEquals(yellow, stateColor(node));
+        assertNotNull(link(node, "See Errors"));
         assertEquals("It isn't installed: run gem install it.", info.error());
         assertEquals("Restart asks again", List.of(RestartServerAction.ACTION_ID), info.actions());
     }
@@ -373,7 +390,7 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         List<AnAction> menu = List.of(explorer.createPopupActionGroup().getChildActionsOrStubs());
 
         assertEquals(ACTIONS_WHILE_IT_RUNS.stream().map(ActionManager.getInstance()::getAction).toList(),
-                menu.subList(0, 3));
+                menu.subList(0, 2));
         assertEquals("the settings of its language server", 1,
                 menu.stream().filter(EditServerAction.class::isInstance).count());
     }

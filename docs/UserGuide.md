@@ -47,9 +47,10 @@ when we need to troubleshoot issues with the language servers.
 The tree shows the language servers and, below each of them, its processes, with their state.
 
 The `Info` tab of a process (since LSP4IJ 0.31.3) says what runs: its state, with its PID and the port of a socket, or how
-often LSP4IJ restarted it after a crash. Why it ended is in a red box, with a link to the `Errors` tab. Below are the command of a
-user-defined language server, as the settings have it with its macros, the transport, the mappings, the name and version
-that the server reports, when it started, and when it will stop because no open file needs it:
+often LSP4IJ restarted it after a crash. Why it ended is in a red box, with a link to the `Errors` tab, and how to install
+a language server which isn't installed in a yellow one. Below are the command of a user-defined language server, as the
+settings have it with its macros, the transport, the mappings, the name and version that the server reports, when it
+started, and when it will stop because no open file needs it:
 
 ![The Info tab of a process of a language server](./images/LSPConsole_Info.png)
 
@@ -59,7 +60,6 @@ Its buttons, which the context menu of the process has too, depend on the state:
 
 * `Restart`: stops the process if it runs, and starts it again.
 * `Stop`: stops the process and disables the language server until you enable it again, or until the IDE restarts.
-* `Pause`: stops the process only. It starts again with the next file which needs it.
 * `Enable and Start`: for a language server which is disabled.
 
 The `Info` tab of a language server lists its processes, whose names lead to them, and has the same setup:

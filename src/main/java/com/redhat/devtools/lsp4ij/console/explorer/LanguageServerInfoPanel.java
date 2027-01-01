@@ -15,6 +15,7 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.ActionLink;
@@ -45,6 +46,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -66,6 +68,8 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     private static final int GAP = 8;
     private static final String ERROR = "error";
     private static final String STATE = "state";
+    private static final Color WARNING_FOREGROUND =
+            JBColor.namedColor("Label.warningForeground", new JBColor(0xA46704, 0xBA9752));
 
     private final @NotNull LanguageServerExplorer explorer;
     private final @NotNull DefaultMutableTreeNode node;
@@ -108,7 +112,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         firstButton = null;
         add(createHeader(info));
         if (info.error() != null) {
-            add(createError(info.error(), oldTexts));
+            add(createError(info.error(), info.inErrors(), oldTexts));
         }
         if (!info.actions().isEmpty()) {
             add(createButtons(info.actions()));
@@ -144,7 +148,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
             // The client features of a plugin: the tree, and the other tabs, go on
             LOGGER.warn("Error while getting the info of the language server '{}'", getServerId(), e);
             return new LanguageServerInfo(getServerId(), LanguageServerBundle.message("lsp.console.info.failed"), null,
-                    List.of(), null, List.of());
+                    false, List.of(), null, List.of());
         }
     }
 
@@ -171,7 +175,8 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     }
 
     /**
-     * Creates the line of the state, whose first word is green while the process runs, and red when it failed.
+     * Creates the line of the state, whose first part is green while the process runs, red when it failed, and yellow
+     * when it isn't installed, as its icon is.
      */
     private @NotNull JComponent createState(@NotNull LanguageServerInfo info) {
         var state = new SimpleColoredComponent();
@@ -187,6 +192,9 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     }
 
     private @NotNull SimpleTextAttributes getStateAttributes(@NotNull LanguageServerInfo info) {
+        if (isNotInstalled()) {
+            return new SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, WARNING_FOREGROUND);
+        }
         if (info.error() != null) {
             return SimpleTextAttributes.ERROR_ATTRIBUTES;
         }
@@ -196,18 +204,29 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
                 : SimpleTextAttributes.GRAYED_ATTRIBUTES;
     }
 
+    private boolean isNotInstalled() {
+        return node instanceof LanguageServerProcessTreeNode process
+                && process.getServerStatus() == ServerStatus.not_installed;
+    }
+
     /**
      * Creates the box which says why the process doesn't run, with the link to its errors.
      */
-    private @NotNull JComponent createError(@NotNull String error, @NotNull Map<String, JTextArea> oldTexts) {
+    private @NotNull JComponent createError(@NotNull String error, boolean inErrors,
+                                            @NotNull Map<String, JTextArea> oldTexts) {
+        boolean notInstalled = isNotInstalled();
         var box = new JPanel(new BorderLayout(JBUI.scale(GAP), 0));
-        box.setBackground(JBUI.CurrentTheme.Banner.ERROR_BACKGROUND);
-        box.setBorder(JBUI.Borders.compound(JBUI.Borders.customLine(JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR),
+        box.setBackground(notInstalled ? JBUI.CurrentTheme.Banner.WARNING_BACKGROUND
+                : JBUI.CurrentTheme.Banner.ERROR_BACKGROUND);
+        box.setBorder(JBUI.Borders.compound(JBUI.Borders.customLine(notInstalled
+                        ? JBUI.CurrentTheme.Banner.WARNING_BORDER_COLOR : JBUI.CurrentTheme.Banner.ERROR_BORDER_COLOR),
                 JBUI.Borders.empty(GAP)));
         box.add(createText(ERROR, error, oldTexts), BorderLayout.CENTER);
-        var link = createLink(LanguageServerBundle.message("lsp.console.see.errors.text"), showErrors);
-        link.setVerticalAlignment(SwingConstants.TOP);
-        box.add(link, BorderLayout.EAST);
+        if (inErrors) {
+            var link = createLink(LanguageServerBundle.message("lsp.console.see.errors.text"), showErrors);
+            link.setVerticalAlignment(SwingConstants.TOP);
+            box.add(link, BorderLayout.EAST);
+        }
         return box;
     }
 

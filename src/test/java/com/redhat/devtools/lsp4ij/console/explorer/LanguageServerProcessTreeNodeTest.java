@@ -16,6 +16,9 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.LightPlatformTestCase;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
@@ -32,6 +35,7 @@ import java.time.ZoneId;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 
 public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
 
@@ -57,6 +61,19 @@ public class LanguageServerProcessTreeNodeTest extends LightPlatformTestCase {
         assertEquals(ServerStatus.starting, node.getServerStatus());
         // display name must be recalculated to include restart attempt info
         assertTrue("Display name must contain restart attempt info", node.getDisplayName().contains("[0/"));
+    }
+
+    public void testOnlyTheDevelopmentModeHasPause() {
+        var definition = new MockLanguageServerDefinition("test-server", false);
+        var parent = new LanguageServerTreeNode(definition, getProject());
+        var node = new LanguageServerProcessTreeNode(new LanguageServerWrapper(getProject(), definition),
+                new DefaultTreeModel(parent));
+        parent.add(node);
+        node.setServerStatus(ServerStatus.started);
+
+        assertEquals(List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID), node.getActionIds(false));
+        assertEquals(List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID, PauseServerAction.ACTION_ID),
+                node.getActionIds(true));
     }
 
     public void testAStatusTakenWhileSwitchedOffShowsNoTimeOnceSwitchedOn() {
