@@ -19,3 +19,12 @@ https://svelte.dev/
    empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
 
    ![Svelte LS template](../images/user-defined-ls/svelte-language-server/select_template.png)
+
+## Syntax highlighting
+
+IntelliJ has no TextMate grammar for Svelte. At the first start of the server, the installer therefore [installs the
+grammars](../Installer.md#task-textmatebundle) of [the Svelte extension of VS
+Code](https://open-vsx.org/extension/svelte/svelte-vscode) into `$USER_HOME$/.lsp4ij/textmate/svelte`, unless your IDE
+has colors for Svelte, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server which
+you created before LSP4IJ 0.31.3 installs them once you take the [update of its
+template](../UserGuide.md#template-updates).

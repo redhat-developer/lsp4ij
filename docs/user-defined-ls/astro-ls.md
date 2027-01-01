@@ -52,24 +52,11 @@ See [Installer descriptor](../Installer.md) for more information.
 
 ---
 
-## Step 2: Install TextMate Bundle
+## Step 2: Syntax highlighting
 
-Since IntelliJ does not provide native Astro TextMate support, and the language server does not handle syntax highlighting, you need to set up a TextMate bundle manually.
-
-* Clone the Astro language tools repository:
-
-  ```bash
-  git clone https://github.com/withastro/language-tools.git
-  ```
-
-* Remove this [snippets section](https://github.com/withastro/language-tools/blob/main/packages/vscode/package.json#L45-L49) from the package.json
-  Otherwise, IntelliJ will fail to import the TextMate bundle.
-
-* Open TextMate Bundles settings
-
-![TextMate Bundles Settings](../images/user-defined-ls/textmate_bundles_settings.png)
-
-* Click the `+` button and select the folder [language-tools/packages/vscode](https://github.com/withastro/language-tools/tree/main/packages/vscode) folder.
-  This folder contains the modified package.json and the TextMate grammar.
-
-Once done, IntelliJ will apply syntax highlighting, bracket matching, and other basic editor features for .astro files.
+IntelliJ has no TextMate grammar for Astro. At the first start of the server, the installer therefore [installs the
+grammars](../Installer.md#task-textmatebundle) of [the Astro extension of VS
+Code](https://open-vsx.org/extension/astro-build/astro-vscode) into `$USER_HOME$/.lsp4ij/textmate/astro`, unless your
+IDE has colors for Astro, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server
+which you created before LSP4IJ 0.31.3 installs them once you take the [update of its
+template](../UserGuide.md#template-updates).

@@ -71,7 +71,8 @@ Without the TypeScript server, a `.vue` file has no hover and no errors.
 
 ## Syntax highlighting
 
-You can use [Vue highlight](https://github.com/vuejs/vue-syntax-highlight) in the TextMate by following these instructions: 
- * Download and unzip in a folder
- * File -> Settings -> Editor -> TextMate Bundles
- * And press "+" `Select Path` to folder with highlight
+IntelliJ has no TextMate grammar for Vue. At the first start of the server, the installer therefore [installs the
+grammars](../Installer.md#task-textmatebundle) of [the Vue extension of VS
+Code](https://open-vsx.org/extension/Vue/volar) into `$USER_HOME$/.lsp4ij/textmate/vue`, unless your IDE has colors
+for Vue, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server which you created
+before LSP4IJ 0.31.3 installs them once you take the [update of its template](../UserGuide.md#template-updates).

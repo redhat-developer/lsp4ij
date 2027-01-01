@@ -56,5 +56,9 @@ own command a file URI, where the command expects a path
 
 ## Highlighting
 
-IntelliJ has no TextMate grammar for Typst, so a Typst file opens as plain text, and its colors come from the semantic
-tokens of Tinymist: the keywords, strings and numbers have one, and most of the markup, such as a heading, has none.
+IntelliJ has no TextMate grammar for Typst. At the first start of Tinymist, the installer therefore [installs the
+grammars](../Installer.md#task-textmatebundle) of [the Tinymist extension of VS
+Code](https://open-vsx.org/extension/myriad-dreamin/tinymist) into `$USER_HOME$/.lsp4ij/textmate/typst`, unless your
+IDE has colors for Typst, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server
+which you created before LSP4IJ 0.31.3 installs them once you take the [update of its
+template](../UserGuide.md#template-updates).

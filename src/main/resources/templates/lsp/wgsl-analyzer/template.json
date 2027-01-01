@@ -3,7 +3,7 @@
   "name": "WGSL Analyzer",
   "language": "WGSL, WESL",
   "description": "A language server for WGSL, the shading language of WebGPU, and WESL",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "programArgs": {
     "default": "wgsl-analyzer",
     "windows": "wgsl-analyzer.exe"

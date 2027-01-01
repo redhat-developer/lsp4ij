@@ -28,3 +28,12 @@ To enable Scala language support in your IDE, you can integrate [Scala Language 
 To install Metals yourself, read [How to start Metals?](https://scalameta.org/metals/docs/integrations/new-editor#starting-the-server),
 set the command to the launcher you created, and empty the `Installer` tab before you click **OK**, so that LSP4IJ
 doesn't install the server.
+
+## Syntax highlighting
+
+IntelliJ has no TextMate grammar for Scala. At the first start of Metals, the installer therefore [installs the
+grammars](../Installer.md#task-textmatebundle) of [the Scala Syntax extension of VS
+Code](https://open-vsx.org/extension/scala-lang/scala) into `$USER_HOME$/.lsp4ij/textmate/scala`, unless your IDE has
+colors for Scala, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`. A server which you
+created before LSP4IJ 0.31.3 installs them once you take the [update of its
+template](../UserGuide.md#template-updates).

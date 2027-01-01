@@ -45,21 +45,11 @@ See [Installer descriptor](../Installer.md) for more information.
 
 ---
 
-## Step 2: Install TextMate Bundle
+## Step 2: Syntax highlighting
 
-Since IntelliJ does not provide native WGSL TextMate support, and the language server does not handle syntax highlighting, you need to set up a TextMate bundle manually.
-
-* Clone the wgsl-analyzer repository:
-
-  ```bash
-  git clone https://github.com/wgsl-analyzer/wgsl-analyzer.git
-  ```
-
-* Open TextMate Bundles settings
-
-![TextMate Bundles Settings](../images/user-defined-ls/textmate_bundles_settings.png)
-
-* Click the `+` button and select the folder [wgsl-analyzer/editors/code](https://github.com/wgsl-analyzer/wgsl-analyzer/tree/main/editors/code) folder.
-  This folder contains the package.json and the TextMate grammar.
-
-Once done, IntelliJ will apply syntax highlighting, bracket matching, and other basic editor features for .wgsl files.
+IntelliJ has no TextMate grammar for WGSL and WESL. At the first start of the server, the installer therefore
+[installs the grammars](../Installer.md#task-textmatebundle) of [the wgsl-analyzer extension of VS
+Code](https://open-vsx.org/extension/wgsl-analyzer/wgsl-analyzer) into `$USER_HOME$/.lsp4ij/textmate/wgsl`, unless
+your IDE has colors for WGSL and WESL, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`.
+A server which you created before LSP4IJ 0.31.3 installs them once you take the [update of its
+template](../UserGuide.md#template-updates).

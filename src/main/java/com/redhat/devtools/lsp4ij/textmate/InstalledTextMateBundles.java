@@ -24,6 +24,7 @@ import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.NioFiles;
+import com.intellij.util.io.Decompressor;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
 import com.redhat.devtools.lsp4ij.installation.download.DownloadUtils;
@@ -69,6 +70,7 @@ public final class InstalledTextMateBundles {
 
     private static final Pattern NAME = Pattern.compile("[a-z0-9][a-z0-9-]*");
     private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
+    private static final Pattern LIBRARIES = Pattern.compile("(?:^|[/\\\\])node_modules[/\\\\]");
     private static final String MANIFEST = "package.json";
     private static final String TEMP_PREFIX = ".tmp-";
 
@@ -243,8 +245,8 @@ public final class InstalledTextMateBundles {
     }
 
     /**
-     * Removes the configurations of the languages, as their comments and brackets, which the IDE can't read from the
-     * bundle, as VS Code accepts more: the IDE would report the whole bundle.
+     * Removes the configurations of the languages, as their comments and brackets, and the snippets which the IDE can't
+     * read from the bundle, as VS Code accepts more: the IDE would report the whole bundle.
      *
      * @throws IOException if the IDE can't read the bundle without them either.
      */
@@ -255,15 +257,22 @@ public final class InstalledTextMateBundles {
         Path file = root.resolve(MANIFEST);
         JsonObject manifest;
         Map<JsonObject, JsonElement> configurations = new IdentityHashMap<>();
+        JsonArray snippets = new JsonArray();
+        JsonArray readableSnippets = new JsonArray();
         try {
             manifest = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-            if (manifest.get("contributes") instanceof JsonObject contributes
-                    && contributes.get("languages") instanceof JsonArray languages) {
-                for (var language : languages) {
-                    var configuration = language.getAsJsonObject().remove("configuration");
-                    if (configuration != null) {
-                        configurations.put(language.getAsJsonObject(), configuration);
+            if (manifest.get("contributes") instanceof JsonObject contributes) {
+                if (contributes.get("languages") instanceof JsonArray languages) {
+                    for (var language : languages) {
+                        var configuration = language.getAsJsonObject().remove("configuration");
+                        if (configuration != null) {
+                            configurations.put(language.getAsJsonObject(), configuration);
+                        }
                     }
+                }
+                if (contributes.get("snippets") instanceof JsonArray array) {
+                    snippets = array;
+                    contributes.add("snippets", readableSnippets);
                 }
             }
         } catch (JsonParseException | IllegalStateException e) {
@@ -282,6 +291,15 @@ public final class InstalledTextMateBundles {
                 language.remove("configuration");
             }
         }
+        for (var snippet : snippets) {
+            readableSnippets.add(snippet);
+            Files.writeString(file, manifest.toString());
+            if (!support.canRead(root)) {
+                // As the ones of Astro, which name their language in each snippet
+                LOGGER.info("The IDE can't read the snippets {} of a TextMate bundle, which are left out", snippet);
+                readableSnippets.remove(readableSnippets.size() - 1);
+            }
+        }
         Files.writeString(file, manifest.toString());
     }
 
@@ -297,12 +315,11 @@ public final class InstalledTextMateBundles {
                     + bundle.sha256() + ". The file may be damaged, or not the expected one.");
         }
         indicator.checkCanceled();
-        var decompressor = DownloadUtils.getDecompressor(archive);
-        if (decompressor == null) {
-            throw new IOException(archive.getFileName() + " isn't an archive");
-        }
         Path content = Files.createDirectory(temp.resolve("content"));
-        decompressor.decompress(archive, content);
+        // The libraries of an extension can be thousands of files, as of the one of Svelte
+        new Decompressor.Zip(archive)
+                .entryFilter(entry -> !LIBRARIES.matcher(entry.name).find())
+                .extract(content);
         if (Files.isRegularFile(content.resolve(MANIFEST))) {
             return content;
         }

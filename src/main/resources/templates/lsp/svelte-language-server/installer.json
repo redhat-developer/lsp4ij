@@ -58,6 +58,15 @@
       "versionManagers": {
         "mise": "node",
         "asdf": "nodejs"
+      },
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Svelte TextMate grammars",
+          "bundle": "svelte",
+          "files": ["*.svelte"],
+          "url": "https://open-vsx.org/api/svelte/svelte-vscode/110.4.0/file/svelte.svelte-vscode-110.4.0.vsix",
+          "sha256": "fc58a03aa76f9208eececd54645a782d3c56824780c6c0d5203b7ce6b7c7536f"
+        }
       }
     }
   }
