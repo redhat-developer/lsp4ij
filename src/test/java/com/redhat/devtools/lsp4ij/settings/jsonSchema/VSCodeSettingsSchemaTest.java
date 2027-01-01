@@ -158,6 +158,9 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
             String setting = path + "." + entry.getKey();
             var property = properties.getAsJsonObject(entry.getKey());
             assertNotNull(setting, property);
+            String type = entry.getValue().isJsonObject() ? "object" : entry.getValue().isJsonArray() ? "array"
+                    : entry.getValue().getAsJsonPrimitive().isBoolean() ? "boolean" : "string";
+            assertTrue(setting + " must be a " + type, property.get("type").toString().contains('"' + type + '"'));
             if (property.has("enum")) {
                 assertTrue(setting, property.getAsJsonArray("enum").contains(entry.getValue()));
             }

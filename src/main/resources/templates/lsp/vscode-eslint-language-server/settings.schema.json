@@ -15,6 +15,21 @@
       "default": "on",
       "description": "Whether ESLint checks the files. With \"probe\", it checks a file only if ESLint can."
     },
+    "workingDirectory": {
+      "type": "object",
+      "description": "The folder in which ESLint runs, as the one of a package in a project with several ones. By default, the folder of the file.",
+      "properties": {
+        "directory": {
+          "type": "string",
+          "description": "The path of the folder."
+        },
+        "!cwd": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, the process of ESLint does not change to the folder."
+        }
+      }
+    },
     "packageManager": {
       "type": "string",
       "enum": [
@@ -23,7 +38,7 @@
         "pnpm"
       ],
       "default": "npm",
-      "description": "The package manager you use to install node modules."
+      "description": "The package manager whose global packages are searched for ESLint. VS Code no longer needs it."
     },
     "useESLintClass": {
       "type": "boolean",
