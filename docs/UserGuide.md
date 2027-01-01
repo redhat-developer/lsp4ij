@@ -482,8 +482,7 @@ The templates of these language servers declare them. A language server which yo
 | Stylelint       | `stylelintplus`, and `stylelint.enable`, `stylelint.config` and `stylelint.configFile`                     |
 | Vue             | `vue`, `typescript`, `javascript`, `html`, `css`, `scss`, `less` and `emmet`                               |
 
-The editor of the file completes those of Basedpyright, ESLint and Stylelint. The templates of Docker and Vue have no JSON
-Schema, and their settings are neither completed nor checked.
+The editor of the file completes and checks their settings, of Vue only those of the section `vue`.
 
 Of the settings of a language server:
 

@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/vue-js-language-server/settings.schema.json",
+  "title": "LSP4IJ Vue.js language server settings JSON schema",
+  "description": "JSON schema for Vue.js language server settings.",
+  "type": "object",
+  "properties": {
+    "vue": {
+      "type": "object",
+      "description": "Settings of Vue.",
+      "properties": {
+        "complete": {
+          "type": "object",
+          "description": "The completion.",
+          "properties": {
+            "casing": {
+              "type": "object",
+              "description": "How the completion writes the names of components and props.",
+              "properties": {
+                "tags": {
+                  "type": "string",
+                  "enum": [
+                    "autoKebab",
+                    "autoPascal",
+                    "kebab",
+                    "pascal"
+                  ],
+                  "enumDescriptions": [
+                    "Auto Detect from Content (Fallback to <kebab-case> if detect failed)",
+                    "Auto Detect from Content  (Fallback to <PascalCase> if detect failed)",
+                    "<kebab-case>",
+                    "<PascalCase>"
+                  ],
+                  "default": "autoPascal",
+                  "description": "Preferred tag name case."
+                },
+                "props": {
+                  "type": "string",
+                  "enum": [
+                    "autoKebab",
+                    "autoCamel",
+                    "kebab",
+                    "camel"
+                  ],
+                  "enumDescriptions": [
+                    "Auto Detect from Content (Fallback to :kebab-case=\"...\" if detect failed)",
+                    "Auto Detect from Content (Fallback to :camelCase=\"...\" if detect failed)",
+                    ":kebab-case=\"...\"",
+                    ":camelCase=\"...\""
+                  ],
+                  "default": "autoKebab",
+                  "description": "Preferred attr name case."
+                }
+              }
+            },
+            "defineAssignment": {
+              "type": "boolean",
+              "default": true,
+              "description": "Auto add `const props = ` before `defineProps` when selecting the completion item `props`. (also `emit` and `slots`)"
+            }
+          }
+        },
+        "autoInsert": {
+          "type": "object",
+          "description": "What is inserted while you type.",
+          "properties": {
+            "dotValue": {
+              "type": "boolean",
+              "default": false,
+              "description": "Auto-complete Ref value with `.value`."
+            },
+            "bracketSpacing": {
+              "type": "boolean",
+              "default": true,
+              "description": "Auto add space between double curly brackets: {{|}} -> {{ | }}"
+            }
+          }
+        },
+        "inlayHints": {
+          "type": "object",
+          "description": "The inlay hints.",
+          "properties": {
+            "destructuredProps": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shows an inlay hint for destructured props, as \"props.\" before \"foo\"."
+            },
+            "missingProps": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shows an inlay hint for the required props which a component lacks."
+            },
+            "inlineHandlerLeading": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shows an inlay hint for the event argument of inline handlers, as \"$event =>\"."
+            },
+            "optionsWrapper": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shows an inlay hint for the wrapper of the component options for type support."
+            },
+            "vBindShorthand": {
+              "type": "boolean",
+              "default": false,
+              "description": "Shows an inlay hint for the value of the v-bind shorthand, as =\"foo\" for \":foo\"."
+            }
+          }
+        },
+        "format": {
+          "type": "object",
+          "description": "The formatting.",
+          "properties": {
+            "template": {
+              "type": "object",
+              "description": "The formatting of the <template> block.",
+              "properties": {
+                "initialIndent": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Indents the content of the block."
+                }
+              }
+            },
+            "style": {
+              "type": "object",
+              "description": "The formatting of the <style> block.",
+              "properties": {
+                "initialIndent": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Indents the content of the block."
+                }
+              }
+            },
+            "script": {
+              "type": "object",
+              "description": "The formatting of the <script> block.",
+              "properties": {
+                "initialIndent": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Indents the content of the block."
+                }
+              }
+            },
+            "wrapAttributes": {
+              "type": "string",
+              "default": "auto",
+              "enum": [
+                "auto",
+                "force",
+                "force-aligned",
+                "force-expand-multiline",
+                "aligned-multiple",
+                "preserve",
+                "preserve-aligned"
+              ],
+              "description": "How attributes are wrapped."
+            }
+          }
+        }
+      }
+    }
+  }
+}

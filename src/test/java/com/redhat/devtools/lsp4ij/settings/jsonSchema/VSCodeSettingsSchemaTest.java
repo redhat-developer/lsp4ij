@@ -126,7 +126,7 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
                  "lint.problems": {"properties": {"a": {}}}, "lint.problems.a": {}}"""), result.get("properties"));
     }
 
-    public void testTheSettingsOfEslintAndBasedpyrightHaveTheirNamesInTheFile() {
+    public void testTheSettingsOfTheTemplatesHaveTheirNamesInTheFile() {
         JsonObject eslint = createOfTemplate("vscode-eslint-language-server");
         assertContainsElements(eslint.keySet(), "eslint.run", "eslint.format.enable", "eslint.codeActionsOnSave.mode",
                 "eslint.rules.customizations", "eslint.codeAction.disableRuleComment.location");
@@ -138,10 +138,19 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         assertContainsElements(basedpyright.keySet(), "basedpyright", "basedpyright.analysis.typeCheckingMode",
                 "basedpyright.analysis.diagnosticSeverityOverrides", "basedpyright.analysis.inlayHints.variableTypes",
                 "python.pythonPath");
+
+        assertContainsElements(createOfTemplate("vue-js-language-server").keySet(), "vue.inlayHints.missingProps",
+                "vue.format.template.initialIndent", "vue.complete.casing.tags");
+        // Without "docker", whose other settings the server doesn't get
+        assertSameElements(createOfTemplate("docker-language-server").keySet(), "docker.lsp", "docker.lsp.telemetry",
+                "docker.lsp.experimental", "docker.lsp.experimental.vulnerabilityScanning",
+                "docker.lsp.experimental.scout", "docker.lsp.experimental.scout.criticalHighVulnerabilities",
+                "docker.lsp.experimental.scout.notPinnedDigest", "docker.lsp.experimental.scout.recommendedTag");
     }
 
-    public void testTheConfigurationsOfEslintAndBasedpyrightHaveOnlySettingsOfTheirSchema() {
-        for (String id : List.of("vscode-eslint-language-server", "basedpyright")) {
+    public void testTheConfigurationsOfTheTemplatesHaveOnlySettingsOfTheirSchema() {
+        for (String id : List.of("vscode-eslint-language-server", "stylelint-lsp", "basedpyright",
+                "vue-js-language-server", "docker-language-server")) {
             var template = template(id);
             assertHasSettings(id, JsonParser.parseString(template.getConfigurationSchema()).getAsJsonObject(),
                     JsonParser.parseString(template.getConfiguration()).getAsJsonObject());

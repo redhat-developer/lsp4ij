@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "LSP4IJ/docker-language-server/settings.schema.json",
+  "title": "LSP4IJ Docker language server settings JSON schema",
+  "description": "JSON schema for Docker language server settings.",
+  "type": "object",
+  "properties": {
+    "docker": {
+      "type": "object",
+      "description": "Settings of Docker.",
+      "properties": {
+        "lsp": {
+          "type": "object",
+          "description": "Settings of the Docker language server.",
+          "properties": {
+            "telemetry": {
+              "type": "string",
+              "description": "Which telemetry Docker collects. The initialization options have it too, for the start of the server.",
+              "enum": [
+                "all",
+                "error",
+                "off"
+              ]
+            },
+            "experimental": {
+              "type": "object",
+              "description": "Experimental settings.",
+              "properties": {
+                "vulnerabilityScanning": {
+                  "type": "boolean",
+                  "description": "Analyzes the images of a Dockerfile with Docker Scout.",
+                  "default": false
+                },
+                "scout": {
+                  "type": "object",
+                  "description": "The problems of the image analysis of Docker Scout which are shown, if \"vulnerabilityScanning\" is true.",
+                  "properties": {
+                    "criticalHighVulnerabilities": {
+                      "description": "Shows the critical_high_vulnerabilities problems.",
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "notPinnedDigest": {
+                      "description": "Shows the not_pinned_digest problems.",
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "recommendedTag": {
+                      "description": "Shows the recommended_tag problems.",
+                      "default": false,
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
