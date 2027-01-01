@@ -632,7 +632,8 @@ page over the change.
 
 The editor completes the keys of a `template.json` in `.lsp4ij/dap`, shows what each is, and marks a wrong value, with the
 [JSON Schema](../../src/main/resources/jsonSchema/debugAdapterTemplate.schema.json) of its [fields](#template-descriptor).
-A key which LSP4IJ doesn't know isn't marked, as a later version may have it. Since LSP4IJ 0.31.3.
+A key which LSP4IJ doesn't know has a weak warning, such as `Unknown key 'lanch': this version of LSP4IJ ignores it`: it
+is misspelt, or for a later version. Since LSP4IJ 0.31.3.
 
 ![Completion in the template.json of a debug adapter](./images/DAP_template_completion.png)
 

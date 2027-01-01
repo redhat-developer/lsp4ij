@@ -14,18 +14,24 @@
 package com.redhat.devtools.lsp4ij.launching.templates;
 
 import com.google.gson.JsonObject;
+import com.intellij.codeInsight.daemon.impl.HighlightInfo;
+import com.intellij.lang.annotation.HighlightSeverity;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.dap.descriptors.templates.DAPTemplate;
 import com.redhat.devtools.lsp4ij.internal.MinLsp4ijVersion;
 import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
+import com.redhat.devtools.lsp4ij.settings.jsonSchema.UnknownTemplateKeyInspection;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
+import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The schemas which the editor gives to the {@code template.json} of the language servers and of the debug adapters
@@ -46,6 +52,15 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         super(LSP_SCHEMA, DAP_SCHEMA);
     }
 
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        myFixture.enableInspections(new UnknownTemplateKeyInspection());
+    }
+
+    /**
+     * Neither a wrong value nor an unknown key: the bundled templates belong to this version of LSP4IJ.
+     */
     public void testEveryBundledTemplateFollowsItsSchema() throws Exception {
         var templates = BundledTemplateCommandsTest.bundledTexts("template\\.json");
         assertTrue("the bundled templates: " + templates.keySet(), templates.size() > 60);
@@ -90,14 +105,52 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
     }
 
     /**
-     * A file which was written for a newer LSP4IJ may have keys which this one doesn't know.
+     * A file which was written for a newer LSP4IJ may have keys which this one doesn't know, so they are no error. The
+     * keys in an unknown one aren't marked too (#3064).
      */
-    public void testAKeyWhichLsp4ijDoesNotKnowIsNoProblem() {
+    public void testAKeyWhichLsp4ijDoesNotKnowIsAWeakWarning() {
+        for (String folder : List.of("lsp", "dap")) {
+            var problems = problemsOf(".lsp4ij/" + folder + "/newer/template.json", """
+                    {
+                      "$schema": "./my.schema.json",
+                      "name": "Newer",
+                      "newKey": { "a": 1 },
+                      "socket": { "mode": "stdio", "newPort": 1 },
+                      "fileTypeMappings": [ { "fileType": { "name": "My", "pattern": ["*.my"] }, "languageId": "my" } ],
+                      "env": { "variables": { "ANY_NAME": "1" }, "includeSystemEnvironmentVariable": true }
+                    }
+                    """);
+            assertSameElements(problems, unknown("newKey"), unknown("newPort"), unknown("pattern"),
+                    unknown("includeSystemEnvironmentVariable"));
+        }
+        assertEquals(Set.of(HighlightSeverity.WEAK_WARNING), myFixture.doHighlighting().stream()
+                .filter(info -> info.getDescription() != null && info.getDescription().startsWith("Unknown key"))
+                .map(HighlightInfo::getSeverity)
+                .collect(Collectors.toSet()));
+    }
+
+    public void testAMisspeltKeyOfTheOtherKindOfServerIsMarked() {
         String text = """
-                { "name": "Newer", "newKey": { "a": 1 }, "socket": { "mode": "stdio", "newKey": true } }
+                { "programArg": "my-server", "launch": { "default": "my-adapter", "linux": "my-adapter" } }
                 """;
-        assertEquals(List.of(), problemsOf(".lsp4ij/lsp/newer/template.json", text));
-        assertEquals(List.of(), problemsOf(".lsp4ij/dap/newer/template.json", text));
+        assertSameElements(problemsOf(".lsp4ij/lsp/misspelt/template.json", text), unknown("programArg"),
+                unknown("launch"));
+        assertSameElements(problemsOf(".lsp4ij/dap/misspelt/template.json", text), unknown("programArg"),
+                unknown("linux"));
+        assertEquals("a template.json elsewhere", List.of(), problemsOf("misspelt/template.json", text));
+    }
+
+    /**
+     * Only the commands for default, windows, mac and unix are read.
+     */
+    public void testACommandForAnUnknownOSIsMarked() {
+        assertSameElements(problemsOf(".lsp4ij/lsp/os/template.json", """
+                { "programArgs": { "default": "my", "unix": "my", "linux": "my", "macos": "my" } }
+                """), unknown("linux"), unknown("macos"));
+    }
+
+    private static @NotNull String unknown(@NotNull String key) {
+        return LanguageServerBundle.message("inspection.template.unknown.key", key) + " at \"" + key + "\"";
     }
 
     /**
@@ -114,14 +167,19 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         assertEquals(List.of(), problemsOf(".lsp4ij/dap/forms/template.json", """
                 { "url": null, "attach": { "address": "$connect.host", "port": 5678 } }
                 """));
+        // An OS whose command is null has that of default, and no command if that is null too
+        String commands = "{ \"default\": null, \"windows\": null, \"mac\": null, \"unix\": null }";
+        assertEquals(List.of(), problemsOf(".lsp4ij/lsp/nulls/template.json", "{ \"programArgs\": " + commands + " }"));
+        assertEquals(List.of(), problemsOf(".lsp4ij/dap/nulls/template.json", "{ \"launch\": " + commands + " }"));
     }
 
     public void testOnlyTheTemplatesOfAProjectHaveTheSchemas() {
         String text = """
                 { "programArgs": "my-server", "launch": "my-adapter" }
                 """;
-        assertSize(1, problemsOf(".lsp4ij/lsp/server/template.json", text));
-        assertSize(1, problemsOf(".lsp4ij/dap/adapter/template.json", text));
+        // A wrong value, and a key of the other kind of server
+        assertSize(2, problemsOf(".lsp4ij/lsp/server/template.json", text));
+        assertSize(2, problemsOf(".lsp4ij/dap/adapter/template.json", text));
         for (String path : List.of("template.json", "lsp/server/template.json", ".lsp4ij/template.json",
                 ".lsp4ij/lsp/template.json", ".lsp4ij/lsp/server/base/template.json",
                 ".lsp4ij/lsp/server/settings.json")) {
@@ -152,6 +210,42 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
     }
 
     /**
+     * The test above knows the keys by their names only, so it misses one which the schema still has elsewhere.
+     */
+    public void testAKeyWithTheNameOfAnotherIsDescribedAtEachPlace() throws Exception {
+        assertEquals(Map.of(
+                "description", Set.of("description", "inputs[].description"),
+                "id", Set.of("id", "inputs[].id"),
+                "language", Set.of("language", "languageMappings[].language"),
+                "languageId", Set.of("fileTypeMappings[].languageId", "languageMappings[].languageId"),
+                "mode", Set.of("socket.mode", "transports[].mode"),
+                "name", Set.of("name", "fileTypeMappings[].fileType.name")), placesOfSharedNames(LSP_SCHEMA));
+        assertEquals(Map.of(
+                "language", Set.of("language", "languageMappings[].language"),
+                "languageId", Set.of("fileTypeMappings[].languageId", "languageMappings[].languageId"),
+                "name", Set.of("name", "fileTypeMappings[].fileType.name"),
+                "port", Set.of("attach.port", "socket.port")), placesOfSharedNames(DAP_SCHEMA));
+    }
+
+    /**
+     * The keys which the loaders read are found by the names of their constants.
+     */
+    public void testTheConstantOfAKeyIsNamedAsOne() {
+        var others = new TreeSet<String>();
+        for (Class<?> reader : List.of(ServerTemplate.class, LanguageServerTemplate.class, DAPTemplate.class,
+                LanguageServerFolderReader.class, DebugAdapterFolderReader.class)) {
+            for (var field : reader.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) && field.getType() == String.class
+                        && !field.getName().matches(".*_(PROPERTY|KEY|FILE_NAME|FILE_START_NAME)")) {
+                    others.add(field.getName());
+                }
+            }
+        }
+        assertEquals("constants which are a key by another name: add them to missingKeys",
+                Set.of("DISABLE_PROMOTION_FOR"), others);
+    }
+
+    /**
      * The two schemas have the definitions which they share each for itself, as each file must be complete.
      */
     public void testTheSchemasShareTheirDefinitions() throws Exception {
@@ -169,10 +263,44 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
                 LanguageServerFolderReader.IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
         for (Class<?> reader : readers) {
             missing.addAll(jsonProperties(reader));
+            if (reader == LanguageServerTemplate.class) {
+                missing.add(LanguageServerTemplate.DISABLE_PROMOTION_FOR);
+            }
         }
         missing.removeAll(notRead);
         missing.removeAll(described);
         return missing;
+    }
+
+    /**
+     * Returns the places of each key whose name the given schema has at more than one.
+     */
+    private static @NotNull Map<String, Set<String>> placesOfSharedNames(@NotNull String schemaPath) throws Exception {
+        JsonObject schema = readSchema(schemaPath);
+        var places = new TreeMap<String, Set<String>>();
+        collectPlaces(schema, schema.getAsJsonObject("definitions"), "", places);
+        places.values().removeIf(paths -> paths.size() == 1);
+        return places;
+    }
+
+    private static void collectPlaces(@NotNull JsonObject schema,
+                                      @NotNull JsonObject definitions,
+                                      @NotNull String path,
+                                      @NotNull Map<String, Set<String>> places) {
+        if (schema.has("$ref")) {
+            String name = schema.get("$ref").getAsString().substring("#/definitions/".length());
+            collectPlaces(definitions.getAsJsonObject(name), definitions, path, places);
+        }
+        if (schema.has("items")) {
+            collectPlaces(schema.getAsJsonObject("items"), definitions, path + "[]", places);
+        }
+        if (schema.has("properties")) {
+            for (var property : schema.getAsJsonObject("properties").entrySet()) {
+                String place = path.isEmpty() ? property.getKey() : path + "." + property.getKey();
+                places.computeIfAbsent(property.getKey(), name -> new TreeSet<>()).add(place);
+                collectPlaces(property.getValue().getAsJsonObject(), definitions, place, places);
+            }
+        }
     }
 
     private @NotNull List<String> completeKeysOf(@NotNull String path, @NotNull String text) {
