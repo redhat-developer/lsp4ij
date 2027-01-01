@@ -167,7 +167,8 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
                   "properties": {
                     "css.validate": { "type": "boolean" },
                     "css": { "$ref": "#/definitions/css" },
-                    "free": { "type": "object" }
+                    "free": { "type": "object" },
+                    "selector": { "type": "array", "items": { "properties": { "language": { "type": "string" } } } }
                   },
                   "definitions": { "css": { "properties": { "trace": { "type": "string" } } } }
                 }
@@ -178,6 +179,9 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
         assertEquals(List.of(), unknownKeys("""
                 { "css.validate": true, "css": { "validate": true, "trace": "off" }, "free": { "any": 1 } }
                 """, parse(schema)));
+        assertEquals(List.of(), unknownKeys("{ \"selector\": [ { \"language\": \"rust\" } ] }", parse(schema)));
+        assertEquals(List.of("unknown key: selector.langauge"),
+                unknownKeys("{ \"selector\": [ { \"langauge\": \"rust\" } ] }", parse(schema)));
         assertEquals(List.of("unknown key: css.valdate", "unknown key: csss"), unknownKeys("""
                 { "css": { "valdate": true }, "csss": { } }
                 """, parse(schema)));
@@ -247,11 +251,22 @@ public class BundledConfigurationSchemaTest extends JsonSchemaTestCase {
                                            @NotNull JsonObject root,
                                            @NotNull String path,
                                            @NotNull List<String> unknown) {
+        List<JsonObject> applied = new ArrayList<>();
+        schemas.forEach(schema -> collectApplied(schema, root, applied));
+        if (value instanceof JsonArray entries) {
+            var ofEntries = applied.stream()
+                    .map(schema -> schema.get("items"))
+                    .filter(items -> items != null && items.isJsonObject())
+                    .map(JsonElement::getAsJsonObject)
+                    .toList();
+            if (!ofEntries.isEmpty()) {
+                entries.forEach(entry -> collectUnknownKeys(entry, ofEntries, root, path, unknown));
+            }
+            return;
+        }
         if (!value.isJsonObject()) {
             return;
         }
-        List<JsonObject> applied = new ArrayList<>();
-        schemas.forEach(schema -> collectApplied(schema, root, applied));
         if (applied.stream().anyMatch(BundledConfigurationSchemaTest::takesAnyKey)) {
             return;
         }
