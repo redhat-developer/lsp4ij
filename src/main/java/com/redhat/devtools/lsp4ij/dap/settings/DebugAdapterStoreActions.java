@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.dap.LaunchConfiguration;
 import com.redhat.devtools.lsp4ij.dap.definitions.DebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.dap.definitions.userdefined.UserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
+import com.redhat.devtools.lsp4ij.project.PortableCommand;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterModel;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapterStore;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
@@ -280,14 +281,19 @@ final class DebugAdapterStoreActions {
      * Creates the debug adapter of the project which copies the given debug adapter of the IDE, or tells the user why
      * it couldn't be created. Its folder has the path macros which the storage of the IDE expanded as it loaded the
      * debug adapter, as the {@code $USER_HOME$} of the installer of a template, as the template and its base have them
-     * (#2588).
+     * (#2588). The user chooses first how its command names its program, if it has a path of this machine.
      */
     private static @Nullable ProjectUserDefinedDebugAdapterServerDefinition createInProject(
             @NotNull Project project,
             @NotNull UserDefinedDebugAdapterServerDefinition ideAdapter) {
-        var result = ProjectDebugAdapters.getInstance(project).create(
-                ProjectDebugAdapterModel.of(ideAdapter).withPathMacros(ProjectServerPathCodec.of(project)),
-                ProjectDebugAdapterStore.environmentOf(ideAdapter));
+        var environment = ProjectDebugAdapterStore.environmentOf(ideAdapter);
+        var model = ProjectDebugAdapterModel.of(ideAdapter).withPathMacros(ProjectServerPathCodec.of(project));
+        var builder = model.toBuilder();
+        if (!PortableCommand.ask(project, ideAdapter.getDisplayName(), model.command(), environment,
+                builder::command)) {
+            return null;
+        }
+        var result = ProjectDebugAdapters.getInstance(project).create(builder.build(), environment);
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
                     ideAdapter.getDisplayName(), result.failure().reason(StoredInRow.folderText(project,

@@ -73,6 +73,7 @@
       <li>Debugging (DAP): when a debug adapter refuses a request, as the start of the program, the <code>Console</code>, the function and data breakpoints and the <code>Variables</code> show its message for the user, rather than its short error code after the names of Java classes, as <code>java.util.concurrent.ExecutionException: ... wrong_path</code>. An <code>Attach</code> which can't connect says to which address (#3027)</li>
       <li>Debugging (DAP): when a debug adapter refuses a line breakpoint which you add or change during a debug session, the breakpoints of the file are shown as invalid, with its message in their tooltips. Nothing said so before (#3029)</li>
       <li>LSP4IJ can download Node.js for the servers which need it, when yours is missing or not supported: it asks first, with the version and the size, when you install such a server, when one can't start, and with <code>Download</code> on the <code>Runtimes</code> page, which also removes it. Your <code>PATH</code> stays as it is (#3017)</li>
+      <li>When a language server or a debug adapter is stored in the project, and its command starts with a path of this machine, such as <code>/opt/homebrew/bin/lua-language-server</code>, LSP4IJ asks whether to share the name of the program instead, if the <code>PATH</code> finds the same program with it. The name works too for a teammate who has the program in another folder (#3054)</li>
     </ul>
 	See the full list of changes in the <a href="https://github.com/redhat-developer/lsp4ij/milestone/39?closed=1">changelog</a>.
 

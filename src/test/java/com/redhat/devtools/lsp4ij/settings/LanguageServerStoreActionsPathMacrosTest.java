@@ -14,12 +14,14 @@
 package com.redhat.devtools.lsp4ij.settings;
 
 import com.google.gson.JsonParser;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.TestDialog;
 import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.util.SystemProperties;
 import com.redhat.devtools.lsp4ij.IdeSettingsRestart;
+import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
@@ -28,6 +30,7 @@ import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServersTestCase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.SystemProgram;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
@@ -334,5 +337,69 @@ public class LanguageServerStoreActionsPathMacrosTest extends ProjectLanguageSer
     private static boolean hasTheHome(@Nullable String text) {
         return text != null && FileUtil.toSystemIndependentName(text)
                 .contains(FileUtil.toSystemIndependentName(SystemProperties.getUserHome()));
+    }
+
+    public void testCopyToProjectSharesTheNameOfTheProgramIfTheUserChoosesIt() {
+        var ideServer = ideServerOfTheSystem();
+        List<String> questions = answer(Messages.YES);
+
+        var projectServer = LanguageServerStoreActions.copyToProject(getProject(), ideServer);
+
+        assertNotNull(projectServer);
+        projectServers.add(projectServer);
+        var program = SystemProgram.get();
+        assertEquals(List.of(LanguageServerBundle.message("server.store.in.project.command.name", "System server",
+                program.path(), program.name())), questions);
+        assertEquals(program.name() + " --stdio", projectServer.getModel().command());
+        assertEquals(program.name() + " --stdio", projectServer.getCommandLine());
+        assertEquals("the one of the IDE keeps its command", program.path() + " --stdio", ideServer.getCommandLine());
+    }
+
+    public void testCopyToProjectKeepsThePathOfTheProgramIfTheUserChoosesIt() {
+        answer(Messages.NO);
+
+        var projectServer = LanguageServerStoreActions.copyToProject(getProject(), ideServerOfTheSystem());
+
+        assertNotNull(projectServer);
+        projectServers.add(projectServer);
+        assertEquals(SystemProgram.get().path() + " --stdio", projectServer.getModel().command());
+    }
+
+    public void testMoveToProjectStoresNothingIfTheUserCancelsTheQuestion() {
+        var ideServer = ideServerOfTheSystem();
+        // The confirmation of the move, and then the question
+        List<String> questions = answer(Messages.OK, Messages.CANCEL);
+
+        assertNull(LanguageServerStoreActions.moveToProject(getProject(), ideServer));
+
+        assertEquals(2, questions.size());
+        assertSame("the IDE keeps it", ideServer,
+                LanguageServersRegistry.getInstance().getServerDefinition(ideServer.getId()));
+        assertNull(ProjectLanguageServers.getInstance(getProject()).getServerDefinition(ideServer.getId()));
+        assertFalse(Files.exists(folder(getProject(), "System server")));
+    }
+
+    private @NotNull UserDefinedLanguageServerDefinition ideServerOfTheSystem() {
+        var program = SystemProgram.get();
+        var server = new UserDefinedLanguageServerDefinition(UUID.randomUUID().toString(), null, "System server", null,
+                "", program.path() + " --stdio", null, program.environment().getEnvs(), false, null, true, null, null,
+                null, "{}", null, "");
+        LanguageServersRegistry.getInstance().addServerDefinition(getProject(), server, mappings(PATTERN));
+        ideServerIds.add(server.getId());
+        return server;
+    }
+
+    /**
+     * Answers the dialogs with the given answers, one after the other.
+     *
+     * @return the messages of the dialogs which showed.
+     */
+    private static @NotNull List<String> answer(int... answers) {
+        List<String> questions = new ArrayList<>();
+        TestDialogManager.setTestDialog(message -> {
+            questions.add(message);
+            return answers[questions.size() - 1];
+        });
+        return questions;
     }
 }
