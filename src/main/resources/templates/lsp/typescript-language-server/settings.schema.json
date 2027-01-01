@@ -180,7 +180,7 @@
             }
           }
         },
-        "implementationCodeLens": {
+        "implementationsCodeLens": {
           "type": "object",
           "title": "TypeScript implementation code lens settings",
           "properties": {

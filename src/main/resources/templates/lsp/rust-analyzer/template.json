@@ -3,7 +3,7 @@
   "name": "Rust Language Server",
   "language": "Rust",
   "description": "The language server of the Rust project",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "programArgs": {
     "default": "rust-analyzer",
     "windows": "rust-analyzer.exe"
