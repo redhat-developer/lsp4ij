@@ -584,8 +584,9 @@ public class NewLanguageServerDialog extends DialogWrapper {
                 EnvironmentVariablesData.DEFAULT);
         var builder = ProjectLanguageServerModel.of(definition).toBuilder()
                 .mappings(this.languageServerPanel.getMappingsPanel().getAllMappings());
-        if (!PortableCommand.ask(project, definition.getDisplayName(), definition.getCommandLine(), environment,
-                builder::command)) {
+        // Without the command which the dialog keeps, but doesn't show, for a language server which it only connects to
+        String command = definition.getTransport().startsLanguageServer() ? definition.getCommandLine() : null;
+        if (!PortableCommand.ask(project, definition.getDisplayName(), command, environment, builder::command)) {
             return false;
         }
         var model = builder.build();

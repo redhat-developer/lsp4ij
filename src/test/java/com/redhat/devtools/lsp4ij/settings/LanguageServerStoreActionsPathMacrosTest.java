@@ -365,6 +365,18 @@ public class LanguageServerStoreActionsPathMacrosTest extends ProjectLanguageSer
         assertEquals(SystemProgram.get().path() + " --stdio", projectServer.getModel().command());
     }
 
+    public void testCopyToProjectDoesntAskForALanguageServerWhichLsp4ijOnlyConnectsTo() {
+        var ideServer = ideServerOfTheSystem();
+        ideServer.setTransport(UserDefinedTransport.of(UserDefinedTransport.Mode.ATTACH, "localhost", 1234));
+        List<String> questions = answer();
+
+        var projectServer = LanguageServerStoreActions.copyToProject(getProject(), ideServer);
+
+        assertNotNull(projectServer);
+        projectServers.add(projectServer);
+        assertEmpty(questions);
+    }
+
     public void testMoveToProjectStoresNothingIfTheUserCancelsTheQuestion() {
         var ideServer = ideServerOfTheSystem();
         // The confirmation of the move, and then the question

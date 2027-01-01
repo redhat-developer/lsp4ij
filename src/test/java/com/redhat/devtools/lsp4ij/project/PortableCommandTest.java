@@ -117,6 +117,20 @@ class PortableCommandTest {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "a link needs a privilege there")
+    void thePythonOfAVirtualEnvironmentIsntTheOneWhichItLinksTo() throws IOException {
+        Path python = program(bin, "python3");
+        Path environment = Files.createDirectories(directory.resolve("venv/bin"));
+        Path linked = Files.createSymbolicLink(environment.resolve("python3"), python);
+        assertCommand("python3 -m pylsp", linked + " -m pylsp", bin);
+
+        Files.createFile(directory.resolve("venv/pyvenv.cfg"));
+
+        assertStays(linked + " -m pylsp", bin);
+        assertCommand("python3 -m pylsp", linked + " -m pylsp", environment, bin);
+    }
+
+    @Test
     @EnabledOnOs(OS.WINDOWS)
     void theNameHasNoExtensionOfWindows() {
         assertTrue(server.toString().endsWith("my-server.exe"));

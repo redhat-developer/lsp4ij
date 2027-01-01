@@ -325,7 +325,8 @@ public final class LanguageServerStoreActions {
         var environment = ProjectLanguageServerStore.environmentOf(ideServer);
         var model = modelOf(project, ideServer);
         var builder = model.toBuilder();
-        if (!PortableCommand.ask(project, ideServer.getDisplayName(), model.command(), environment, builder::command)) {
+        String command = model.transport().startsLanguageServer() ? model.command() : null;
+        if (!PortableCommand.ask(project, ideServer.getDisplayName(), command, environment, builder::command)) {
             return null;
         }
         var result = ProjectLanguageServers.getInstance(project).create(builder.build(),

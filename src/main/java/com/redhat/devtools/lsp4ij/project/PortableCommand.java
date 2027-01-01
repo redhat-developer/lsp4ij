@@ -16,6 +16,7 @@ package com.redhat.devtools.lsp4ij.project;
 import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.util.EnvironmentUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
@@ -29,6 +30,7 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /**
@@ -82,7 +84,7 @@ public record PortableCommand(@NotNull String path, @NotNull String name, @NotNu
             }
             String name = CommandUtils.withoutWindowsExecutableExtension(program.getFileName().toString(), environment);
             var found = CommandUtils.findExecutable(name, environment);
-            if (found == null || !Files.isSameFile(found.toPath(), program)) {
+            if (found == null || !isSameProgram(found.toPath(), program)) {
                 return null;
             }
             boolean spaces = name.chars().anyMatch(Character::isWhitespace);
@@ -94,13 +96,28 @@ public record PortableCommand(@NotNull String path, @NotNull String name, @NotNu
     }
 
     /**
+     * Returns true if the given files are the same, as a link of Homebrew and the program which it leads to, and start
+     * the same program. The Python of a virtual environment is a link to another Python, but has the packages of the
+     * environment, which it finds from the path that it is started with: only the folder of the environment has it.
+     */
+    private static boolean isSameProgram(@NotNull Path found, @NotNull Path program) throws IOException {
+        if (!Files.isSameFile(found, program)) {
+            return false;
+        }
+        Path directory = program.getParent();
+        Path environment = directory != null ? directory.getParent() : null;
+        return environment == null || !Files.exists(environment.resolve("pyvenv.cfg"))
+                || Files.isSameFile(found.getParent(), directory);
+    }
+
+    /**
      * Asks the user whether a server which is about to be stored in the project has the name of its program rather than
      * its path on this machine, if the name finds the same program here. The {@code PATH} is the one of the IDE and of
      * the environment variables of the server, without the changes which a plugin makes for its working directory.
      *
      * @param project     the project.
      * @param serverName  the name of the server.
-     * @param command     the command of the server, or null for none.
+     * @param command     the command of the server, or null for none, as of one which LSP4IJ only connects to.
      * @param environment the environment of the server on this machine.
      * @param setCommand  takes the command with the name, if the user chose it.
      * @return false if the user cancelled, so that the server isn't stored.
@@ -110,7 +127,10 @@ public record PortableCommand(@NotNull String path, @NotNull String name, @NotNu
                               @Nullable String command,
                               @NotNull EnvironmentVariablesData environment,
                               @NotNull Consumer<String> setCommand) {
-        Map<String, String> variables = new HashMap<>();
+        // As the command line which starts the server, whose variables ignore the case of their names on Windows
+        Map<String, String> variables = SystemInfo.isWindows
+                ? new TreeMap<>(String.CASE_INSENSITIVE_ORDER)
+                : new HashMap<>();
         if (environment.isPassParentEnvs()) {
             variables.putAll(EnvironmentUtil.getEnvironmentMap());
         }
