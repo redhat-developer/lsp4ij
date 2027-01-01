@@ -77,5 +77,14 @@
         }
       }
     }
+  },
+  "start": {
+    "textMateBundle": {
+      "name": "Install wgsl-analyzer TextMate grammars",
+      "bundle": "wgsl",
+      "files": ["*.wgsl", "*.wesl"],
+      "url": "https://open-vsx.org/api/wgsl-analyzer/wgsl-analyzer/0.12.542/file/wgsl-analyzer.wgsl-analyzer-0.12.542.vsix",
+      "sha256": "fbea71885758df23f5ce4baf841e1dcd221fc9d716c27ca7939c7ac9faaa8752"
+    }
   }
 }

@@ -410,6 +410,64 @@ public class InstalledTextMateBundlesTest extends BasePlatformTestCase {
         assertFalse(languages.get(1).getAsJsonObject().has("configuration"));
     }
 
+    public void testSnippetsWhichTheIdeCannotReadAreLeftOut() throws Exception {
+        Path archive = base.resolve("snippets.vsix");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            // The first as the one of Astro, without a language
+            put(zip, "extension/package.json", """
+                    {
+                      "name": "test",
+                      "contributes": {
+                        "languages": [{ "id": "lsptm", "extensions": [".lsptm"], "configuration": "./good.json" }],
+                        "grammars": [{ "language": "lsptm", "scopeName": "source.lsptm", "path": "./a.json" }],
+                        "snippets": [
+                          { "scope": "lsptm", "path": "./wrong.code-snippets" },
+                          { "language": "lsptm", "path": "./good.code-snippets" }
+                        ]
+                      }
+                    }
+                    """);
+            put(zip, "extension/good.json", "{\"comments\": {\"blockComment\": [\"<!\", \"!>\"]}}");
+            put(zip, "extension/a.json", files("source.lsptm", "hello").get("syntaxes/a.json"));
+            String snippets = "{\"page\": {\"prefix\": \"page\", \"body\": \"a page\"}}";
+            put(zip, "extension/wrong.code-snippets", snippets);
+            put(zip, "extension/good.code-snippets", snippets);
+        }
+        var bundle = new Bundle("lsptm", archive.toUri().toString(), DownloadUtils.sha256(archive),
+                List.of("*.lsptm"));
+
+        assertTrue(install(bundle));
+        // In a test, the IDE throws for a bundle which it reports to the user
+        reload();
+
+        awaitScope("source.lsptm");
+        var contributes = JsonParser.parseString(Files.readString(
+                        directory.resolve("lsptm").resolve(bundle.sha256()).resolve("package.json")))
+                .getAsJsonObject().getAsJsonObject("contributes");
+        assertEquals("[{\"language\":\"lsptm\",\"path\":\"./good.code-snippets\"}]",
+                contributes.getAsJsonArray("snippets").toString());
+        assertTrue("the configuration stays", contributes.getAsJsonArray("languages").get(0).getAsJsonObject()
+                .has("configuration"));
+    }
+
+    public void testTheLibrariesOfTheExtensionAreNotUnpacked() throws Exception {
+        Path archive = base.resolve("libraries.vsix");
+        try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+            put(zip, "extension/node_modules/", "");
+            put(zip, "extension/node_modules/svelte/package.json", "{}");
+            put(zip, "extension/my_node_modules/readme.md", "not a library");
+            for (var file : files("source.lsptm", "hello").entrySet()) {
+                put(zip, "extension/" + file.getKey(), file.getValue());
+            }
+        }
+        var bundle = new Bundle("lsptm", archive.toUri().toString(), DownloadUtils.sha256(archive),
+                List.of("*.lsptm"));
+
+        assertTrue(install(bundle));
+
+        assertSameElements(children("lsptm/" + bundle.sha256()), "package.json", "syntaxes", "my_node_modules");
+    }
+
     public void testAnArchiveWithoutAManifestInstallsNothing() throws Exception {
         Path archive = base.resolve("empty.zip");
         try (var zip = new ZipOutputStream(Files.newOutputStream(archive))) {

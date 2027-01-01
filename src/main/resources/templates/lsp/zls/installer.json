@@ -72,5 +72,14 @@
         }
       }
     }
+  },
+  "start": {
+    "textMateBundle": {
+      "name": "Install Zig TextMate grammars",
+      "bundle": "zig",
+      "files": ["*.zig", "*.zon"],
+      "url": "https://open-vsx.org/api/ziglang/vscode-zig/0.7.1/file/ziglang.vscode-zig-0.7.1.vsix",
+      "sha256": "8812de711a4a06484a7fd9ae73d1ed08f1b12657e25ba8963773aa36904d0493"
+    }
   }
 }

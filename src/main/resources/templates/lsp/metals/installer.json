@@ -98,5 +98,14 @@
         }
       }
     }
+  },
+  "start": {
+    "textMateBundle": {
+      "name": "Install Scala TextMate grammars",
+      "bundle": "scala",
+      "files": ["*.scala", "*.sbt", "*.sc"],
+      "url": "https://open-vsx.org/api/scala-lang/scala/0.5.10/file/scala-lang.scala-0.5.10.vsix",
+      "sha256": "bf0dc6960a82658790612da1611c0d1241078d6e95a6134fb59bf1ab171e07a9"
+    }
   }
 }

@@ -32,7 +32,7 @@ If the GitHub API gives no release, it looks for the latest one without the API,
 gives none either.
 
 To use a `tinymist` of your own, as one which a package manager installed, set the command to its path followed by
-`lsp`, and empty the `Installer` tab before you click `OK`.
+`lsp`, and remove the `check` and the `run` in the `Installer` tab before you click `OK`.
 
 ## Configure the language server
 
@@ -56,5 +56,15 @@ own command a file URI, where the command expects a path
 
 ## Highlighting
 
-IntelliJ has no TextMate grammar for Typst, so a Typst file opens as plain text, and its colors come from the semantic
-tokens of Tinymist: the keywords, strings and numbers have one, and most of the markup, such as a heading, has none.
+IntelliJ has no TextMate grammar for Typst, and LSP4IJ installs one automatically: at the first start of Tinymist, the
+[installer](../Installer.md#task-textmatebundle) downloads the grammars of
+[the Tinymist extension of VS Code](https://open-vsx.org/extension/myriad-dreamin/tinymist) into
+`$USER_HOME$/.lsp4ij/textmate/typst`. The open files get their colors without a restart of the IDE.
+
+It installs no grammars in these cases:
+
+* Your IDE has colors for Typst already, as of a plugin or of your own bundle in
+  `Settings | Editor | TextMate Bundles`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
+* You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).
