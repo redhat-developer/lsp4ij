@@ -56,8 +56,9 @@ public record LanguageServerInfo(@NotNull String name,
                                  @Nullable List<ProcessRow> processes,
                                  @NotNull List<Row> rows) {
 
-    // The connection provider at the end of a message, as ": SocketStreamConnectionProvider [..., commandLine=...]"
-    private static final Pattern STARTED_COMMAND = Pattern.compile(":? [\\w$]+ \\[[^\\[]*commandLine=.*");
+    // The connection provider at the end of a message, as ": SocketStreamConnectionProvider [..., commandLine=...]", or
+    // ": ProcessStreamConnectionProvider [commands=[...], ...]" for the language server of a plugin
+    private static final Pattern STARTED_COMMAND = Pattern.compile(":? [\\w$]+ \\[[^\\[]*(commandLine|commands)=.*");
 
     private static final String SEPARATOR = " · ";
     private static final String STDIO = "stdio";

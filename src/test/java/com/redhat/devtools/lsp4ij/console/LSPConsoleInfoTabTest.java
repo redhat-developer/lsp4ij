@@ -242,6 +242,12 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
                 + "OSProcessStreamConnectionProvider [commandLine=server --token secret]"));
         assertEquals("Unable to start language server.",
                 awaitInfo(node, i -> i.error() != null && i.error().startsWith("Unable")).error());
+
+        // The language server of a plugin
+        fail(languageServer, new CannotStartProcessException("Cannot run it: "
+                + "ProcessStreamConnectionProvider [commands=[server, --token, secret], workingDir=/work]"));
+        assertEquals("Cannot run it.",
+                awaitInfo(node, i -> i.error() != null && i.error().startsWith("Cannot run")).error());
     }
 
     public void testTooManyFailedStartsSayWhy() throws Exception {

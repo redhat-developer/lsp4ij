@@ -44,7 +44,7 @@ as `/usr/local/lib/node_modules/typescript/lib`. The template sets it to
 ### Troubleshooting Installation
 
 If the installation fails, you can customize the installation settings in the **Installer** tab of its settings page,
-then click **Reinstall** in the context menu of the server, there or in the LSP console.
+click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
 
 See [Installer descriptor](../Installer.md) for more information.
 

@@ -17,8 +17,9 @@ You can use [Cpp Language Server](https://github.com/CppCXY/cpp_ls) (`cpp_ls`) t
    field with a default command (`cpp_ls`, or `cpp_ls.exe` on Windows), the file type mappings, the `cppls` settings
    and the installer.
 
-2. **Install the language server** with `Install if Needed` in its context menu, in the LSP console or on the settings
-   page:
+2. **The installer gets the language server** when it first starts, after you click **OK** in the last step. Once the
+   server is in the list, `Install if Needed` in its context menu, in the LSP console or on the settings page, runs the
+   installer as well:
 
    * It first tests whether `cpp_ls` has already been installed in `$USER_HOME$/.lsp4ij/lsp/cpp_ls`. If it
      has, and the server still has the command of the template, it sets the command to that executable.

@@ -60,8 +60,8 @@ the build that ELP's VS Code extension ships: OTP 27 at the time of writing, whi
 
 To take the build for another Erlang/OTP version, change `otp-*` in the `asset` of the `Installer` tab, for instance to
 `otp-28*` for `elp-macos-aarch64-apple-darwin-otp-28*.tar.gz`: before you click **OK** in the New Language Server
-dialog, or later in the `Installer` tab of its settings page, and then click **Reinstall** in the context menu of the
-language server.
+dialog, or later in the `Installer` tab of its settings page: there, click **Apply**, and then **Reinstall** in the
+context menu of the language server.
 
 ### Install ELP yourself
 
