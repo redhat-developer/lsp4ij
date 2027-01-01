@@ -55,10 +55,19 @@ The `Configuration` tab holds the settings that ZLS asks for, in its `zls` secti
 
 ## Highlighting
 
-IntelliJ has no TextMate grammar for Zig, so a Zig file opens as plain text, and its colors come from the semantic
-tokens of ZLS. For TextMate highlighting too, add the grammar of
-[vscode-zig](https://codeberg.org/ziglang/vscode-zig), `syntaxes/zig.tmLanguage.json`, in
-`Settings | Editor | TextMate Bundles`. Zig and vscode-zig moved from GitHub to Codeberg; ZLS stays on GitHub.
+IntelliJ has no TextMate grammar for Zig, and LSP4IJ installs one automatically: at the first start of ZLS, the
+[installer](../Installer.md#task-textmatebundle) downloads the grammars of
+[the Zig extension of VS Code](https://open-vsx.org/extension/ziglang/vscode-zig) into
+`$USER_HOME$/.lsp4ij/textmate/zig`. The open files get their colors without a restart of the IDE.
+
+It installs no grammars in these cases:
+
+* Your IDE has colors for Zig already, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
+* You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).
+
+The semantic tokens of ZLS color the names on top of them.
 
 ## Debugging
 

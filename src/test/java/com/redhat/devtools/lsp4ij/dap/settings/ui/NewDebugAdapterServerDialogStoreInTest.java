@@ -20,6 +20,9 @@ import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -35,6 +38,7 @@ import com.redhat.devtools.lsp4ij.project.DebugAdapterFolderReader;
 import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdapters;
 import com.redhat.devtools.lsp4ij.project.ProjectDebugAdaptersTestCase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.SystemProgram;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedDebugAdapterServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
@@ -314,5 +318,35 @@ public class NewDebugAdapterServerDialogStoreInTest extends ProjectDebugAdapters
         var dialog = new NewDebugAdapterServerDialog(getProject());
         dialog.loadFromTemplate(template);
         return dialog;
+    }
+
+    public void testOkWithThisProjectAsksWhetherToShareTheNameOfTheProgram() {
+        var program = SystemProgram.get();
+        var template = new DAPTemplate();
+        template.setName("System server");
+        template.setProgramArgs(Map.of(ServerTemplate.DEFAULT_KEY, program.path() + " --stdio"));
+        var dialog = new NewDebugAdapterServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+        dialog.getStoreChoice().getProjectButton().doClick();
+        var environment = UIUtil.findComponentOfType((JComponent) top(dialog), EnvironmentVariablesComponent.class);
+        assertNotNull(environment);
+        environment.setEnvData(program.environment());
+        try {
+            TestDialogManager.setTestDialog(message -> Messages.CANCEL);
+            dialog.doOKAction();
+            assertNull("nothing is stored", dialog.getCreatedServer());
+            assertFalse("the dialog stays open", dialog.isOK());
+            assertFalse(Files.exists(folder(getProject(), "System server")));
+
+            TestDialogManager.setTestDialog(message -> Messages.YES);
+            dialog.doOKAction();
+        } finally {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        }
+
+        var created = (ProjectUserDefinedDebugAdapterServerDefinition) dialog.getCreatedServer();
+        assertNotNull(created);
+        projectAdapters.add(created);
+        assertEquals(program.name() + " --stdio", created.getModel().command());
     }
 }

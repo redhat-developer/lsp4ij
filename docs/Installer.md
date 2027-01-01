@@ -69,7 +69,8 @@ LSP4IJ provides built-in tasks:
 * [replaceTemplateCommand](#task-replacetemplatecommand) to set the launch command while the server still has the
   command of its template,
 * [setInput](#task-setinput) to set an input of the launch command, which it takes as `${input:id}`, instead of the
-  whole command.
+  whole command,
+* [textMateBundle](#task-textmatebundle) to install the TextMate grammars for the colors of the files.
 
 LSP4IJ runs installers since 0.14.0, with almost all of their tasks and keys. `fileExists` works since 0.30.0,
 `initialize`, `replaceTemplateCommand` and a few keys since 0.30.2, and `setInput` since 0.30.3: see
@@ -201,13 +202,13 @@ The installer also runs on request:
 * `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console, or in the toolbar and context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`,
   runs the `check`, and the `run` if the check fails.
 * `Reinstall`, in the same menus, runs the `run` without the `check`, as to get the latest version. On the settings page, both actions are available once pending edits to the selected server are applied.
-* The links of the `Installer` tab of the LSP console run the JSON of the tab: `Check Installation` the `check`,
+* The links of the `Installer` tab of a debug session, or of a debug adapter in the settings, run the JSON of the tab: `Check Installation` the `check`,
   `Run Installation` the `run`, and `Check / Run Installation` the `check` and then the `run`, also when the check
   passes. A notification says how it ended: `Check Installation` installs nothing, and says that the server is installed
   or that its check failed. A link whose task the installer doesn't have runs nothing, and says that there is nothing to
   check or to install. A JSON which is empty, isn't valid or isn't an object runs nothing either, and the console of the
-  tab and a notification say what is wrong with it. The `Installer` tab of the New Language Server dialog and of the
-  settings page has no links.
+  tab and a notification say what is wrong with it. The `Installer` tab of a language server has
+  no links since LSP4IJ 0.31.3: the LSP console had them before.
 
 An installer without a `check` counts as installed, at the start of the language server and with `Install if Needed`,
 so only `Reinstall`, `Run Installation` and `Check / Run Installation` run its `run`.
@@ -221,7 +222,7 @@ Since LSP4IJ 0.31.2, LSP4IJ keeps the release that a [GitHub](#github-asset-down
 a newer one is available: at most once a day, when the language server or a debug session starts, it looks up the latest
 release again in the background, without downloading it. A newer release shows as `Update available: 0.17.1` on the
 language server in the Language Servers view of the LSP console, with the installed release in its tooltip, and as
-`Update available: 0.17.1 (installed: 0.17.0)` in the `Installer` tab of the LSP console and of a debug session, with a
+`Update available: 0.17.1 (installed: 0.17.0)` in the `Installer` tab of a debug session, with a
 `Reinstall` link, which runs the `run` of the tab, as `Run Installation` does; `Reinstall` in the menus installs it too.
 A download of a fixed `url`, as a version or a snapshot, and one which fell back to its `url` keep no release, and show
 no update. The check uses the GitHub API as the installation does, with the [token](#github-token) when one is set, one
@@ -238,7 +239,7 @@ first start in the next IDE session, as above, or with `Install if Needed`: the 
 don't run a failed installer again for each file. Since LSP4IJ 0.30.3 too, a `run` which fails at a
 [showMessage](#task-showmessage) without `actions`, which says what is missing, as a tool that the debug adapter needs,
 doesn't start the debug session: the debug adapter isn't installed, and the next debug session
-checks the installation again. The `Installer` tab of the debug session has the links of the LSP console,
+checks the installation again. The `Installer` tab of the debug session has the links above,
 and, since LSP4IJ 0.30.2, its console shows the `check` from the start of the session, and the `run` if the check
 failed, until a link runs the installer again. Since LSP4IJ 0.30.2, the installer of a debug adapter runs for the project of the run
 configuration, so an `exec` task without `workingDir` runs in the directory of the project, and gets the tools that the
@@ -337,7 +338,7 @@ your own environment.*:
     and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
     Until then, the files that it serves don't ask again;
   * a debug session doesn't start. The next debug run asks again.
-* *Edit Server* opens the settings with the server selected, as to see the whole installer, or to set the command of a
+* *Edit Settings...* opens the settings with the server selected, as to see the whole installer, or to set the command of a
   server which is installed already, and leaves the question open (since LSP4IJ 0.31.3). The *Cannot start server*
   notification has it too.
 
@@ -378,7 +379,7 @@ LSP4IJ asks once per server: the files which open while the question waits don't
 language server meanwhile asks it again, as when its notification went to the *Notifications* tool window without a
 balloon. It doesn't ask for the
 `check`, nor for the installations that you ask for: *Install if Needed* and *Reinstall* in the LSP console, and the
-links of the `Installer` tab. Without `scope`, or with `"scope": "lsp4ij"`, the installer installs without asking, as
+links of the `Installer` tab of a debug session. Without `scope`, or with `"scope": "lsp4ij"`, the installer installs without asking, as
 before; LSP4IJ treats a `scope` which it doesn't know, or which isn't a string, as `"global"`.
 
 A language server or debug adapter keeps the installer of the template it was created from: one created before LSP4IJ
@@ -1200,7 +1201,7 @@ Used to set the server launch command:
 check still passes, see [Compatibility with earlier versions of LSP4IJ](#compatibility-with-earlier-versions-of-lsp4ij).
 
 Sets the server launch command, as [configureServer](#task-configureserver) does, but only while the server has the
-command of its template. In the `onSuccess` of a check, which also runs from *Check installation* in the settings, it
+command of its template. In the `onSuccess` of a check, which also runs with *Install if Needed*, it
 gives a server created from the template the command of the file that the check found, and leaves a command that the
 user or a download gave the server as it is:
 
@@ -1260,6 +1261,49 @@ for a template whose command takes the input, which the installer fills in:
 * The settings of the language server show the value, which the user can still change. An input which only the
   installer sets is `"filledBy": "installer"` in the template, so that the settings don't ask the user for it.
 
+## Task textMateBundle
+
+**Since LSP4IJ 0.31.3.** An earlier version ignores the task.
+
+A file of a language which the IDE doesn't know has no syntax colors without a TextMate bundle, unless its language
+server has semantic tokens. This task installs the grammars of a VS Code extension:
+
+```json5
+{
+  "start": {
+    "checkRuntime": {
+      // ...
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Expert TextMate grammars",
+          "bundle": "elixir",
+          "files": ["*.ex", "*.exs"],
+          "url": "https://open-vsx.org/api/ExpertLSP/expert/0.8.0/file/ExpertLSP.expert-0.8.0.vsix",
+          "sha256": "7e4d46677851a52ae5cbe632082a526826c3e9a6017095fc6ddfef872022cd31"
+        }
+      }
+    }
+  }
+}
+```
+
+* `bundle` is the name of their folder, `~/.lsp4ij/textmate/<bundle>`.
+* `url` is the archive of the extension. Its path ends with `.vsix` or `.zip`, and its `package.json` has the `grammars`. LSP4IJ runs
+  nothing of the extension, and doesn't unpack its `node_modules`. It leaves out the `configuration` of a language, as
+  its comments and brackets, and the `snippets` which IntelliJ can't read.
+* `sha256` is the checksum of the archive. With another `sha256`, as of a newer version, LSP4IJ installs that one. It
+  keeps the previous one, which another IDE with another version of LSP4IJ can use.
+* `files` are the files which the grammars color. LSP4IJ installs nothing if the IDE has colors for one of them, as of a
+  plugin or of a TextMate bundle of the user, unless it replaces an earlier version of its own. A bundle which the user adds later in
+  `Settings | Editor | TextMate Bundles` replaces the one of LSP4IJ.
+
+The task runs in the background and always succeeds, as the server works without colors. If it fails, a notification
+says why, and the next start of the IDE tries again. Use it in the `start`, after the `checkRuntime`, so that it also
+runs for a server which was installed otherwise. It does nothing when the TextMate plugin of the IDE is disabled.
+
+The colors stay when the server is removed. To remove them too, delete the folder after the server, and restart the IDE:
+while the server is there, its next start installs them again.
+
 ## Compatibility with earlier versions of LSP4IJ
 
 LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of this page. An earlier version ignores
@@ -1286,6 +1330,7 @@ LSP4IJ runs installers since 0.14.0, which has almost all the tasks and keys of 
 | 0.31.3 | [`sha256`](#checksum) of a `download` | ignores it: it installs the file unchecked |
 | 0.31.3 | [`nodejs`](#nodejs-download) of a `download` | ignores it: it downloads the `url`, and fails without one |
 | 0.31.3 | the [`version`](#supported-versions-of-the-runtime) of a `checkRuntime` | ignores it: it has no list of the runtimes |
+| 0.31.3 | the [`textMateBundle`](#task-textmatebundle) task | ignores it: the files have no colors |
 
 ### What an earlier version does with what it doesn't know
 

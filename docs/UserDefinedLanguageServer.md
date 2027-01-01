@@ -257,11 +257,10 @@ Here are configuration sample with the [typescript-language-server](https://gith
 A property set to `null` in `Configuration` or `Initialization Options` reaches the language server as `null`, so that
 it can reset that setting to its default.
 
-Once the language server is created, its settings page and the LSP console also have a `Configuration` for this
-project, which is merged over the `Configuration` of all projects, see
-[Configuration of a project](./UserGuide.md#configuration-of-a-project). It also gets the
-[settings of `.vscode/settings.json`](./UserGuide.md#settings-of-vscodesettingsjson) of a trusted project, which win
-over the `Configuration` of all projects. A user-defined language server has an id of
+Once the language server is created, its settings page also has a `Configuration` for this project, which is merged over
+the `Configuration` of all projects, see [Configuration of a project](./UserGuide.md#configuration-of-a-project). It also
+gets the [settings of `.vscode/settings.json`](./UserGuide.md#settings-of-vscodesettingsjson) of a trusted project, which
+win over the `Configuration` of all projects. A user-defined language server has an id of
 its own in each IDE, so the shared settings of the project store too the id of its template and its name, which find
 the language server of another member of the team, or the one which you create again once you removed it, if exactly
 one matches: see [Configuration of a project](./UserGuide.md#configuration-of-a-project).
@@ -272,8 +271,7 @@ LSP4IJ must be able to read the JSON fields: `Configuration`, `Initialization Op
 single-quoted strings are accepted, but a missing brace or a trailing comma is not. `Configuration`,
 `Initialization Options` and `Experimental` must stay readable once their macros, such as `$PROJECT_DIR$`, are
 expanded, which a Windows path in a string may not. A language server with a field that can't be read is not saved:
-the `New Language Server` dialog lists the errors and disables `OK`, and the settings page and the `Apply` action of
-the LSP console show the error.
+the `New Language Server` dialog lists the errors and disables `OK`, and the settings page shows the error.
 
 ### Debug tab
 
@@ -293,10 +291,9 @@ with task to execute like:
 ![Installer tab](images/user-defined-ls/InstallUserDefinedLanguageServer.png)
 
 A language server created with this JSON runs it at its first start, see
-[When the installer runs](./Installer.md#when-the-installer-runs). In the LSP console, the tab
-also has the links `Check Installation`, `Run Installation` and `Check / Run Installation`, which run the JSON of the
-tab and show its output next to it; a link whose task the JSON doesn't have says that there is nothing to check or to
-install. See [here](./Installer.md)
+[When the installer runs](./Installer.md#when-the-installer-runs). `Install if Needed` and `Reinstall`, in the context
+menu of the language server on the settings page and in the LSP console, run it once it is applied, and its output shows
+in the `LSP Trace` tab of the LSP console. See [here](./Installer.md)
 to understand how to write this JSON installer descriptor.
 
 ### Workspace Folders tab
@@ -518,6 +515,9 @@ In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or w
 
 The environment variables and the values of the inputs go along on this machine, as the folder doesn't have them.
 
+A command which starts with a path of this machine may not work for the others: see [The path of the
+program](#the-path-of-the-program).
+
 `Delete Server` of a language server of the project, in the settings or in the LSP console, deletes its folder, which
 the local history keeps, for everybody who uses the project once the change is committed.
 
@@ -548,6 +548,12 @@ server starts for the open files which it serves, a removed one stops, and a cha
 as when you apply them in its settings. It starts again in the same cases, as for a new command, and gets a new
 configuration through `workspace/didChangeConfiguration`.
 
+The editor completes the keys of a `template.json` in `.lsp4ij/lsp`, shows what each is, and marks a wrong value, as an
+unknown `mode` of a `socket`, with the [JSON Schema](../src/main/resources/jsonSchema/languageServerTemplate.schema.json)
+of its [fields](./UserDefinedLanguageServerTemplate.md#fields). A key which LSP4IJ doesn't know has a weak warning,
+such as `Unknown key 'programArg': this version of LSP4IJ ignores it`: it is misspelt, or for a later version. Since
+LSP4IJ 0.31.3.
+
 ### Template updates of the language servers of the project
 
 A language server of the project created from a template is offered the [updates of its
@@ -576,6 +582,20 @@ notification says that the update was only partly written: check the folder, or 
 A mapping which this IDE can't resolve, as one of a language which a teammate's plugin has, stays in the folder for the
 teammates who have it, and an update doesn't change it here: a change of the template to the mappings compares and
 merges the ones which this IDE resolves.
+
+### The path of the program
+
+A command which starts with a path of this machine, such as `/opt/homebrew/bin/lua-language-server`, doesn't work for a
+teammate who has the program in another folder. When `Copy to Project`, `Move to Project` or the `New Language Server`
+dialog stores such a command in the project, and the `PATH` finds the same program by its name, LSP4IJ asks which one
+the project shares (since LSP4IJ 0.31.3):
+
+![Share the name of the program](./images/user-defined-ls/ShareNameOfProgram.png)
+
+ * `Use lua-language-server` stores the name. It works on each machine whose `PATH` has the program.
+ * `Keep Path` stores the path.
+
+A path in your home or in the project has `$USER_HOME$` or `$PROJECT_DIR$` instead, without a question.
 
 ## Using template
 Template can be used to quickly create user defined language server pre-filled 
@@ -621,6 +641,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [ESLint Language Server](./user-defined-ls/vscode-eslint-language-server.md) 
 * [Erlang Language Platform (ELP)](./user-defined-ls/erlang-elp.md)
 * [Erlang Language Server (erlang_ls, discontinued October 2024)](./user-defined-ls/erlang-ls.md)
+* [Expert](./user-defined-ls/expert.md), for Elixir
 * [Go Language Server](./user-defined-ls/gopls.md)
 * [Godot Language Server](./user-defined-ls/godot.md)
 * [Harper Language Server](./user-defined-ls/harper-ls.md)
@@ -631,6 +652,7 @@ search matched too, and shows the files which it matched first. Enter chooses th
 * [Luau Language Server](./user-defined-ls/luau-lsp.md)
 * [Perl Language Server](./user-defined-ls/perl-lsp.md)
 * [PHP Language Server (php-lsp)](./user-defined-ls/php-lsp.md)
+* [R Language Server](./user-defined-ls/r-languageserver.md)
 * [Ruby LSP](./user-defined-ls/ruby-lsp.md)
 * [Rust Intelligence](./user-defined-ls/rust-intelligence.md)
 * [Rust Language Server](./user-defined-ls/rust-analyzer.md) 

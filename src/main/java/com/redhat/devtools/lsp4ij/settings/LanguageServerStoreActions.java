@@ -20,6 +20,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.FolderWriteFailure;
+import com.redhat.devtools.lsp4ij.project.PortableCommand;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerModel;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServerStore;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
@@ -314,15 +315,22 @@ public final class LanguageServerStoreActions {
 
     /**
      * Creates the language server of the project which copies the given language server of the IDE, with the values
-     * of its inputs and its environment on this machine, or tells the user why it couldn't be created.
+     * of its inputs and its environment on this machine, once the user chose how its command names its program, if it
+     * has a path of this machine, or tells the user why it couldn't be created.
      */
     private static @Nullable ProjectUserDefinedLanguageServerDefinition createInProject(
             @NotNull Project project,
             @NotNull UserDefinedLanguageServerDefinition ideServer) {
         String serverId = ideServer.getId();
-        var result = ProjectLanguageServers.getInstance(project).create(modelOf(project, ideServer),
-                UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId),
-                ProjectLanguageServerStore.environmentOf(ideServer));
+        var environment = ProjectLanguageServerStore.environmentOf(ideServer);
+        var model = modelOf(project, ideServer);
+        var builder = model.toBuilder();
+        String command = model.transport().startsLanguageServer() ? model.command() : null;
+        if (!PortableCommand.ask(project, ideServer.getDisplayName(), command, environment, builder::command)) {
+            return null;
+        }
+        var result = ProjectLanguageServers.getInstance(project).create(builder.build(),
+                UserDefinedLanguageServerStore.ide().localValues().getInputValues(serverId), environment);
         if (result.failure() != null) {
             showFailure(project, LanguageServerBundle.message("language.server.action.copy.to.project.failed",
                     ideServer.getDisplayName(), result.failure().reason(StoredInRow.folderText(project,

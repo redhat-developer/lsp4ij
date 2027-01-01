@@ -17,6 +17,75 @@
         }
       }
     },
+    "diagnostics": {
+      "type": "object",
+      "title": "Diagnostics settings",
+      "properties": {
+        "ignoredCodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "default": [],
+          "title": "Ignored codes",
+          "description": "The codes of the diagnostics which are not reported, such as 6133 for a variable which is never read."
+        },
+        "eagerClear": {
+          "type": "boolean",
+          "default": false,
+          "title": "Clear eagerly",
+          "description": "Clear the diagnostics of a file as soon as it changes, before the new ones arrive."
+        }
+      }
+    },
+    "implicitProjectConfiguration": {
+      "type": "object",
+      "title": "Settings of the files that are not part of a project",
+      "properties": {
+        "checkJs": {
+          "type": "boolean",
+          "default": false,
+          "title": "Check JavaScript",
+          "description": "Enable semantic checking of JavaScript files. An existing jsconfig.json or tsconfig.json overrides this setting."
+        },
+        "experimentalDecorators": {
+          "type": "boolean",
+          "default": false,
+          "title": "Experimental decorators",
+          "description": "Enable experimentalDecorators in the files that are not part of a project. An existing jsconfig.json or tsconfig.json overrides this setting."
+        },
+        "module": {
+          "type": "string",
+          "default": "ESNext",
+          "title": "Module system",
+          "description": "The module system of the program. See https://www.typescriptlang.org/tsconfig#module."
+        },
+        "strict": {
+          "type": "boolean",
+          "default": true,
+          "title": "Strict",
+          "description": "Enable all strict type checks in the files that are not part of a project. It includes strictFunctionTypes and strictNullChecks: to disable one of them, disable this one too. An existing jsconfig.json or tsconfig.json overrides this setting."
+        },
+        "strictFunctionTypes": {
+          "type": "boolean",
+          "default": true,
+          "title": "Strict function types",
+          "description": "Enable strict function types in the files that are not part of a project. An existing jsconfig.json or tsconfig.json overrides this setting."
+        },
+        "strictNullChecks": {
+          "type": "boolean",
+          "default": true,
+          "title": "Strict null checks",
+          "description": "Enable strict null checks in the files that are not part of a project. An existing jsconfig.json or tsconfig.json overrides this setting."
+        },
+        "target": {
+          "type": "string",
+          "default": "ES2024",
+          "title": "Target",
+          "description": "The JavaScript language version of the program, with its library declarations. See https://www.typescriptlang.org/tsconfig#target."
+        }
+      }
+    },
     "javascript": {
       "$ref": "#/definitions/languageServerConfiguration"
     },
@@ -180,7 +249,7 @@
             }
           }
         },
-        "implementationCodeLens": {
+        "implementationsCodeLens": {
           "type": "object",
           "title": "TypeScript implementation code lens settings",
           "properties": {
@@ -285,7 +354,7 @@
               },
               "title": "Auto-import file exclude patterns",
               "description": "Glob patterns of files to exclude from auto imports. Relative paths are resolved relative to the workspace root.",
-              "default": "shortest"
+              "default": []
             },
             "disableSuggestions": {
               "type": "boolean",
@@ -458,7 +527,6 @@
               "default": false
             },
             "organizeImportsIgnoreCase": {
-              "type": "object",
               "oneOf": [
                 {
                   "type": "boolean"
@@ -503,7 +571,6 @@
               "default": true
             },
             "organizeImportsCaseFirst": {
-              "type": "object",
               "oneOf": [
                 {
                   "type": "boolean"

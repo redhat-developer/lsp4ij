@@ -1,0 +1,96 @@
+{
+  "id": "expert",
+  "name": "Expert",
+  "minLsp4ijVersion": "0.31.1",
+  "executeOnStartServer": false,
+  "check": {
+    "exec": {
+      "name": "Trying current command",
+      "command": "${server.command}",
+      "timeout": 2000,
+      "onSuccess": {
+        "initialize": {
+          "name": "Check that Expert starts"
+        }
+      }
+    }
+  },
+  "run": {
+    "download": {
+      "name": "Download Expert",
+      "github": {
+        "owner": "expert-lsp",
+        "repository": "expert",
+        "prerelease": false,
+        "asset": {
+          "windows": {
+            "x86_64": "expert_windows_amd64.exe",
+            "arm64": "expert_windows_amd64.exe"
+          },
+          "unix": {
+            "x86_64": "expert_linux_amd64",
+            "arm64": "expert_linux_arm64"
+          },
+          "mac": {
+            "x86_64": "expert_darwin_amd64",
+            "arm64": "expert_darwin_arm64"
+          }
+        }
+      },
+      "url": {
+        "windows": {
+          "x86_64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_windows_amd64.exe",
+          "arm64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_windows_amd64.exe"
+        },
+        "unix": {
+          "x86_64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_linux_amd64",
+          "arm64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_linux_arm64"
+        },
+        "mac": {
+          "x86_64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_darwin_amd64",
+          "arm64": "https://github.com/expert-lsp/expert/releases/download/v0.2.7/expert_darwin_arm64"
+        }
+      },
+      "output": {
+        "dir": "${serverDist}",
+        "file": {
+          "name": {
+            "windows": "expert.exe",
+            "default": "expert"
+          },
+          "executable": true
+        }
+      },
+      "onSuccess": {
+        "configureServer": {
+          "name": "Configure Expert command",
+          "command": "\"${output.dir}/${output.file.name}\" --stdio",
+          "update": true
+        }
+      }
+    }
+  },
+  "start": {
+    "checkRuntime": {
+      "name": "Check that Elixir runs where Expert starts",
+      "runtime": "Elixir",
+      "url": "https://elixir-lang.org/install.html",
+      "version": ">=1.15.3",
+      "program": "elixir",
+      "command": "\"${runtime.program}\" --short-version",
+      "versionManagers": {
+        "mise": "elixir",
+        "asdf": "elixir"
+      },
+      "onSuccess": {
+        "textMateBundle": {
+          "name": "Install Expert TextMate grammars",
+          "bundle": "elixir",
+          "files": ["*.ex", "*.exs", "*.eex", "*.leex", "*.heex"],
+          "url": "https://open-vsx.org/api/ExpertLSP/expert/0.8.0/file/ExpertLSP.expert-0.8.0.vsix",
+          "sha256": "7e4d46677851a52ae5cbe632082a526826c3e9a6017095fc6ddfef872022cd31"
+        }
+      }
+    }
+  }
+}

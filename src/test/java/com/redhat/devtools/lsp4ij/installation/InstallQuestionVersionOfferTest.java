@@ -371,7 +371,7 @@ public class InstallQuestionVersionOfferTest extends HeavyPlatformTestCase {
             PlatformTestUtil.waitWithEventsDispatching("The notification asks", () -> notifications.stream()
                     .anyMatch(notification -> notification.getTitle().equals(title)), TIMEOUT);
             var question = notifications.stream().filter(n -> n.getTitle().equals(title)).findFirst().orElseThrow();
-            assertEquals(List.of("Set Ruby 4.0.9 for This Project", "Install", "Not now", "Edit Server"),
+            assertEquals(List.of("Set Ruby 4.0.9 for This Project", "Install", "Not now", "Edit Settings..."),
                     question.getActions().stream().map(AnAction::getTemplateText).toList());
 
             Notification.fire(question, question.getActions().get(0), null);

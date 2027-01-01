@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.project;
 
+import com.intellij.execution.configuration.EnvironmentVariablesData;
 import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationType;
@@ -27,6 +28,7 @@ import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.ReadonlyStatusHandler;
 import com.intellij.openapi.vfs.VfsUtil;
@@ -57,6 +59,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -124,10 +127,11 @@ public final class ProjectServerTestSupport {
     public static @NotNull Distrusted distrustAndLoad(@NotNull Project project) {
         var distrusted = distrust(project);
         var loader = ProjectServersLoader.getInstance(project);
-        loader.loadAsOpened();
+        var load = loader.loadAsOpened();
         var loaded = loader.whenLoaded();
         PlatformTestUtil.waitWithEventsDispatching("the load of .lsp4ij of " + project.getName() + " must end",
-                loaded::isDone, 30);
+                // Also its look at the trust after that, which would load the servers once a test trusts the project
+                () -> loaded.isDone() && load.isDone(), 30);
         if (loaded.join() != LoadState.NOT_TRUSTED) {
             distrusted.close();
             throw new AssertionError("the load must find " + project.getName() + " untrusted: " + loaded.join());
@@ -589,5 +593,24 @@ public final class ProjectServerTestSupport {
             logger.setLevel(level);
         });
         return records;
+    }
+
+    /**
+     * A program which each machine of the system has outside of the user's home and of the project, and the environment
+     * whose {@code PATH} finds it with its name.
+     *
+     * @param path        its path.
+     * @param name        its name, as a command of any system has it.
+     * @param environment an environment which has only the {@code PATH} of its directory.
+     */
+    public record SystemProgram(@NotNull String path, @NotNull String name,
+                                @NotNull EnvironmentVariablesData environment) {
+
+        public static @NotNull SystemProgram get() {
+            String directory = SystemInfo.isWindows ? System.getenv("SystemRoot") + "\\System32" : "/bin";
+            return new SystemProgram(directory + (SystemInfo.isWindows ? "\\cmd.exe" : "/sh"),
+                    SystemInfo.isWindows ? "cmd" : "sh",
+                    EnvironmentVariablesData.create(Map.of("PATH", directory), false));
+        }
     }
 }

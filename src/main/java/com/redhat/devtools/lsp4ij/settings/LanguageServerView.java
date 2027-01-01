@@ -127,8 +127,6 @@ public class LanguageServerView implements Disposable {
     private @Nullable UserDefinedTransport syncedTransport;
     private @NotNull Map<String, String> syncedInputValues = Collections.emptyMap();
     private @Nullable Runnable beforeApplyServerDefinitionCommit;
-    // true while apply() saves the page, on the event dispatch thread
-    private boolean applying;
     // The revision of the folder of a language server which a project shares (#2588) which the form shows, which its
     // Apply writes against, so that it doesn't write over a change of the folder which it doesn't show: the one which
     // the model was made from when the page was loaded, then the one which the page wrote, or the one which an Apply
@@ -953,26 +951,8 @@ public class LanguageServerView implements Disposable {
      *                                case nothing is saved.
      */
     public void apply() throws ConfigurationException {
-        applying = true;
-        try {
-            applyFields();
-        } finally {
-            applying = false;
-        }
+        applyFields();
         runtimeLinks.refreshIfChanged();
-    }
-
-    /**
-     * Returns whether {@link #apply()} is saving this page, whose events a page which listens to the settings, as the
-     * detail of the LSP Consoles, doesn't reload it for: the page has what it saves, and after a write of the folder of
-     * a language server which the project shares (#2588) which failed, the events of the settings which go back to
-     * those of the folder would lose the edits, which the page keeps for another Apply.
-     *
-     * @return true while the page is saved.
-     */
-    @ApiStatus.Internal
-    public boolean isApplying() {
-        return applying;
     }
 
     private void applyFields() throws ConfigurationException {
@@ -1964,16 +1944,6 @@ public class LanguageServerView implements Disposable {
     public List<ServerMappingSettings> getMappings() {
         return mappingPanel.getAllMappings();
     }
-
-    /**
-     * Returns true if the command is editing and false otherwise.
-     *
-     * @return true if the command is editing and false otherwise.
-     */
-    public boolean isEditingCommand() {
-        return languageServerPanel.getCommandLineWidget() != null && languageServerPanel.getCommandLineWidget().hasFocus();
-    }
-
 
     public interface LanguageServerNameProvider {
         String getDisplayName();

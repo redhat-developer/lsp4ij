@@ -3,6 +3,14 @@
     <extensions defaultExtensionNs="com.intellij">
         <projectService
                 serviceImplementation="com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPServerConfigurationJsonSchemaManager"/>
+        <localInspection language="JSON"
+                         shortName="UnknownTemplateKey"
+                         groupName="Language Servers"
+                         bundle="messages.LanguageServerBundle"
+                         key="inspection.template.unknown.key.name"
+                         enabledByDefault="true"
+                         level="WEAK WARNING"
+                         implementationClass="com.redhat.devtools.lsp4ij.settings.jsonSchema.UnknownTemplateKeyInspection"/>
     </extensions>
     <extensions defaultExtensionNs="JavaScript.JsonSchema">
         <ProviderFactory

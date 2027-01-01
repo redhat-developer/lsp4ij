@@ -14,6 +14,7 @@ package com.redhat.devtools.lsp4ij.internal;
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -55,6 +56,19 @@ public final class CancellationUtil {
      */
     public static boolean isServerCancelled(@NotNull ResponseErrorException responseErrorException) {
         return isResponseErrorCode(responseErrorException, ResponseErrorCode.ServerCancelled);
+    }
+
+    /**
+     * Returns true if the given error is the answer of a language server to a request which the client cancelled
+     * (RequestCancelled), and false otherwise. LSP4J sends the cancellation before it cancels the future of the
+     * request, so this answer can complete the future first.
+     *
+     * @param responseErrorException the error.
+     * @return true if the given error is the answer to a request which the client cancelled.
+     */
+    @ApiStatus.Internal
+    public static boolean isCancelledByClient(@NotNull ResponseErrorException responseErrorException) {
+        return isResponseErrorCode(responseErrorException, ResponseErrorCode.RequestCancelled);
     }
 
     public static boolean isContentModified(@NotNull ResponseErrorException responseErrorException) {

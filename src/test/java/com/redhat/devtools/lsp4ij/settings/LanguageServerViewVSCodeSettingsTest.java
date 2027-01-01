@@ -11,7 +11,7 @@
  * Contributors:
  *     Red Hat Inc. - initial API and implementation
  *******************************************************************************/
-package com.redhat.devtools.lsp4ij.console;
+package com.redhat.devtools.lsp4ij.settings;
 
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
@@ -25,22 +25,20 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
-import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.Use;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The detail of a language server in the LSP console keeps the edits which aren't applied yet when its settings of
+ * The settings page of a language server keeps the edits which aren't applied yet when its settings of
  * {@code .vscode/settings.json} change, or are turned off (#2920): its stored settings stay the same.
  */
-public class LSPConsoleVSCodeSettingsTest extends BasePlatformTestCase {
+public class LanguageServerViewVSCodeSettingsTest extends BasePlatformTestCase {
 
     private static final int TIMEOUT_SECONDS = 30;
     private static final String EDITED = "{\"server\": {\"edited\": true}}";
@@ -70,19 +68,15 @@ public class LSPConsoleVSCodeSettingsTest extends BasePlatformTestCase {
         }
     }
 
-    public void testAChangeOfTheFileOrOfItsUseKeepsTheEditsOfTheDetail() throws IOException {
+    public void testAChangeOfTheFileOrOfItsUseKeepsTheEditsOfThePage() throws IOException {
         var settings = VSCodeSettings.getInstance(getProject());
         write(1);
-        var panel = new LSPConsoleToolWindowPanel(getProject());
+        var view = new LanguageServerView(definition, null, false, getProject());
         try {
-            var explorer = panel.getExplorer();
-            PlatformTestUtil.waitWithEventsDispatching("the LSP console must show the language server",
-                    () -> explorer.findNodeForServer(definition) != null, TIMEOUT_SECONDS);
-            var detail = panel.getDetailView(Objects.requireNonNull(explorer.findNodeForServer(definition)));
-            assertNotNull(detail);
+            view.reset();
             PlatformTestUtil.waitWithEventsDispatching("the file must be read",
                     () -> settings.getUse(definition) == Use.USED, TIMEOUT_SECONDS);
-            detail.setConfigurationContent(EDITED);
+            view.setConfigurationContent(EDITED);
             var client = new SettingsClient(getProject());
             Disposer.register(getTestRootDisposable(), client);
             var wrapper = new LanguageServerWrapper(getProject(), definition);
@@ -93,18 +87,18 @@ public class LSPConsoleVSCodeSettingsTest extends BasePlatformTestCase {
 
             settings.setUsed(false);
             assertEquals("turned off", 1, client.changes.get());
-            assertEquals("turned off", EDITED, detail.getConfigurationContent());
+            assertEquals("turned off", EDITED, view.getConfigurationContent());
 
             settings.setUsed(true);
             assertEquals("turned on", 2, client.changes.get());
-            assertEquals("turned on", EDITED, detail.getConfigurationContent());
+            assertEquals("turned on", EDITED, view.getConfigurationContent());
             write(2);
             PlatformTestUtil.waitWithEventsDispatching("the language server must be told that the file changed",
                     () -> client.changes.get() == 3, TIMEOUT_SECONDS);
-            assertEquals("the file changed", EDITED, detail.getConfigurationContent());
-            assertTrue(detail.isModified());
+            assertEquals("the file changed", EDITED, view.getConfigurationContent());
+            assertTrue(view.isModified());
         } finally {
-            Disposer.dispose(panel);
+            Disposer.dispose(view);
         }
     }
 

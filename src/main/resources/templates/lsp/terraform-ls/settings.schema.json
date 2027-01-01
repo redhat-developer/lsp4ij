@@ -43,7 +43,7 @@
       "order": 4,
       "type": [
         "number",
-        null
+        "null"
       ],
       "description": "Language server TCP port to connect to. This is not compatible with `#terraform.languageServer.path#`. This is used when you want the extension to connect via TCP to an already running language server process."
     },

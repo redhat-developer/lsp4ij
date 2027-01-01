@@ -20,6 +20,9 @@ import com.intellij.ide.trustedProjects.TrustedProjects;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialog;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -31,6 +34,7 @@ import com.redhat.devtools.lsp4ij.project.FolderRevision;
 import com.redhat.devtools.lsp4ij.project.LanguageServerFolderReader;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServersTestCase;
+import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport.SystemProgram;
 import com.redhat.devtools.lsp4ij.project.ProjectServerTestSupport;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.project.ServerStoreChoice;
@@ -409,5 +413,36 @@ public class NewLanguageServerDialogStoreInTest extends ProjectLanguageServersTe
         var dialog = new NewLanguageServerDialog(getProject());
         dialog.loadFromTemplate(template);
         return dialog;
+    }
+
+    public void testOkWithThisProjectAsksWhetherToShareTheNameOfTheProgram() {
+        var program = SystemProgram.get();
+        var template = new LanguageServerTemplate();
+        template.setName("System server");
+        template.setProgramArgs(Map.of(ServerTemplate.DEFAULT_KEY, program.path() + " --stdio"));
+        template.setTransport(UserDefinedTransport.STDIO);
+        var dialog = new NewLanguageServerDialog(getProject());
+        dialog.loadFromTemplate(template);
+        dialog.getStoreChoice().getProjectButton().doClick();
+        var environment = UIUtil.findComponentOfType((JComponent) top(dialog), EnvironmentVariablesComponent.class);
+        assertNotNull(environment);
+        environment.setEnvData(program.environment());
+        try {
+            TestDialogManager.setTestDialog(message -> Messages.CANCEL);
+            dialog.doOKAction();
+            assertNull("nothing is stored", dialog.getCreatedDefinition());
+            assertFalse("the dialog stays open", dialog.isOK());
+            assertFalse(Files.exists(folder(getProject(), "System server")));
+
+            TestDialogManager.setTestDialog(message -> Messages.YES);
+            dialog.doOKAction();
+        } finally {
+            TestDialogManager.setTestDialog(TestDialog.DEFAULT);
+        }
+
+        var created = (ProjectUserDefinedLanguageServerDefinition) dialog.getCreatedDefinition();
+        assertNotNull(created);
+        projectServers.add(created);
+        assertEquals(program.name() + " --stdio", created.getModel().command());
     }
 }

@@ -54,7 +54,7 @@ public final class VSCodeSettingsHint extends JPanel {
         setBorder(JBUI.Borders.emptyBottom(4));
         label.setFont(JBUI.Fonts.smallFont());
         label.setForeground(UIUtil.getContextHelpForeground());
-        // Shortened with an ellipsis in a narrow LSP console, rather than widening it
+        // Shortened with an ellipsis in a narrow settings page, rather than widening it
         label.setMinimumSize(JBUI.emptySize());
         var fileLink = new ActionLink(FILE, (ActionListener) e -> openFile.run());
         fileLink.setFont(JBUI.Fonts.smallFont());

@@ -334,7 +334,16 @@ public class SocketStreamConnectionProvider implements StreamConnectionProvider,
 
     private @NotNull CannotStartProcessException notAccepted(int port) {
         return new CannotStartProcessException("The language server didn't accept a connection on " + address(port)
-                + " within " + startTimeout.toSeconds() + " s: " + this + ipv6Hint(" Let it listen on " + host + " instead."));
+                + " within " + startTimeout.toSeconds() + " s"
+                + withHint(ipv6Hint(" Let it listen on " + host + " instead.")));
+    }
+
+    /**
+     * Returns the end of a message: the given hint, or none, and then this provider, whose command comes last, as the
+     * Info tab of the LSP consoles leaves it out (#3066).
+     */
+    private @NotNull String withHint(@NotNull String hint) {
+        return hint.isEmpty() ? ": " + this : "." + hint + " " + this;
     }
 
     /**
@@ -496,8 +505,8 @@ public class SocketStreamConnectionProvider implements StreamConnectionProvider,
                 throw new CannotStartProcessException("The language server didn't connect to "
                         + servers.stream().map(server -> withPort(display(server.getInetAddress()), boundPort))
                         .collect(Collectors.joining(" or "))
-                        + " within " + startTimeout.toSeconds() + " s: " + this
-                        + (servers.size() == 1 && servers.get(0).getInetAddress() instanceof Inet4Address
+                        + " within " + startTimeout.toSeconds() + " s"
+                        + withHint(servers.size() == 1 && servers.get(0).getInetAddress() instanceof Inet4Address
                         ? " A language server which connects to localhost may try ::1, the IPv6 loopback address, on"
                         + " which LSP4IJ doesn't listen. Let it connect to "
                         + servers.get(0).getInetAddress().getHostAddress() + " instead."

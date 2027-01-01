@@ -812,7 +812,7 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
 
     /**
      * Tells the clients of the given language server that its configuration changed, as after Apply, and no other
-     * listener: the stored settings are the same, and the detail of the LSP console would lose its edits.
+     * listener: the stored settings are the same, and the settings page keeps its edits.
      */
     void tellLanguageClients(@NotNull String languageServerId) {
         handleChanged(createConfigurationChangedEvent(languageServerId), SettingsLanguageListener.class::isInstance);

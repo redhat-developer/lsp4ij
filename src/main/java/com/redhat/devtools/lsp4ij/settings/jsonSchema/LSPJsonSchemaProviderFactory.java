@@ -33,6 +33,8 @@ public class LSPJsonSchemaProviderFactory implements JsonSchemaProviderFactory {
         providers.add(new LSPClientConfigurationJsonSchemaFileProvider());
         providers.add(new LSPWorkspaceFoldersJsonSchemaFileProvider());
         providers.add(new ServerInstallerJsonSchemaFileProvider());
+        providers.add(ServerTemplateJsonSchemaFileProvider.forLanguageServers());
+        providers.add(ServerTemplateJsonSchemaFileProvider.forDebugAdapters());
         // Create 100 dummy JsonSchemaFileProvider used by Server / Configuration editors.
         providers.addAll(LSPServerConfigurationJsonSchemaManager.getInstance(project).getProviders());
         return providers;

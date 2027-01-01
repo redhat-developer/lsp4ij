@@ -24,7 +24,9 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
 import com.redhat.devtools.lsp4ij.settings.actions.EnableAndStartLanguageServerAction;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.tree.TreePath;
 
@@ -42,10 +44,21 @@ public class EnableAndStartServerAction extends TreeAction implements DumbAware 
     protected void actionPerformed(@NotNull Tree tree, @NotNull AnActionEvent e) {
         TreePath path = tree.getSelectionPath();
         Object node = path != null ? path.getLastPathComponent() : null;
+        enableAndStart(node, e.getProject());
+    }
+
+    /**
+     * Switches the language server of the given node on, and starts it.
+     *
+     * @param node         the node of a language server or of a process.
+     * @param eventProject the project for a language server node without one.
+     */
+    @ApiStatus.Internal
+    public static void enableAndStart(@Nullable Object node, @Nullable Project eventProject) {
         if (node instanceof LanguageServerProcessTreeNode processTreeNode) {
             enableAndStart(processTreeNode.getLanguageServer());
         } else if (node instanceof LanguageServerTreeNode serverTreeNode) {
-            Project project = serverTreeNode.getProject() != null ? serverTreeNode.getProject() : e.getProject();
+            Project project = serverTreeNode.getProject() != null ? serverTreeNode.getProject() : eventProject;
             if (project != null && !project.isDisposed()) {
                 LanguageServerEnablement.enableInAllScopes(serverTreeNode.getServerDefinition(), project);
                 enableAndStart(serverTreeNode.getServerDefinition(), project);

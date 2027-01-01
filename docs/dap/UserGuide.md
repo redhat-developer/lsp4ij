@@ -630,6 +630,13 @@ then, the page doesn't show the change, and `Apply` tells you that the folder ch
 settings and open them again, which shows it, before you make your edits; `Apply` again writes all the values of the
 page over the change.
 
+The editor completes the keys of a `template.json` in `.lsp4ij/dap`, shows what each is, and marks a wrong value, with the
+[JSON Schema](../../src/main/resources/jsonSchema/debugAdapterTemplate.schema.json) of its [fields](#template-descriptor).
+A key which LSP4IJ doesn't know has a weak warning, such as `Unknown key 'lanch': this version of LSP4IJ ignores it`: it
+is misspelt, or for a later version. Since LSP4IJ 0.31.3.
+
+![Completion in the template.json of a debug adapter](./images/DAP_template_completion.png)
+
 The context menu of the list moves and copies debug adapters, which keep their id, so that the run configurations
 still find them, and their debug configurations, which the run configurations of the project select:
 
@@ -645,6 +652,10 @@ In IntelliJ 2026.2 and later, the tooltip of each action says what it does, or w
 0.31.2).
 
 The environment variables go along on this machine, as the folder doesn't have them.
+
+When the command starts with a path of this machine, outside of your home and of the project, and the `PATH` finds the
+same program by its name, LSP4IJ asks whether the project shares [the name or the
+path](../UserDefinedLanguageServer.md#the-path-of-the-program) (since LSP4IJ 0.31.3).
 
 `-` of a debug adapter of the project deletes its folder, which the local history keeps, for everybody who uses the
 project once the change is committed.
@@ -830,7 +841,7 @@ session on.
 ![DAP settings/Installer](./images/DAP_settings_installer.png)
 
 The `Installer` tab of a user-defined debug adapter has three links, with a console, to check or run its installer by
-hand, without starting a debug session, as the LSP console does for a language server: `Check Installation`,
+hand, without starting a debug session: `Check Installation`,
 `Run Installation` and `Check / Run Installation`.
 
 The `Installer` tab of the debug session has the same three links, which run the installer again. Its console shows the
