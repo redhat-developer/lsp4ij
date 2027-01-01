@@ -37,7 +37,10 @@
     },
     "programArgs": {
       "description": "The command which starts the language server, by OS. It can take macros, as $USER_HOME$ and $PROJECT_DIR$, ${port}, ${instanceRoot}, and the inputs as ${input:id}.",
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "properties": {
         "default": {
           "description": "The command of each OS which has none of its own.",
@@ -73,10 +76,11 @@
         "properties": {
           "id": {
             "description": "The id of the input, which the command takes as ${input:id}. Unique in the file.",
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S"
           },
           "description": {
-            "description": "What the input is, as the settings show it.",
+            "description": "What the input is, as the settings show it. Without it, they show the id.",
             "type": "string"
           },
           "optional": {
@@ -93,13 +97,12 @@
           }
         },
         "required": [
-          "id",
-          "description"
+          "id"
         ]
       }
     },
     "socket": {
-      "description": "How LSP4IJ talks to the language server over a TCP socket. Without it, it uses the standard input and output, unless transports lists only socket modes.",
+      "description": "How LSP4IJ talks to the language server over a TCP socket. Without it, a language server in .lsp4ij uses its standard input and output; for a template whose transports are all sockets, the New Language Server dialog takes the first one.",
       "type": "object",
       "properties": {
         "mode": {

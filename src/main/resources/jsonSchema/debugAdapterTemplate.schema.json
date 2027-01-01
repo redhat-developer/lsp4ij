@@ -93,7 +93,7 @@
       }
     },
     "socket": {
-      "description": "How LSP4IJ talks to the debug adapter which it starts, when its command and its ready pattern don't say so. Since LSP4IJ 0.31.1.",
+      "description": "How LSP4IJ talks to the debug adapter which it starts. Without it, a socket if its command takes ${port}, or if its ready pattern does and connectTimeout isn't above 0, and otherwise its standard input and output. Since LSP4IJ 0.31.1.",
       "type": "object",
       "properties": {
         "mode": {

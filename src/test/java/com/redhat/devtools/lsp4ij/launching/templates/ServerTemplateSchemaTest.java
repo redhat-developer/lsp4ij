@@ -107,6 +107,10 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         assertEquals(List.of(), problemsOf(".lsp4ij/lsp/forms/template.json", """
                 { "url": null, "socket": { "mode": "attach", "host": "localhost", "port": 5007 } }
                 """));
+        // No command, and an input whose description is its id, which LSP4IJ doesn't write
+        assertEquals(List.of(), problemsOf(".lsp4ij/lsp/inputs/template.json", """
+                { "programArgs": null, "inputs": [ { "id": "home" } ] }
+                """));
         assertEquals(List.of(), problemsOf(".lsp4ij/dap/forms/template.json", """
                 { "url": null, "attach": { "address": "$connect.host", "port": 5678 } }
                 """));

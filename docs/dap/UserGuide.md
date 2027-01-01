@@ -634,6 +634,8 @@ The editor completes the keys of a `template.json` in `.lsp4ij/dap`, shows what 
 [JSON Schema](../../src/main/resources/jsonSchema/debugAdapterTemplate.schema.json) of its [fields](#template-descriptor).
 A key which LSP4IJ doesn't know isn't marked, as a later version may have it. Since LSP4IJ 0.31.3.
 
+![Completion in the template.json of a debug adapter](./images/DAP_template_completion.png)
+
 The context menu of the list moves and copies debug adapters, which keep their id, so that the run configurations
 still find them, and their debug configurations, which the run configurations of the project select:
 
