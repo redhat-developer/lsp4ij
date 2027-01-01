@@ -450,10 +450,36 @@ inside an object.
 A language server gets only the settings of its own sections: the first part of the keys which the JSON Schema of its
 configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`
 and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, and reads its settings
-from a section which LSP4IJ doesn't know, add the empty section to its configuration, as `{"gopls": {}}`. ESLint and
-Stylelint get nothing for now: their configurations in LSP4IJ don't have the sections `eslint` and `stylelint` of
-VS Code, and the servers wouldn't read them there. Sections of VS Code itself, as `editor`, `files` or `problems`, are
-never sent. Of its sections:
+from a section which LSP4IJ doesn't know, add the empty section to its configuration, as `{"gopls": {}}`. Sections of
+VS Code itself, as `editor`, `files` or `problems`, are never sent.
+
+The client configuration of a language server, in the `Client` tab of its `Configuration` tab, can declare its settings
+instead, and it gets only those then. Here, it gets the settings of the section `docker.lsp`, and `eslint.run` as the
+setting `run` of its configuration:
+
+```json
+{
+  "vsCodeSettings": {
+    "sections": ["docker.lsp"],
+    "names": {
+      "eslint.run": "run"
+    }
+  }
+}
+```
+
+The templates of these language servers declare them. A language server which you added before gets them with the
+[update of its template](#template-updates):
+
+| Language server | Settings of the file                                                                                       |
+|-----------------|------------------------------------------------------------------------------------------------------------|
+| Basedpyright    | `basedpyright` and `python`                                                                                |
+| Docker          | `docker.lsp`. It reads a change once it starts again                                                       |
+| ESLint          | those of `eslint` which its server has, such as `eslint.run`, `eslint.options`, `eslint.format.enable` and `eslint.codeActionsOnSave.mode`. `eslint.enable`, `eslint.validate`, `eslint.probe` and `eslint.workingDirectories` are for the extension of VS Code itself, and have no effect |
+| Stylelint       | `stylelintplus`, and `stylelint.enable`, `stylelint.config` and `stylelint.configFile`                     |
+| Vue             | `vue`, `typescript`, `javascript`, `html`, `css`, `scss`, `less` and `emmet`                               |
+
+Of the settings of a language server:
 
  * a dotted key and nested objects are the same setting, also with `Expand JSON when configuration is sent to the
    server` off: `"server.log.level"` of the file replaces `{"server": {"log": {"level": ...}}}` of the configuration of

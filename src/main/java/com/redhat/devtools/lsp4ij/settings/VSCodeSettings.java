@@ -76,9 +76,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * The file is read once a language server asks for its settings, and again when it changes: the language servers whose
  * configuration that changes are told, as after a change of the configuration of the project. It is read only in a
- * trusted project, as a setting can name a program which the language server runs. A language server gets the sections
- * only which its JSON Schema or its configurations have. The user can turn the file off for the project, which the
- * workspace file of the project ({@code .idea/workspace.xml}) keeps, for this IDE only.
+ * trusted project, as a setting can name a program which the language server runs. A language server gets the settings
+ * only which its client configuration declares, or else those of the sections which its JSON Schema or its
+ * configurations have. The user can turn the file off for the project, which the workspace file of the project
+ * ({@code .idea/workspace.xml}) keeps, for this IDE only.
  */
 @ApiStatus.Internal
 @State(
@@ -240,6 +241,15 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
+     * Tells the language servers whose configuration a change of a client configuration changes, as it can declare the
+     * settings of the file which a language server gets.
+     */
+    public void clientConfigurationChanged() {
+        tell();
+        changeListeners.forEach(Runnable::run);
+    }
+
+    /**
      * Gives the language servers the settings which they didn't get while the project wasn't trusted.
      */
     public void projectTrusted() {
@@ -302,8 +312,17 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
         if (base == null || from.isEmpty() || !(definition instanceof UserDefinedLanguageServerDefinition)) {
             return null;
         }
-        JsonObject found = VSCodeSettingsJson.filter(from, getSections(definition), base.toString());
+        var declared = getDeclaredNames(definition);
+        JsonObject found = declared != null
+                ? VSCodeSettingsJson.rename(from, declared, base.toString())
+                : VSCodeSettingsJson.filter(from, getSections(definition), base.toString());
         return found.isEmpty() ? null : found;
+    }
+
+    private static @Nullable VSCodeSettingNames getDeclaredNames(@NotNull LanguageServerDefinition definition) {
+        return definition instanceof UserDefinedLanguageServerDefinition userDefined
+                ? VSCodeSettingNames.of(userDefined.getLanguageServerClientConfiguration())
+                : null;
     }
 
     private @NotNull Set<String> getSections(@NotNull LanguageServerDefinition definition) {
@@ -385,17 +404,28 @@ public final class VSCodeSettings implements PersistentStateComponent<VSCodeSett
     }
 
     /**
+     * The JSON Schema of the configuration of a language server.
+     *
+     * @param content  the content of the JSON Schema.
+     * @param declared the settings of the file which the language server declares, or null if they are those of the
+     *                 sections of the JSON Schema.
+     */
+    public record ServerSchema(@NotNull String content, @Nullable VSCodeSettingNames declared) {
+    }
+
+    /**
      * Returns the JSON Schemas of the configurations of the user-defined language servers, for the completion in the
      * file, with the name of the first language server which has it.
      */
-    public @NotNull Map<String, String> getSchemas() {
-        Map<String, String> schemas = new LinkedHashMap<>();
+    public @NotNull Map<ServerSchema, String> getSchemas() {
+        Map<ServerSchema, String> schemas = new LinkedHashMap<>();
         for (var definition : getUserDefinedServers()) {
             var settings = UserDefinedLanguageServerStore.of(definition).getConfigurations()
                     .getLanguageServerSettings(definition.getId());
             String schema = settings != null ? settings.getConfigurationSchemaContent() : null;
             if (schema != null && !schema.isBlank()) {
-                schemas.putIfAbsent(schema, definition.getDisplayName());
+                schemas.putIfAbsent(new ServerSchema(schema, getDeclaredNames(definition)),
+                        definition.getDisplayName());
             }
         }
         return schemas;

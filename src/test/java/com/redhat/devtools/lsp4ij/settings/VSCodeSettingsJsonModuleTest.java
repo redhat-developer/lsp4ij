@@ -142,6 +142,18 @@ public class VSCodeSettingsJsonModuleTest extends UsefulTestCase {
         assertEquals(List.of("6"), problems());
     }
 
+    public void testTheNamesWhichTheClientConfigurationDeclaresAreCompleted() throws Exception {
+        assertContainsElements(complete("{ <caret> }"), "demo.trace", "nested.check");
+
+        setClientConfiguration(definitions.get(0), """
+                {"vsCodeSettings": {"sections": ["demo.level"], "names": {"lint": "nested"}}}""");
+        ProjectServerTestSupport.dispatchTheEventsQueuedSoFar();
+        var items = complete("{ <caret> }");
+        assertContainsElements(items, "demo.level", "lint", "lint.check");
+        assertDoesntContain(items, "demo.trace", "nested", "nested.check");
+        assertContainsElements(complete("{ \"demo.level\": <caret> }"), "low", "high");
+    }
+
     public void testALanguageServerWhichTheProjectSharesIsCompleted() throws Exception {
         assertDoesntContain(complete("{ <caret> }"), "shared.a");
 
@@ -316,6 +328,17 @@ public class VSCodeSettingsJsonModuleTest extends UsefulTestCase {
         LanguageServersRegistry.getInstance().addServerDefinition(fixture.getProject(), definition,
                 List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(List.of("*.vsjson"), null)));
         definitions.add(definition);
+    }
+
+    private void setClientConfiguration(@NotNull UserDefinedLanguageServerDefinition definition,
+                                        @NotNull String content) {
+        LanguageServersRegistry.getInstance().updateServerDefinition(
+                new LanguageServersRegistry.UpdateServerDefinitionRequest(fixture.getProject(), definition,
+                        definition.getDisplayName(), null, definition.getCommandLine(),
+                        definition.getWorkingDir(), Map.of(), false,
+                        List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(
+                                List.of("*.vsjson"), null)),
+                        content, null, null, definition.getTransport()), true);
     }
 
     private static void setSchema(@NotNull UserDefinedLanguageServerDefinition definition, @NotNull String schema) {

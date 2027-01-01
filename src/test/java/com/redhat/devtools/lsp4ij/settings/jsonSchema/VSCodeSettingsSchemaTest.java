@@ -18,6 +18,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateManager;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettingNames;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.ServerSchema;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.LinkedHashMap;
@@ -106,6 +108,22 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
         }
     }
 
+    public void testTheSettingsWhichALanguageServerDeclaresHaveTheirNamesInTheFile() {
+        Map<String, String> names = new LinkedHashMap<>();
+        names.put("lint.run", "run");
+        names.put("lint.save.mode", "save.mode");
+        names.put("lint.problems", "problems");
+        names.put("lint.none", "none");
+        String schema = """
+                {"properties": {"run": {"type": "string"}, "other": {}, "problems": {"properties": {"a": {}}},
+                                "save": {"properties": {"mode": {"type": "boolean"}, "rules": {}}}}}""";
+        var result = JsonParser.parseString(VSCodeSettingsSchema.create(
+                Map.of(new ServerSchema(schema, new VSCodeSettingNames(names)), "Test"))).getAsJsonObject();
+        assertEquals(JsonParser.parseString("""
+                {"lint.run": {"type": "string"}, "lint.save.mode": {"type": "boolean"},
+                 "lint.problems": {"properties": {"a": {}}}, "lint.problems.a": {}}"""), result.get("properties"));
+    }
+
     private static void assertReferences(@NotNull JsonObject root, @NotNull JsonElement element) {
         if (element instanceof JsonObject object) {
             if (object.has("$ref") && object.get("$ref").isJsonPrimitive()) {
@@ -131,8 +149,8 @@ public class VSCodeSettingsSchemaTest extends BasePlatformTestCase {
     }
 
     private static @NotNull JsonObject create(@NotNull String... schemas) {
-        Map<String, String> names = new LinkedHashMap<>();
-        List.of(schemas).forEach(schema -> names.put(schema, "Test"));
+        Map<ServerSchema, String> names = new LinkedHashMap<>();
+        List.of(schemas).forEach(schema -> names.put(new ServerSchema(schema, null), "Test"));
         return JsonParser.parseString(VSCodeSettingsSchema.create(names)).getAsJsonObject();
     }
 

@@ -20,6 +20,8 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.intellij.util.containers.ContainerUtil;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettingNames;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.ServerSchema;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettingsJson;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -57,20 +59,21 @@ final class VSCodeSettingsSchema {
      * Returns the schema with the settings of the given ones. A setting in an object, as {@code verboseOutput}
      * in {@code gopls}, is there with its dotted key too, {@code gopls.verboseOutput}, as LSP4IJ reads both.
      *
-     * @param schemas the contents of the JSON Schemas, with the name of their language server. One which isn't valid is
+     * @param schemas the JSON Schemas, with the name of their language server. One which isn't valid is
      *                left out.
      */
-    static @NotNull String create(@NotNull Map<String, String> schemas) {
+    static @NotNull String create(@NotNull Map<ServerSchema, String> schemas) {
         var properties = new JsonObject();
         var definitions = new JsonObject();
         for (var content : schemas.entrySet()) {
-            JsonObject schema = parse(content.getKey(), content.getValue());
+            JsonObject schema = parse(content.getKey().content(), content.getValue());
             if (schema == null || !(schema.get(PROPERTIES) instanceof JsonObject own)) {
                 continue;
             }
+            var declared = content.getKey().declared();
             Map<String, JsonElement> settings = new LinkedHashMap<>();
             own.entrySet().stream()
-                    .filter(entry -> VSCodeSettingsJson.isOfLanguageServer(entry.getKey()))
+                    .filter(entry -> declared != null || VSCodeSettingsJson.isOfLanguageServer(entry.getKey()))
                     .forEach(entry -> settings.put(entry.getKey(), entry.getValue()));
             own.entrySet().stream()
                     .filter(entry -> settings.containsKey(entry.getKey()))
@@ -82,7 +85,8 @@ final class VSCodeSettingsSchema {
                 schema.remove("$schema");
                 definitions.add(definition, schema);
             }
-            settings.forEach((key, setting) -> add(properties, key, setting));
+            (declared != null ? rename(settings, declared) : settings)
+                    .forEach((key, setting) -> add(properties, key, setting));
         }
         var result = new JsonObject();
         result.addProperty("$schema", "http://json-schema.org/draft-07/schema#");
@@ -90,6 +94,20 @@ final class VSCodeSettingsSchema {
         result.add(PROPERTIES, properties);
         result.add(DEFINITIONS, definitions);
         return result.toString();
+    }
+
+    /**
+     * Returns those of the given settings which the language server declares, with their names in the file.
+     */
+    private static @NotNull Map<String, JsonElement> rename(@NotNull Map<String, JsonElement> settings,
+                                                            @NotNull VSCodeSettingNames declared) {
+        Map<String, JsonElement> renamed = new LinkedHashMap<>();
+        declared.names().forEach((name, serverName) -> settings.forEach((key, setting) -> {
+            if (key.equals(serverName) || key.startsWith(serverName + ".")) {
+                renamed.putIfAbsent(name + key.substring(serverName.length()), setting);
+            }
+        }));
+        return renamed;
     }
 
     private static @Nullable JsonObject parse(@NotNull String schema, @NotNull String serverName) {

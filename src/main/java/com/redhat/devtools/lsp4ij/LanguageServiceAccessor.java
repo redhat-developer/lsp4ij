@@ -48,6 +48,7 @@ import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociation;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -151,6 +152,7 @@ public class LanguageServiceAccessor implements Disposable {
             definitionsWithoutInstanceHint.remove(event.serverDefinition);
 
             if (event.clientConfigurationContentChanged) {
+                VSCodeSettings.getInstance(project).clientConfigurationChanged();
                 // The client configuration can turn the semantic tokens of the language server off, or on again: the
                 // open files ask for them again, as when the language server stops, rather than keep the colors they
                 // show until they change

@@ -1,0 +1,26 @@
+{
+  "vsCodeSettings": {
+    "names": {
+      "eslint.packageManager": "packageManager",
+      "eslint.useESLintClass": "useESLintClass",
+      "eslint.useFlatConfig": "useFlatConfig",
+      "eslint.experimental.useFlatConfig": "experimental.useFlatConfig",
+      "eslint.useRealpaths": "useRealpaths",
+      "eslint.ignoreOutsideWorkspace": "ignoreOutsideWorkspace",
+      "eslint.quiet": "quiet",
+      "eslint.bulkSuppression": "bulkSuppression",
+      "eslint.onIgnoredFiles": "onIgnoredFiles",
+      "eslint.options": "options",
+      "eslint.run": "run",
+      "eslint.problems.shortenToSingleLine": "problems.shortenToSingleLine",
+      "eslint.nodePath": "nodePath",
+      "eslint.codeAction.disableRuleComment": "codeAction.disableRuleComment",
+      "eslint.codeAction.showDocumentation": "codeAction.showDocumentation",
+      "eslint.codeActionsOnSave.mode": "codeActionOnSave.mode",
+      "eslint.codeActionsOnSave.rules": "codeActionOnSave.rules",
+      "eslint.codeActionsOnSave.options": "codeActionOnSave.options",
+      "eslint.format.enable": "format",
+      "eslint.rules.customizations": "rulesCustomizations"
+    }
+  }
+}

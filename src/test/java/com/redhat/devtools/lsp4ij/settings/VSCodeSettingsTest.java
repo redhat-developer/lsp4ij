@@ -399,6 +399,27 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
                 "{\"server\": {\"mode\": \"debug\", \"level\": 1}, \"other\": {\"y\": 2}}");
     }
 
+    public void testSettingsWhichTheClientConfigurationDeclaresAreSent() throws Exception {
+        writeFile("{\"server.mode\": \"file\", \"lint.run\": \"onSave\", \"tool\": {\"a.b\": 1, \"x\": 2}}");
+        open();
+        var wrapper = start();
+        assertSent("without a declaration", wrapper, 0, WITH_FILE);
+
+        int sent = changes().size();
+        setClientConfiguration("""
+                {"vsCodeSettings": {"sections": ["tool"], "names": {"lint.run": "server.mode"}}}""");
+        assertSent("the declared settings alone", wrapper, sent,
+                "{\"server\": {\"mode\": \"onSave\", \"level\": 1}, \"tool\": {\"a.b\": 1, \"x\": 2}}");
+
+        sent = changes().size();
+        setClientConfiguration("{\"caseSensitive\": true}");
+        assertSent("the sections of the configuration again", wrapper, sent, WITH_FILE);
+
+        sent = changes().size();
+        setClientConfiguration("{\"caseSensitive\": false}");
+        assertSent("a change of something else", wrapper, sent);
+    }
+
     public void testANewSectionOfTheSchemaIsSentToEachInstance() throws Exception {
         perFolder = true;
         writeFile("{\"tool.x\": 1}");
@@ -785,6 +806,16 @@ public class VSCodeSettingsTest extends LSPCodeInsightFixtureTestCase {
         var changed = Objects.requireNonNull(global.getLanguageServerSettings(definition.getId())).copy();
         changed.setConfigurationSchemaContent(schema);
         global.updateSettings(definition.getId(), changed, true);
+    }
+
+    private void setClientConfiguration(@NotNull String content) {
+        LanguageServersRegistry.getInstance().updateServerDefinition(
+                new LanguageServersRegistry.UpdateServerDefinitionRequest(myFixture.getProject(), definition,
+                        definition.getDisplayName(), null, definition.getCommandLine(),
+                        definition.getWorkingDir(), Map.of(), false,
+                        List.of(ServerMappingSettings.createFileNamePatternsMappingSettings(
+                                List.of("*.vscodesettings"), null)),
+                        content, null, null, definition.getTransport()), true);
     }
 
     private static void fire(@NotNull Notification notification, @NotNull String key) {

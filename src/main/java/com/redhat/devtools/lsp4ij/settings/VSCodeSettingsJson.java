@@ -238,6 +238,50 @@ public final class VSCodeSettingsJson {
     }
 
     /**
+     * Returns the settings of the file which the client configuration of a language server declares, with their names
+     * in the configuration of the language server, and each in the objects which its name has:
+     * {@code "eslint.format.enable"} and {@code {"eslint": {"format": {"enable": …}}}} are the same one. Variables
+     * are treated as {@link #filter(JsonObject, Set, String)} does.
+     *
+     * @param settings        the settings of the file.
+     * @param declared        the names of the settings of the language server.
+     * @param workspaceFolder the folder which has {@code .vscode}.
+     * @return the settings for the language server, empty if there are none.
+     */
+    static @NotNull JsonObject rename(@NotNull JsonObject settings,
+                                      @NotNull VSCodeSettingNames declared,
+                                      @NotNull String workspaceFolder) {
+        var renamed = new JsonObject();
+        declared.names().forEach((name, serverName) -> forEachNamed(settings, name, (rest, value) -> {
+            JsonElement resolved = resolve(rest.isEmpty() ? name : name + "." + rest, value, workspaceFolder);
+            if (resolved != null) {
+                String path = rest.isEmpty() ? serverName : serverName + "." + rest;
+                put(renamed, List.of(path.split("[.]", -1)), resolved);
+            }
+        }));
+        return renamed;
+    }
+
+    /**
+     * Calls the given consumer with each value in the given object which is the setting of the given name, or is below
+     * it, with what follows the name in its key then, and an empty string otherwise.
+     */
+    private static void forEachNamed(@NotNull JsonObject object,
+                                     @NotNull String name,
+                                     @NotNull BiConsumer<String, JsonElement> consumer) {
+        for (var entry : object.entrySet()) {
+            String key = entry.getKey();
+            if (key.equals(name)) {
+                consumer.accept("", entry.getValue());
+            } else if (key.startsWith(name + ".")) {
+                consumer.accept(key.substring(name.length() + 1), entry.getValue());
+            } else if (name.startsWith(key + ".") && entry.getValue() instanceof JsonObject child) {
+                forEachNamed(child, name.substring(key.length() + 1), consumer);
+            }
+        }
+    }
+
+    /**
      * Returns a copy of the given value with its variables resolved, or null if nothing of it is left.
      */
     private static @Nullable JsonElement resolve(@NotNull String key,

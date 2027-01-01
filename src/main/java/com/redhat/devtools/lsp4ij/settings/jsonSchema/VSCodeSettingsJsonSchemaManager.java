@@ -28,6 +28,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionList
 import com.redhat.devtools.lsp4ij.settings.GlobalLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
 import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings.ServerSchema;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
@@ -46,7 +47,7 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
     // Whether the IDE has asked for the schema
     private volatile boolean asked;
     // The JSON Schemas which the schema file is made of, both null until then
-    private volatile Map<String, String> schemas;
+    private volatile Map<ServerSchema, String> schemas;
     private VirtualFile schemaFile;
 
     private final LanguageServerDefinitionListener definitionListener = new LanguageServerDefinitionListener() {
@@ -63,6 +64,10 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
         @Override
         public void handleChanged(@NotNull LanguageServerChangedEvent event) {
             // The JSON Schema isn't in the definition: the listener of the settings hears of it
+            if (event.clientConfigurationContentChanged) {
+                // Which can declare the names of the settings in the file
+                serversChanged();
+            }
         }
     };
 
@@ -96,7 +101,7 @@ public final class VSCodeSettingsJsonSchemaManager implements Disposable {
     synchronized @NotNull VirtualFile getSchemaFile() {
         // Before the read: a language server which is added after it makes the IDE ask again
         asked = true;
-        Map<String, String> current = project.isDisposed() ? Map.of()
+        Map<ServerSchema, String> current = project.isDisposed() ? Map.of()
                 : VSCodeSettings.getInstance(project).getSchemas();
         if (schemaFile == null || !current.equals(schemas)) {
             schemas = current;

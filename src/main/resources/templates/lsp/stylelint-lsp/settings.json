@@ -1,7 +1,9 @@
 {
-  "autoFixOnFormat": false,
-  "autoFixOnSave": false,
-  "enable": true,
-  "validateOnSave": false,
-  "validateOnType": true
+  "stylelintplus": {
+    "autoFixOnFormat": false,
+    "autoFixOnSave": false,
+    "enable": true,
+    "validateOnSave": false,
+    "validateOnType": true
+  }
 }

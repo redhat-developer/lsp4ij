@@ -13,11 +13,13 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.redhat.devtools.lsp4ij.client.SettingsHelper;
+import com.redhat.devtools.lsp4ij.server.definition.launching.ClientConfigurationSettings;
 import junit.framework.TestCase;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -26,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -84,22 +87,84 @@ public class VSCodeSettingsJsonTest extends TestCase {
                 "{\"editor.tabSize\": 2, \"files\": {}, \"server\": {}}", "{\"search\": {}}"));
     }
 
-    public void testEslintAndStylelintGetNothing() throws IOException {
-        JsonObject settings = object("""
+    public void testEslintGetsItsSettingsWithTheNamesOfItsServer() throws IOException {
+        assertSent("vscode-eslint-language-server", """
                 {
                   "problems.autoReveal": false,
                   "editor.codeActionsOnSave": {"source.fixAll.eslint": "explicit"},
-                  "eslint.format.enable": true,
+                  "run": "never",
+                  "eslint.run": "onSave",
+                  "eslint.runtime": "node",
                   "eslint.validate": ["javascript"],
-                  "stylelint.enable": true,
-                  "stylelint.validate": ["css"]
+                  "eslint.format.enable": true,
+                  "eslint.options": {"overrideConfigFile": "${workspaceFolder}/eslint.config.mjs"},
+                  "eslint.nodePath": "${env:HOME}/node",
+                  "eslint.rules.customizations": [{"rule": "*", "severity": "warn"}],
+                  "eslint.bulkSuppression.enable": true,
+                  "eslint": {"quiet": true, "codeActionsOnSave": {"mode": "problems"}}
+                }""", """
+                {
+                  "run": "onSave",
+                  "format": true,
+                  "options": {"overrideConfigFile": "/project/eslint.config.mjs"},
+                  "rulesCustomizations": [{"rule": "*", "severity": "warn"}],
+                  "bulkSuppression": {"enable": true},
+                  "quiet": true,
+                  "codeActionOnSave": {"mode": "problems"}
                 }""");
-        for (String template : List.of("vscode-eslint-language-server", "stylelint-lsp")) {
-            Set<String> sections = VSCodeSettingsJson.getSections(read(template, "settings.schema.json"),
-                    read(template, "settings.json"));
-            assertFalse(template + " has a configuration", sections.isEmpty());
-            assertEquals(template, new JsonObject(), VSCodeSettingsJson.filter(settings, sections, FOLDER));
+    }
+
+    public void testStylelintGetsItsSettingsInTheSectionWhichItsServerReads() throws IOException {
+        assertSent("stylelint-lsp", """
+                {
+                  "stylelint.validate": ["css"],
+                  "stylelint.configFile": "a.json",
+                  "stylelint": {"enable": false},
+                  "stylelintplus.autoFixOnSave": true
+                }""", """
+                {"stylelintplus": {"configFile": "a.json", "enable": false, "autoFixOnSave": true}}""");
+    }
+
+    public void testTheTemplatesWithoutASchemaDeclareTheirSections() throws IOException {
+        assertSent("basedpyright", """
+                {"basedpyright.analysis.typeCheckingMode": "strict", "python": {"venvPath": "v"}, "pythonX.a": 1}""",
+                """
+                {"basedpyright": {"analysis": {"typeCheckingMode": "strict"}}, "python": {"venvPath": "v"}}""");
+        assertSent("docker-language-server", """
+                {"docker.host": "h", "docker.lsp.telemetry": "off",
+                 "docker": {"context": "c", "lsp": {"experimental": {"vulnerabilityScanning": true}}}}""", """
+                {"docker": {"lsp": {"telemetry": "off", "experimental": {"vulnerabilityScanning": true}}}}""");
+        assertSent("vue-js-language-server", """
+                {"vue.inlayHints.missingProps": true, "typescript.format.semicolons": "remove", "editor.tabSize": 2}""",
+                """
+                {"vue": {"inlayHints": {"missingProps": true}}, "typescript": {"format": {"semicolons": "remove"}}}""");
+    }
+
+    /**
+     * Checks that the language server of the given template gets the expected settings of the file, and gets them over
+     * the configuration of its template.
+     */
+    private static void assertSent(@NotNull String template, @NotNull String file, @NotNull String expected)
+            throws IOException {
+        var declared = VSCodeSettingNames.of(new Gson().fromJson(read(template, "clientSettings.json"),
+                ClientConfigurationSettings.class));
+        assertNotNull(template, declared);
+        JsonObject given = VSCodeSettingsJson.rename(object(file), declared, "/project");
+        assertEquals(template, object(expected), given);
+
+        JsonObject configuration = object(Objects.requireNonNull(read(template, "settings.json")));
+        for (boolean expand : new boolean[]{true, false}) {
+            assertEquals(template, SettingsHelper.mergeSettings(configuration, given),
+                    VSCodeSettingsJson.merge(configuration, given, null, expand));
         }
+    }
+
+    public void testAClientConfigurationWithoutNamesDeclaresNone() {
+        for (String client : List.of("{}", "{\"vsCodeSettings\": null}", "{\"vsCodeSettings\": {}}",
+                "{\"vsCodeSettings\": {\"sections\": [null, \"\"], \"names\": {\"a\": null, \"\": \"b\"}}}")) {
+            assertNull(client, VSCodeSettingNames.of(new Gson().fromJson(client, ClientConfigurationSettings.class)));
+        }
+        assertNull(VSCodeSettingNames.of(null));
     }
 
     private static @Nullable String read(@NotNull String template, @NotNull String file) throws IOException {

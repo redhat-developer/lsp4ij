@@ -407,6 +407,30 @@
           "default": false
         }
       }
+    },
+    "vsCodeSettings": {
+      "type": "object",
+      "title": "Settings of .vscode/settings.json",
+      "description": "The settings of .vscode/settings.json which the language server gets. By default, they are those of the sections which the JSON Schema of its configuration, or one of its configurations, has.",
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "type": "array",
+          "title": "Sections",
+          "description": "The sections whose settings the language server gets with the names which they have in the file, as 'basedpyright' or 'docker.lsp'.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "names": {
+          "type": "object",
+          "title": "Settings with another name",
+          "description": "The settings, or sections, which have another name in the configuration of the language server, by their name in the file, as 'eslint.run' with the value 'run'.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }
