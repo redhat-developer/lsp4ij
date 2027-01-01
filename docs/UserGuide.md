@@ -44,11 +44,33 @@ To hide the icon, turn `Language Services` off in the context menu of the status
 Although not directly useful to users in most cases, the Language Server console view is extremely valuable 
 when we need to troubleshoot issues with the language servers.
 
-The state of the servers is visible, stop and restart is available with a right-click, and you can enable different levels of tracing:
+The tree shows the language servers and, below each of them, its processes, with their state.
 
-![LSP console trace settings](./images/LSPConsoleSettings.png)
+The `Info` tab of a process (since LSP4IJ 0.31.3) says what runs: its state, with its PID and the port of a socket, or how
+often LSP4IJ restarted it after a crash. Why it ended is in a red box, with a link to the `Errors` tab, and how to install
+a language server which isn't installed in a yellow one. Below are the command of a user-defined language server, as the
+settings have it with its macros, the transport, the mappings, the name and version that the server reports, when it
+started, and when it will stop because no open file needs it:
 
-The console of a language server has three tabs, whose tooltips say what is in them (since LSP4IJ 0.31.3, before that
+![The Info tab of a process of a language server](./images/LSPConsole_Info.png)
+
+![The Info tab of a process which crashed, with the reason in a red box](./images/LSPConsole_InfoCrashed.png)
+
+Its buttons, which the context menu of the process has too, depend on the state:
+
+* `Restart`: stops the process if it runs, and starts it again.
+* `Stop`: stops the process and disables the language server until you enable it again, or until the IDE restarts.
+* `Enable and Start`: for a language server which is disabled.
+
+The `Info` tab of a language server lists its processes, whose names lead to them, and has the same setup:
+
+![The Info tab of a language server, with its process](./images/LSPConsole_ServerInfo.png)
+
+The LSP console shows the settings, and doesn't change them: `Edit Settings...` opens the language server on the
+[settings page](#language-servers-preferences), as to set its trace level in the `Debug` tab. The context menus of the
+language server and of its processes have it too.
+
+The console of a process has three more tabs, whose tooltips say what is in them (since LSP4IJ 0.31.3, before that
 `LSP Trace` was called `Traces`, and `Server Log` was called `Logs`):
 
 * `LSP Trace`: the messages between the IDE and the language server, and the output of its installation.
@@ -95,7 +117,8 @@ the language server, as *The server was stopped unexpectedly. See Errors.*
 Each tab shows how many traces, log messages or errors it got, as `LSP Trace (12)`. Clearing a tab sets its number back
 to 0.
 
-When a language server is started, several actions are available, like stopping the language server or copying the command starting the language server :
+When a language server is started, the context menu of its process has more actions, like copying the command which
+started it:
 
 ![LSP console actions](./images/LSPConsoleActions.png)
 
@@ -184,7 +207,7 @@ The toolbar and context menu provide setup actions alongside the existing LSP co
 * `Copy Configured Start Command`: Copy the configured start command with configured inputs and path macros resolved, while runtime placeholders (such as `${port}`) remain unresolved until the server starts (while `Copy Start Command` in the LSP console copies the resolved command of an already-running process).
 
 The context menu of a user-defined language server in the LSP console has `New Language Server...`, `Delete Server`,
-`Export Server`, `Install if Needed` and `Reinstall` with the same texts, icons and order, `Delete Servers` and
+`Edit Settings...`, which opens its page here, `Export Server`, `Install if Needed` and `Reinstall` with the same texts, icons and order, `Delete Servers` and
 `Export Servers` when several are selected, and `Export All` when none is.
 
 The `Mappings` tab shows the file associations with the language server:

@@ -7,23 +7,16 @@
  ******************************************************************************/
 package com.redhat.devtools.lsp4ij.settings;
 
-import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.options.ConfigurationException;
-import com.intellij.openapi.ui.Messages;
-import com.intellij.openapi.ui.TestDialog;
-import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.testFramework.TestActionEvent;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.console.actions.ApplyLanguageServerSettingsAction;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.PropertyKey;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -115,24 +108,6 @@ public class LanguageServerViewJsonValidationTest extends BasePlatformTestCase {
         view.apply();
         assertEquals(initializationOptions, savedInitializationOptions());
         assertEquals("", savedClientConfiguration());
-    }
-
-    public void testApplyActionShowsTheErrorAndDoesNotSave() {
-        view.setInitializationOptionsContent(INVALID);
-        List<String> shown = new ArrayList<>();
-        TestDialog previous = TestDialogManager.setTestDialog(message -> {
-            shown.add(message);
-            return Messages.OK;
-        });
-        try {
-            var event = TestActionEvent.createTestEvent(SimpleDataContext.getProjectContext(getProject()));
-            new ApplyLanguageServerSettingsAction(view).actionPerformed(event);
-        } finally {
-            TestDialogManager.setTestDialog(previous);
-        }
-        assertEquals(1, shown.size());
-        assertInvalid("language.server.validation.json.initializationOptions", shown.get(0));
-        assertEquals(INITIALIZATION_OPTIONS, savedInitializationOptions());
     }
 
     private @NotNull String applyError() {

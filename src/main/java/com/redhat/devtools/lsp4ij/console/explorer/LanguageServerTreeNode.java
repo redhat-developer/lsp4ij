@@ -231,10 +231,10 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
     }
 
     /**
-     * Returns the text that says that too many failed starts switched this language server off, when they switched off
-     * each of its instances, and null otherwise.
+     * Returns an instance of this language server when too many failed starts switched off each of its instances, and
+     * null otherwise.
      */
-    private @Nullable String getDisabledByFailedStartsText() {
+    @Nullable LanguageServerWrapper findDisabledByFailedStarts() {
         int total = getChildCount();
         LanguageServerProcessTreeNode last = null;
         for (int i = 0; i < total; i++) {
@@ -244,7 +244,17 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             }
             last = child;
         }
-        return last != null ? LanguageServerProcessTreeNode.getDisabledByFailedStartsText(last.getLanguageServer()) : null;
+        return last != null ? last.getLanguageServer() : null;
+    }
+
+    /**
+     * Returns the text that says that too many failed starts switched this language server off, when they switched off
+     * each of its instances, and null otherwise.
+     */
+    private @Nullable String getDisabledByFailedStartsText() {
+        var languageServer = findDisabledByFailedStarts();
+        return languageServer != null
+                ? LanguageServerProcessTreeNode.getDisabledByFailedStartsText(languageServer) : null;
     }
 
     /**

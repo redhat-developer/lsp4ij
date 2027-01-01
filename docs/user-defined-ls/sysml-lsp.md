@@ -22,8 +22,8 @@ change: set the command in the **Server** tab back to `sysml-lsp --stdio`, so th
 
 ### Troubleshooting Installation
 
-If the installation fails or if you need another version of the language server, you can customize the installation settings in the **Installer** tab,
-then click on the **Run Installation** hyperlink to reinstall the server.
+If the installation fails or if you need another version of the language server, you can customize the installation settings in the **Installer** tab of its settings page,
+click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
 
 See [Installer descriptor](../Installer.md) for more information.
 

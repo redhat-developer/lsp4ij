@@ -17,13 +17,15 @@ You can use [Cpp Language Server](https://github.com/CppCXY/cpp_ls) (`cpp_ls`) t
    field with a default command (`cpp_ls`, or `cpp_ls.exe` on Windows), the file type mappings, the `cppls` settings
    and the installer.
 
-2. **Install the language server** from the `Installer` tab, by clicking the `Check / Run Installation` link:
+2. **The installer gets the language server** when it first starts, after you click **OK** in the last step. Once the
+   server is in the list, `Install if Needed` in its context menu, in the LSP console or on the settings page, runs the
+   installer as well:
 
-   * `Check Installation` tests whether `cpp_ls` has already been installed in `$USER_HOME$/.lsp4ij/lsp/cpp_ls`. If it
+   * It first tests whether `cpp_ls` has already been installed in `$USER_HOME$/.lsp4ij/lsp/cpp_ls`. If it
      has, and the server still has the command of the template, it sets the command to that executable.
-   * `Run Installation` downloads the asset which matches your OS and architecture, extracts it in
+   * If it hasn't, it downloads the asset which matches your OS and architecture, extracts it in
      `$USER_HOME$/.lsp4ij/lsp/cpp_ls`, and updates the server command to the extracted executable.
-   * `Check / Run Installation` does both, which is the simplest choice on a fresh installation.
+   * `Reinstall`, in the same menu, downloads it also when it is installed, as to get the latest version.
 
    The assets which the installer selects are:
 

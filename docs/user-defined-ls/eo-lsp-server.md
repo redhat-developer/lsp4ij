@@ -34,10 +34,8 @@ To install the server yourself, run `npm install -g eo-lsp-server`, keep the com
 
 ### Troubleshooting Installation
 
-If the installation fails, you can customize the installation settings in the **Installer** tab,  
-then click on the **Run Installation** hyperlink to reinstall the server:
-
-![Installer tab](../images/user-defined-ls/eo-lsp-server/installer_tab.png)
+If the installation fails, you can customize the installation settings in the **Installer** tab of its settings page,
+click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
 
 See [Installer descriptor](../Installer.md) for more information.
 

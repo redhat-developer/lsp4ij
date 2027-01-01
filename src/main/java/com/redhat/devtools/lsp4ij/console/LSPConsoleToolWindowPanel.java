@@ -37,6 +37,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.ui.CardLayoutPanel;
 import com.intellij.ui.HyperlinkLabel;
 import com.intellij.ui.OnePixelSplitter;
+import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBPanel;
@@ -44,7 +45,6 @@ import com.intellij.ui.components.JBPanelWithEmptyText;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.StatusText;
 import com.intellij.util.ui.UIUtil;
@@ -53,26 +53,17 @@ import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPLogMessage;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
-import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
-import com.redhat.devtools.lsp4ij.console.actions.ApplyLanguageServerSettingsAction;
-import com.redhat.devtools.lsp4ij.console.actions.ResetLanguageServerSettingsAction;
+import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
+import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfoPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerTreeNode;
 import com.redhat.devtools.lsp4ij.installation.ConsoleProvider;
-import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
-import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
-import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
-import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
-import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener.LanguageServerDefinitionEvent;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
-import com.redhat.devtools.lsp4ij.settings.LanguageServerView;
-import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
-import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablementListener;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.WorkspaceFolder;
@@ -82,6 +73,8 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
+import javax.swing.event.TreeModelEvent;
+import javax.swing.event.TreeModelListener;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.*;
 import java.awt.event.ActionListener;
@@ -137,9 +130,50 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     private @Nullable DefaultMutableTreeNode nodeToShow;
 
     // The tabs of the console of a process node
-    private static final int TRACES_TAB = 0;
-    private static final int LOGS_TAB = 1;
-    private static final int ERRORS_TAB = 2;
+    private static final int INFO_TAB = 0;
+    private static final int TRACES_TAB = 1;
+    private static final int LOGS_TAB = 2;
+    private static final int ERRORS_TAB = 3;
+
+    // The Info tabs show what changes in the tree: a status, a pending stop, the settings, or the processes (#3066)
+    private final TreeModelListener infoUpdater = new TreeModelListener() {
+
+        @Override
+        public void treeNodesChanged(TreeModelEvent event) {
+            updateInfoOfChildren(event);
+        }
+
+        @Override
+        public void treeNodesInserted(TreeModelEvent event) {
+            updateInfoOfParent(event);
+        }
+
+        @Override
+        public void treeNodesRemoved(TreeModelEvent event) {
+            updateInfoOfParent(event);
+        }
+
+        @Override
+        public void treeStructureChanged(TreeModelEvent event) {
+            updateInfoOfParent(event);
+        }
+
+        private void updateInfoOfParent(@NotNull TreeModelEvent event) {
+            var path = event.getTreePath();
+            if (path != null) {
+                updateInfo(path.getLastPathComponent());
+            }
+        }
+
+        private void updateInfoOfChildren(@NotNull TreeModelEvent event) {
+            var children = event.getChildren();
+            if (children != null) {
+                for (Object child : children) {
+                    updateInfo(child);
+                }
+            }
+        }
+    };
 
     // The title of a tab, with the number of its entries when it has some, as "LSP Trace (12)"
     private static @NotNull String getTabTitle(@NotNull String key, int count) {
@@ -183,7 +217,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
      * @param error the error.
      * @return why the language server ended.
      */
-    static @NotNull String getReason(@NotNull Throwable error) {
+    @ApiStatus.Internal
+    public static @NotNull String getReason(@NotNull Throwable error) {
         while (error.getCause() != null
                 && (error.getMessage() == null || error.getMessage().equals(error.getCause().toString()))) {
             error = error.getCause();
@@ -193,33 +228,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             return LanguageServerBundle.message("lsp.console.server.ended", error.getClass().getSimpleName());
         }
         return ".!?。！？".indexOf(reason.charAt(reason.length() - 1)) >= 0 ? reason : reason + ".";
-    }
-
-    /**
-     * Configure language server detail toolbar on the left to provide some action like "Apply", "Reset", etc
-     *
-     * @param languageServerView the language server view
-     */
-    private static void configureDetailToolbar(@NotNull LanguageServerView languageServerView) {
-        DefaultActionGroup myToolbarActions = new DefaultActionGroup();
-        myToolbarActions.add(new ApplyLanguageServerSettingsAction(languageServerView));
-        myToolbarActions.add(new ResetLanguageServerSettingsAction(languageServerView));
-
-        JComponent detailComponent = languageServerView.getComponent();
-        ActionToolbar tb = ActionManager.getInstance().createActionToolbar("LSP Detail", myToolbarActions, false);
-        tb.setTargetComponent(detailComponent);
-        tb.getComponent().setBorder(JBUI.Borders.merge(tb.getComponent().getBorder(), JBUI.Borders.customLine(OnePixelDivider.BACKGROUND, 0, 0, 0, 1), true));
-        tb.getComponent().setName(ApplyLanguageServerSettingsAction.ACTION_TOOLBAR_COMPONENT_NAME);
-        detailComponent.add(tb.getComponent(), BorderLayout.WEST);
-    }
-
-    /**
-     * Load fields (command, mappings, etc) from each tabs from the given language server definition
-     *
-     * @param languageServerView the language server view which hosts fields.
-     */
-    private static void loadDetailPanel(@NotNull LanguageServerView languageServerView) {
-        languageServerView.reset();
     }
 
     /**
@@ -501,15 +509,15 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     }
 
     /**
-     * Returns the detail view of the given language server node, its settings, which this creates if needed.
+     * Returns the Info tab of the given node, which this creates if needed.
      *
-     * @param serverTreeNode the language server node.
-     * @return the detail view of the given language server node.
+     * @param node the node of a language server or of a process.
+     * @return the Info tab of the given node.
      */
     @TestOnly
-    @Nullable LanguageServerView getDetailView(@NotNull LanguageServerTreeNode serverTreeNode) {
-        var detailPanel = consoles.getValue(serverTreeNode, true);
-        return detailPanel != null ? detailPanel.detailView : null;
+    @Nullable LanguageServerInfoPanel getInfoPanel(@NotNull DefaultMutableTreeNode node) {
+        var contentPanel = consoles.getValue(node, true);
+        return contentPanel != null ? contentPanel.infoPanel : null;
     }
 
     /**
@@ -542,6 +550,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         this.rightPanel.add(loadingDecorator.getComponent(), NAME_VIEW_CONSOLES);
         this.emptyStatePanel = createEmptyStatePanel();
         this.rightPanel.add(emptyStatePanel, NAME_VIEW_EMPTY);
+
+        explorer.getTreeModel().addTreeModelListener(infoUpdater);
 
         var splitPane = createSplitPanel(scrollPane, rightPanel);
         super.setContent(splitPane);
@@ -615,6 +625,17 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         return project;
     }
 
+    private void updateInfo(@Nullable Object node) {
+        invokeLaterIfNeeded(() -> {
+            if (!isDisposed() && node instanceof DefaultMutableTreeNode treeNode && isInTree(treeNode)) {
+                var contentPanel = consoles.getValue(treeNode, false);
+                if (contentPanel != null) {
+                    contentPanel.updateInfo();
+                }
+            }
+        });
+    }
+
     public void selectDetail(LanguageServerTreeNode treeNode) {
         if (consoles == null || isDisposed()) {
             return;
@@ -647,25 +668,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
             }
         })
         .submit(AppExecutorUtil.getAppExecutorService());
-    }
-
-    /**
-     * Returns true if the command of the given language server node is editing and false otherwise.
-     *
-     * @return true if the command of the given language server node is editing and false otherwise.
-     */
-    public boolean isEditingCommand(LanguageServerTreeNode serverNode) {
-        if (consoles == null || isDisposed()) {
-            return false;
-        }
-        var serverPanel = consoles.getValue(serverNode, false);
-        if (serverPanel != null && serverPanel.isShowing()) {
-            LanguageServerView detailView = serverPanel.detailView;
-            if (detailView != null && detailView.getComponent().isShowing()) {
-                return detailView.isEditingCommand();
-            }
-        }
-        return false;
     }
 
     // -------------------------------------------------------------
@@ -726,6 +728,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     @Override
     public void dispose() {
         disposed = true;
+        explorer.getTreeModel().removeTreeModelListener(infoUpdater);
         if (consoles != null) {
             consoles.dispose();
         }
@@ -739,60 +742,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
     // -------------------------------------------------------------
     // ---------------- Methods used by the Console view -----------
     // -------------------------------------------------------------
-
-    private LanguageServerSettingsListener createSettingsChangeListener(@NotNull LanguageServerDefinition serverDefinition,
-                                                                        @NotNull LanguageServerView languageServerView) {
-        return (event) -> {
-            if (isDisposed()) {
-                return;
-            }
-            // Not while the detail saves itself: it has what it saves, and the events of a write of the folder of a
-            // language server which the project shares which failed would lose the edits, which it keeps (#2588)
-            if (event.languageServerId().equals(serverDefinition.getId()) && !languageServerView.isApplying()) {
-                loadDetailPanel(languageServerView);
-            }
-        };
-    }
-
-    @NotNull
-    private LanguageServerDefinitionListener createServerDefinitionListener(@NotNull LanguageServerDefinition serverDefinition,
-                                                                            @NotNull LanguageServerView languageServerView) {
-        return new LanguageServerDefinitionListener() {
-            @Override
-            public void handleAdded(@NotNull LanguageServerDefinitionListener.LanguageServerAddedEvent event) {
-                // Do nothing
-            }
-
-            @Override
-            public void handleRemoved(@NotNull LanguageServerDefinitionListener.LanguageServerRemovedEvent event) {
-                // Do nothing
-            }
-
-            @Override
-            public void handleChanged(@NotNull LanguageServerDefinitionListener.LanguageServerChangedEvent event) {
-                if (isDisposed()) {
-                    return;
-                }
-                if (event.serverDefinition == serverDefinition) {
-                    // The update of an installer, and a load of the folder of a language server which the project
-                    // shares, as by a pull, are taken where the detail has no edit, rather than by a reset, which would
-                    // lose its edits, also those which an Apply that couldn't write the folder kept (#2588)
-                    boolean selective = event.getUpdatedBy() == LanguageServerDefinitionEvent.UpdatedBy.INSTALLER
-                            || serverDefinition instanceof ProjectUserDefinedLanguageServerDefinition;
-                    ApplicationManager.getApplication().invokeLater(() -> {
-                        if (isDisposed()) {
-                            return;
-                        }
-                        if (selective) {
-                            languageServerView.syncInstallerUpdates();
-                        } else {
-                            loadDetailPanel(languageServerView);
-                        }
-                    });
-                }
-            }
-        };
-    }
 
     public void showTrace(@NotNull LanguageServerProcessTreeNode processTreeNode,
                           @NotNull String message) {
@@ -1047,14 +996,12 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private static final String NAME_VIEW_DETAIL = "detail";
         private static final String NAME_VIEW_CONSOLE = "console";
         private final Set<LanguageServerSettingsListener> settingsChangeListeners = new HashSet<LanguageServerSettingsListener>();
-        private final Set<LanguageServerDefinitionListener> serverDefinitionListeners = new HashSet<>();
-        // The configurations of the language server of the detail, which the store of the language server keeps: those
-        // of the IDE, or those of a language server which the project shares (#2588), which the settings listeners
-        // listen to too
-        private @Nullable LanguageServerSettings storeConfigurations;
-        private @Nullable MessageBusConnection enablementConnection;
         private JBTabbedPane tabbedPane;
-        private LanguageServerView detailView;
+        private final LanguageServerInfoPanel infoPanel;
+        // The process node, and null for the node of a language server
+        private final @Nullable LanguageServerProcessTreeNode processNode;
+        // Whether the language server was being installed when the Info tab was updated last
+        private boolean installing;
         private ConsoleView tracesConsoleView;
         private ConsoleTab tracesTab;
         private ActionListener enableTraceAction;
@@ -1075,19 +1022,22 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         private boolean titlesUpdatePending;
 
         public ConsoleContentPanel(@NotNull DefaultMutableTreeNode key) {
-            if (key instanceof LanguageServerTreeNode) {
-                // Create detail view
-                detailView = createDetailView((LanguageServerTreeNode) key);
-                Disposer.register(LSPConsoleToolWindowPanel.this, detailView);
-                add(detailView.getComponent(), NAME_VIEW_DETAIL);
-                configureDetailToolbar(detailView);
+            infoPanel = new LanguageServerInfoPanel(explorer, key, this::selectErrorsTab);
+            processNode = key instanceof LanguageServerProcessTreeNode process ? process : null;
+            tabbedPane = new JBTabbedPane();
+            tabbedPane.addTab(LanguageServerBundle.message("lsp.console.tabs.info.title"), null,
+                    ScrollPaneFactory.createScrollPane(infoPanel, true),
+                    LanguageServerBundle.message(processNode != null
+                            ? "lsp.console.tabs.info.process.tooltip"
+                            : "lsp.console.tabs.info.server.tooltip"));
+            if (processNode == null) {
+                add(tabbedPane, NAME_VIEW_DETAIL);
                 showDetail();
-            } else if (key instanceof LanguageServerProcessTreeNode) {
+            } else {
                 // Create the views of the tabs "LSP Trace", "Server Log" and "Errors"
-                tabbedPane = new JBTabbedPane();
                 add(tabbedPane, NAME_VIEW_CONSOLE);
 
-                var languageServer = ((LanguageServerProcessTreeNode) key).getLanguageServer();
+                var languageServer = processNode.getLanguageServer();
                 var serverDefinition = languageServer.getServerDefinition();
                 tracesConsoleView = createConsoleView(true, serverDefinition, project);
                 Disposer.register(LSPConsoleToolWindowPanel.this, tracesConsoleView);
@@ -1156,50 +1106,28 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 tracesTab.update();
                 logsTab.update();
                 showConsole();
+                showInstallation();
             }
         }
 
-        private LanguageServerView createDetailView(@NotNull LanguageServerTreeNode key) {
-            LanguageServerDefinition serverDefinition = key.getServerDefinition();
-            Project project = LSPConsoleToolWindowPanel.this.project;
-            // Create the language server panel with 'Server', 'Mappings', 'Configuration', 'Debug' tabs
-            LanguageServerView languageServerView = new LanguageServerView(serverDefinition, null, true, project);
-            loadDetailPanel(languageServerView);
+        /**
+         * Shows the current state and setup in the Info tab.
+         */
+        void updateInfo() {
+            infoPanel.update();
+            showInstallation();
+        }
 
-            // Track changes of definition + settings to reload the language server detail (command, mappings, etc):
-
-            // - 1. track changes of language server definition (command, mappings, etc) + associated settings (trace,
-            // error reporting kind)
-            var serverDefinitionListener = createServerDefinitionListener(serverDefinition, languageServerView);
-            LanguageServersRegistry.getInstance().addLanguageServerDefinitionListener(serverDefinitionListener);
-            // And of a language server which the project shares, which the registry doesn't tell (#2588)
-            ProjectLanguageServers.getInstance(project).addLanguageServerDefinitionListener(serverDefinitionListener);
-            serverDefinitionListeners.add(serverDefinitionListener);
-
-            // - 2. track changes of associated settings (trace, error reporting kind), and of the configurations, which
-            // the store of the language server keeps: those of the IDE, or those of a language server which the project
-            // shares (#2588), which a change of the language server of the IDE that it hides, of the same id, leaves
-            // as they are, and must not reload the detail, which would lose its edits
-            LanguageServerSettingsListener settingsChangeListener = createSettingsChangeListener(serverDefinition, languageServerView);
-            ProjectLanguageServerSettings.getInstance(getProject()).addSettingsListener(settingsChangeListener);
-            storeConfigurations = UserDefinedLanguageServerStore.of(serverDefinition).getConfigurations();
-            storeConfigurations.addSettingsListener(settingsChangeListener);
-            settingsChangeListeners.add(settingsChangeListener);
-
-            // - 3. track whether the user switched it off or on, which shows in two check boxes only: Disable from the
-            // tree keeps the edits of the other fields which aren't applied yet
-            enablementConnection = ApplicationManager.getApplication().getMessageBus().connect(languageServerView);
-            enablementConnection.subscribe(LanguageServerEnablementListener.TOPIC, (languageServerId, scopeProject, enabled) -> {
-                if (languageServerId.equals(serverDefinition.getId()) && (scopeProject == null || scopeProject == project)) {
-                    invokeLaterIfNeeded(() -> {
-                        if (!isDisposed()) {
-                            languageServerView.resetEnablement();
-                        }
-                    });
-                }
-            });
-
-            return languageServerView;
+        /**
+         * Goes on from the Info tab to the tab "LSP Trace" once an installation runs, which prints there, and leaves
+         * another tab which the user selected.
+         */
+        private void showInstallation() {
+            boolean wasInstalling = installing;
+            installing = processNode != null && processNode.getServerStatus() == ServerStatus.installing;
+            if (installing && !wasInstalling && tabbedPane.getSelectedIndex() == INFO_TAB) {
+                tabbedPane.setSelectedIndex(TRACES_TAB);
+            }
         }
 
         public void showConsole() {
@@ -1342,30 +1270,8 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                         projectSettings.removeSettingsListener(settingsChangeListener);
                     }
                 }
-                if (storeConfigurations != null) {
-                    storeConfigurations.removeSettingsListener(settingsChangeListener);
-                }
             }
             settingsChangeListeners.clear();
-            storeConfigurations = null;
-            var registry = LanguageServersRegistry.getInstance();
-            if (registry != null) {
-                for (var serverDefinitionListener : serverDefinitionListeners) {
-                    registry.removeLanguageServerDefinitionListener(serverDefinitionListener);
-                }
-            }
-            var projectServers = ProjectLanguageServers.getInstanceIfCreated(project);
-            if (projectServers != null) {
-                for (var serverDefinitionListener : serverDefinitionListeners) {
-                    projectServers.removeLanguageServerDefinitionListener(serverDefinitionListener);
-                }
-            }
-            serverDefinitionListeners.clear();
-            if (enablementConnection != null) {
-                // The detail view, which it is disposed with, stays until the LSP Consoles close
-                enablementConnection.disconnect();
-                enablementConnection = null;
-            }
             super.dispose();
             // Both are registered on the tool window panel, which would keep them until the project closes
             if (tracesConsoleView != null) {

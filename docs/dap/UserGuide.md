@@ -841,7 +841,7 @@ session on.
 ![DAP settings/Installer](./images/DAP_settings_installer.png)
 
 The `Installer` tab of a user-defined debug adapter has three links, with a console, to check or run its installer by
-hand, without starting a debug session, as the LSP console does for a language server: `Check Installation`,
+hand, without starting a debug session: `Check Installation`,
 `Run Installation` and `Check / Run Installation`.
 
 The `Installer` tab of the debug session has the same three links, which run the installer again. Its console shows the

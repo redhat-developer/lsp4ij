@@ -258,6 +258,7 @@ public class LanguageServerWrapper implements Disposable {
     private volatile boolean disposed;
 
     private LanguageServerException serverError;
+    private volatile @Nullable ServerNotInstalledException notInstalledError;
     private Long currentProcessId;
     private List<String> currentProcessCommandLines;
     private String connectionDescription;
@@ -545,7 +546,8 @@ public class LanguageServerWrapper implements Disposable {
      * Restarts this language server instance as {@link #restart()} does, but connects again only the open files that it
      * serves, so that the other instances of its definition stay as they are, also when they are stopped.
      */
-    synchronized void restartOnItsOwn() {
+    @ApiStatus.Internal
+    public synchronized void restartOnItsOwn() {
         restart(true);
     }
 
@@ -588,6 +590,7 @@ public class LanguageServerWrapper implements Disposable {
             restartNanos.clear();
             numberOfRestartAttempts = 0;
             serverError = null;
+            notInstalledError = null;
             setEnabled(true);
             if (askAgainToInstall()) {
                 // The installer starts the language server once the user installs it
@@ -1328,8 +1331,18 @@ public class LanguageServerWrapper implements Disposable {
             errorNotification = null;
             notification.expire();
         }
+        notInstalledError = error;
         addServerEnd(error);
         getLanguageServerLifecycleManager().onError(this, error);
+    }
+
+    /**
+     * Returns the error which said last that this language server isn't installed, and how to install it, or null if
+     * there is none since its last restart.
+     */
+    @ApiStatus.Internal
+    public @Nullable ServerNotInstalledException getNotInstalledError() {
+        return notInstalledError;
     }
 
     /**

@@ -9,6 +9,8 @@ package com.redhat.devtools.lsp4ij;
 
 import com.intellij.notification.Notification;
 import com.intellij.notification.Notifications;
+import com.intellij.mock.Mock;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -26,6 +28,8 @@ import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.containers.ContainerUtil;
+import com.intellij.testFramework.ServiceContainerUtil;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl;
 import com.redhat.devtools.lsp4ij.client.features.FileUriSupport;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -845,6 +849,36 @@ public class LanguageServerInstancesTest extends LSPCodeInsightFixtureTestCase {
         waitUntilStarted(a);
         assertTrue(a.isEnabled());
         assertSameElements(wrappersOf(serversOf(file("a/two.per-folder"))), a);
+    }
+
+    public void testRestartInTheLSPConsolesLeavesAPausedInstancePaused() throws Exception {
+        var fileOfA = file("a/one.per-folder");
+        var fileOfB = file("b/one.per-folder");
+        var a = instanceOf(fileOfA);
+        var b = instanceOf(fileOfB);
+        // As Pause does
+        waitFor(b.stop());
+        assertEquals(ServerStatus.stopped, b.getServerStatus());
+        int servers = definition.servers.size();
+        // Both files are open, without an editor, which asks for the language servers of its file by itself, as for its
+        // code vision, and so would start the paused one
+        ServiceContainerUtil.replaceService(myFixture.getProject(), FileEditorManager.class,
+                new Mock.MyFileEditorManager() {
+                    @Override
+                    public VirtualFile @NotNull [] getOpenFiles() {
+                        return new VirtualFile[]{fileOfB.getVirtualFile(), fileOfA.getVirtualFile()};
+                    }
+                }, getTestRootDisposable());
+
+        RestartServerAction.restart(a);
+
+        PlatformTestUtil.waitWithEventsDispatching("The file must be connected again",
+                () -> a.getServerStatus() == ServerStatus.started
+                        && a.isConnectedTo(a.toUri(fileOfA.getVirtualFile())), TIMEOUT);
+        // The restart asks for the language servers of both files together
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        assertEquals(ServerStatus.stopped, b.getServerStatus());
+        assertEquals("only the restarted instance has a new server", servers + 1, definition.servers.size());
     }
 
     public void testTooManyFailedStartsOfOneInstanceLeaveTheOthersWorking() throws Exception {

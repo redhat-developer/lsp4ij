@@ -257,8 +257,7 @@ Here are configuration sample with the [typescript-language-server](https://gith
 A property set to `null` in `Configuration` or `Initialization Options` reaches the language server as `null`, so that
 it can reset that setting to its default.
 
-Once the language server is created, its settings page and the LSP console also have a `Configuration` for this
-project, which is merged over the `Configuration` of all projects, see
+Once the language server is created, its settings page also has a `Configuration` for this project, which is merged over the `Configuration` of all projects, see
 [Configuration of a project](./UserGuide.md#configuration-of-a-project). A user-defined language server has an id of
 its own in each IDE, so the shared settings of the project store too the id of its template and its name, which find
 the language server of another member of the team, or the one which you create again once you removed it, if exactly
@@ -270,8 +269,7 @@ LSP4IJ must be able to read the JSON fields: `Configuration`, `Initialization Op
 single-quoted strings are accepted, but a missing brace or a trailing comma is not. `Configuration`,
 `Initialization Options` and `Experimental` must stay readable once their macros, such as `$PROJECT_DIR$`, are
 expanded, which a Windows path in a string may not. A language server with a field that can't be read is not saved:
-the `New Language Server` dialog lists the errors and disables `OK`, and the settings page and the `Apply` action of
-the LSP console show the error.
+the `New Language Server` dialog lists the errors and disables `OK`, and the settings page shows the error.
 
 ### Debug tab
 
@@ -291,10 +289,9 @@ with task to execute like:
 ![Installer tab](images/user-defined-ls/InstallUserDefinedLanguageServer.png)
 
 A language server created with this JSON runs it at its first start, see
-[When the installer runs](./Installer.md#when-the-installer-runs). In the LSP console, the tab
-also has the links `Check Installation`, `Run Installation` and `Check / Run Installation`, which run the JSON of the
-tab and show its output next to it; a link whose task the JSON doesn't have says that there is nothing to check or to
-install. See [here](./Installer.md)
+[When the installer runs](./Installer.md#when-the-installer-runs). `Install if Needed` and `Reinstall`, in the context
+menu of the language server on the settings page and in the LSP console, run it once it is applied, and its output shows
+in the `LSP Trace` tab of the LSP console. See [here](./Installer.md)
 to understand how to write this JSON installer descriptor.
 
 ### Workspace Folders tab

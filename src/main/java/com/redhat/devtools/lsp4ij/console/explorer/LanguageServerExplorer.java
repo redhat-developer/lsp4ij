@@ -34,7 +34,6 @@ import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.*;
-import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -134,6 +133,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                     treeModel.nodeChanged(node);
                 }
             }
+            // The command, the mappings and the other settings which the Info tabs show (#3066)
+            String languageServerId = event.serverDefinition.getId();
+            invokeLaterIfNeeded(() -> refreshServerNode(languageServerId));
         }
     };
 
@@ -322,13 +324,16 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 group.addSeparator();
                 if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
                     // In the order and the groups of the settings page of the language servers (#2765): new, delete |
-                    // export | install if needed, reinstall, with Edit Server, which only the LSP Consoles have, after
-                    // delete
+                    // export | install if needed, reinstall, with Edit Settings, which only the LSP Consoles have,
+                    // after delete
                     group.add(new OpenLanguageServerDialogAction(getProject()));
                     group.add(new DeleteServerAction(languageServerDefinition));
                     group.add(new EditServerAction(languageServerDefinition));
                     group.addSeparator();
                     group.add(new ExportServerAction(Collections.singletonList(languageServerDefinition)));
+                } else {
+                    // The settings are only on the settings page, for the language server of a plugin too (#3066)
+                    group.add(new EditServerAction(languageServerDefinition));
                 }
                 if (languageServerDefinition.hasInstaller()) {
                     group.addSeparator();
@@ -339,41 +344,18 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 // Compute popup menu actions for Language Server process node
                 var serverStatus = processTreeNode.getServerStatus();
                 var serverWrapper = processTreeNode.getLanguageServer();
-                if (processTreeNode.isDisabled()) {
-                    // In place of Restart, which for an instance of a definition with several would start the other
-                    // instances too
-                    group.add(ActionManager.getInstance().getAction(EnableAndStartServerAction.ACTION_ID));
-                } else {
-                    switch (serverStatus) {
-                        case starting:
-                        case started:
-                            // Stop and disable the language server action
-                            if (serverWrapper.getClientFeatures().canStopServerByUser()) {
-                                AnAction stopServerAction = ActionManager.getInstance().getAction(StopServerAction.ACTION_ID);
-                                group.add(stopServerAction);
-                            }
-                            if (IntelliJPlatformUtils.isDevMode()) {
-                                // In dev mode, enable the "Pause" action
-                                AnAction pauseServerAction = ActionManager.getInstance().getAction(PauseServerAction.ACTION_ID);
-                                group.add(pauseServerAction);
-                            }
-                            break;
-                        case stopping:
-                        case stopped:
-                        case installed:
-                        // Not installed, as when the user answered Not now to the question of its installer, which a
-                        // restart asks again (#1958)
-                        case not_installed:
-                            // Restart language server action
-                            AnAction restartServerAction = ActionManager.getInstance().getAction(RestartServerAction.ACTION_ID);
-                            group.add(restartServerAction);
-                            break;
-                    }
+                // Enable and Start in place of Restart for one which is switched off: for an instance of a definition
+                // with several, Restart would start the other instances too
+                for (String actionId : processTreeNode.getActionIds()) {
+                    group.add(ActionManager.getInstance().getAction(actionId));
                 }
                 // It switches the whole language server off, as on its own node
                 if (LanguageServerEnablement.canUserDisable(serverWrapper.getServerDefinition(), getProject())) {
                     group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
                 }
+                group.addSeparator();
+                // For the whole language server too, as its Info tab has it
+                group.add(new EditServerAction(serverWrapper.getServerDefinition()));
 
                 if (serverStatus != ServerStatus.starting &&
                         serverStatus != ServerStatus.stopping &&
@@ -616,14 +598,5 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
             }
         })
         .submit(AppExecutorUtil.getAppExecutorService());
-    }
-
-    /**
-     * Returns true if the command of the given language server node is editing and false otherwise.
-     *
-     * @return true if the command of the given language server node is editing and false otherwise.
-     */
-    public boolean isEditingCommand(LanguageServerTreeNode serverNode) {
-        return panel.isEditingCommand(serverNode);
     }
 }
