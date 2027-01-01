@@ -549,6 +549,11 @@ server starts for the open files which it serves, a removed one stops, and a cha
 as when you apply them in its settings. It starts again in the same cases, as for a new command, and gets a new
 configuration through `workspace/didChangeConfiguration`.
 
+The editor completes the keys of a `template.json` in `.lsp4ij/lsp`, shows what each is, and marks a wrong value, as an
+unknown `mode` of a `socket`, with the [JSON Schema](../src/main/resources/jsonSchema/languageServerTemplate.schema.json)
+of its [fields](./UserDefinedLanguageServerTemplate.md#fields). A key which LSP4IJ doesn't know isn't marked, as a later
+version may have it. Since LSP4IJ 0.31.3.
+
 ### Template updates of the language servers of the project
 
 A language server of the project created from a template is offered the [updates of its

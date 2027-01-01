@@ -630,6 +630,10 @@ then, the page doesn't show the change, and `Apply` tells you that the folder ch
 settings and open them again, which shows it, before you make your edits; `Apply` again writes all the values of the
 page over the change.
 
+The editor completes the keys of a `template.json` in `.lsp4ij/dap`, shows what each is, and marks a wrong value, with the
+[JSON Schema](../../src/main/resources/jsonSchema/debugAdapterTemplate.schema.json) of its [fields](#template-descriptor).
+A key which LSP4IJ doesn't know isn't marked, as a later version may have it. Since LSP4IJ 0.31.3.
+
 The context menu of the list moves and copies debug adapters, which keep their id, so that the run configurations
 still find them, and their debug configurations, which the run configurations of the project select:
 

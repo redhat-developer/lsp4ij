@@ -1,0 +1,279 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LSP4IJ language server",
+  "description": "The template.json of a language server: of a template, or of a language server which a project shares in .lsp4ij/lsp. See https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServerTemplate.md#template-descriptor",
+  "type": "object",
+  "properties": {
+    "id": {
+      "description": "The id of the template. In .lsp4ij, the id of the language server, a UUID: with another id, or none, its folder gives the id, and the id here is the one of its template.",
+      "type": "string"
+    },
+    "templateId": {
+      "description": "In .lsp4ij: the id of the template which the language server was created from, for its updates.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The name of the language server.",
+      "type": "string"
+    },
+    "language": {
+      "description": "The languages of the template, as \"C, C++, Objective-C\", which the Choose template... popup shows. It is only shown: the files are those of the mappings.",
+      "type": "string"
+    },
+    "type": {
+      "description": "The name of the server of the template, as \"Metals\" for Scala, which the Choose template... popup shows. Leave it out when the id is that name.",
+      "type": "string"
+    },
+    "description": {
+      "description": "One sentence about the language server, for the tooltip in the Choose template... popup.",
+      "type": "string"
+    },
+    "url": {
+      "description": "The page of the instructions, which the settings link. Without it, a template has its page in the documentation of LSP4IJ, https://github.com/redhat-developer/lsp4ij/tree/main/docs/user-defined-ls/<id>.md; null gives no link.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "programArgs": {
+      "description": "The command which starts the language server, by OS. It can take macros, as $USER_HOME$ and $PROJECT_DIR$, ${port}, ${instanceRoot}, and the inputs as ${input:id}.",
+      "type": "object",
+      "properties": {
+        "default": {
+          "description": "The command of each OS which has none of its own.",
+          "type": "string"
+        },
+        "windows": {
+          "description": "The command on Windows.",
+          "type": "string"
+        },
+        "mac": {
+          "description": "The command on macOS.",
+          "type": "string"
+        },
+        "unix": {
+          "description": "The command on Linux and other Unix systems.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "workingDir": {
+      "description": "The working directory. Without it, the language server runs in the directory of the project, or in the root of each instance.",
+      "type": "string"
+    },
+    "inputs": {
+      "description": "The values which the command takes as ${input:id}, which the user or the installer fills in. Since LSP4IJ 0.30.3.",
+      "type": "array",
+      "items": {
+        "description": "A value of the command.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The id of the input, which the command takes as ${input:id}. Unique in the file.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What the input is, as the settings show it.",
+            "type": "string"
+          },
+          "optional": {
+            "description": "true: the language server starts without the input, and without the argument which takes it.",
+            "type": "boolean",
+            "default": false
+          },
+          "filledBy": {
+            "description": "installer: the setInput task of the installer sets the input. Without it, the user fills it in.",
+            "type": "string",
+            "enum": [
+              "installer"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "description"
+        ]
+      }
+    },
+    "socket": {
+      "description": "How LSP4IJ talks to the language server over a TCP socket. Without it, it uses the standard input and output, unless transports lists only socket modes.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "attach: LSP4IJ connects to a language server which runs already. startAndConnect: it starts the language server, which listens, and connects to it. startAndAccept: it listens, and starts the language server, which connects to it. stdio: the standard input and output.",
+          "type": "string",
+          "enum": [
+            "stdio",
+            "attach",
+            "startAndConnect",
+            "startAndAccept"
+          ]
+        },
+        "host": {
+          "description": "The host name or the IP address, for attach only. The loopback address by default.",
+          "type": "string"
+        },
+        "port": {
+          "description": "The port. 0 lets LSP4IJ choose a free one, except with attach.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "transports": {
+      "description": "The transports which the language server supports, for the hints of the New Language Server dialog and the settings.",
+      "type": "array",
+      "items": {
+        "description": "A transport.",
+        "type": "object",
+        "properties": {
+          "mode": {
+            "description": "The transport, as the mode of socket.",
+            "type": "string",
+            "enum": [
+              "stdio",
+              "attach",
+              "startAndConnect",
+              "startAndAccept"
+            ]
+          },
+          "argument": {
+            "description": "The argument of the command for this transport, as --stdio or --socket=${port}.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    "expandConfiguration": {
+      "description": "true sends a name with dots in the configuration, as \"css.validate\", as nested objects.",
+      "type": "boolean",
+      "default": false
+    },
+    "disablePromotionFor": {
+      "description": "The ids of the plugins which, while one is installed, keep the template out of the banner which suggests templates for a file.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "promotable": {
+      "description": "false keeps the template out of the banner which suggests templates for a file.",
+      "type": "boolean",
+      "default": true
+    },
+    "env": {
+      "$ref": "#/definitions/env"
+    },
+    "fileTypeMappings": {
+      "description": "The files of the language server, by file type or by file name.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/fileTypeMapping"
+      }
+    },
+    "languageMappings": {
+      "description": "The files of the language server, by IntelliJ language.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/languageMapping"
+      }
+    },
+    "minLsp4ijVersion": {
+      "description": "The earliest version of LSP4IJ which reads the file, as \"0.31.0\": an earlier LSP4IJ, from 0.30.3 on, refuses it. Without it, every version reads the file.",
+      "type": "string",
+      "pattern": "^\\d{1,9}(\\.\\d{1,9})*([^.\\d].*)?$"
+    },
+    "lastChanged": {
+      "description": "The release of LSP4IJ of the last change of the template which its users should get, as \"0.31.1\".",
+      "type": "string"
+    },
+    "ignoredTemplateVersion": {
+      "description": "In .lsp4ij: the version of the template whose update the project ignores, as Ignore this version writes it.",
+      "type": "string"
+    },
+    "dev": {
+      "description": "true lists the template only when the IDE runs with idea.plugin.in.sandbox.mode, as runIde does.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "definitions": {
+    "env": {
+      "description": "The environment variables. A template gives them to the server created from it; a project doesn't share them, so LSP4IJ doesn't read them in .lsp4ij.",
+      "type": "object",
+      "properties": {
+        "variables": {
+          "description": "The names and the values of the variables.",
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "includeSystemEnvironmentVariables": {
+          "description": "true passes the environment variables of the IDE too.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "fileTypeMapping": {
+      "description": "The files of a file type, or with names which match a pattern.",
+      "type": "object",
+      "properties": {
+        "fileType": {
+          "description": "The name of a file type, file name patterns, or both, which gives two mappings.",
+          "type": "object",
+          "properties": {
+            "name": {
+              "description": "The name of an IntelliJ file type, as \"TypeScript\".",
+              "type": "string"
+            },
+            "patterns": {
+              "description": "File name patterns, as \"*.ts\".",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "languageId": {
+          "description": "The language id of the files in LSP, as \"typescript\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fileType"
+      ]
+    },
+    "languageMapping": {
+      "description": "The files of an IntelliJ language.",
+      "type": "object",
+      "properties": {
+        "language": {
+          "description": "The id of an IntelliJ language, as \"TypeScript\".",
+          "type": "string"
+        },
+        "languageId": {
+          "description": "The language id of the files in LSP, as \"typescript\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language"
+      ]
+    }
+  }
+}
