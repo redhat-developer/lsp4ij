@@ -1,1 +1,14 @@
-{}
+{
+  "vsCodeSettings": {
+    "sections": [
+      "vue",
+      "typescript",
+      "javascript",
+      "html",
+      "css",
+      "scss",
+      "less",
+      "emmet"
+    ]
+  }
+}

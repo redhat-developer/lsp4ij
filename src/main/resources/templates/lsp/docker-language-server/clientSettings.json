@@ -1,1 +1,7 @@
-{}
+{
+  "vsCodeSettings": {
+    "sections": [
+      "docker.lsp"
+    ]
+  }
+}

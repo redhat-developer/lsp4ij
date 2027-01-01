@@ -12,7 +12,9 @@ package com.redhat.devtools.lsp4ij.client;
 
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Objects;
@@ -50,7 +52,8 @@ public class SettingsLanguageListener implements LanguageServerSettingsListener 
                 // restart all started language servers
                 // which matches the server definition.
                 restartLanguageServer();
-            } else if (event.configurationContentChanged() || event.expandConfigurationChanged()) {
+            } else if (event.configurationContentChanged() || event.expandConfigurationChanged()
+                    || event.configurationSchemaContentChanged() && isVSCodeSettingsOutdated()) {
                 // Case 2: configuration has changed, or whether its dotted keys are expanded:
                 // Try to get the user defined configuration and
                 // push it with 'workspaceService/didChangeConfiguration' to the all started language servers
@@ -65,6 +68,16 @@ public class SettingsLanguageListener implements LanguageServerSettingsListener 
                 }
             }
         }
+    }
+
+    /**
+     * Returns true if the JSON Schema, which changed, gives the language server other settings of
+     * {@code .vscode/settings.json}, as it has other sections (#2920).
+     */
+    private boolean isVSCodeSettingsOutdated() {
+        return client.getServerDefinition() instanceof UserDefinedLanguageServerDefinition
+                && !project.isDefault() && !project.isDisposed()
+                && VSCodeSettings.getInstance(project).isOutdated(client);
     }
 
     private void restartLanguageServer() {

@@ -526,7 +526,9 @@ If you need to send a `workspace/didChangeConfiguration` with your settings, you
 
 By default, `createSettings()` returns the `Configuration` of the settings of the language server: the configuration
 of all projects, with the configuration of the project merged over it when the project has one (see
-[Configuration of a project](./UserGuide.md#configuration-of-a-project)). When either changes, LSP4IJ sends the
+[Configuration of a project](./UserGuide.md#configuration-of-a-project)). Between the two, a user-defined language
+server, but no language server of a plugin, gets the
+[settings of `.vscode/settings.json`](./UserGuide.md#settings-of-vscodesettingsjson). When one changes, LSP4IJ sends the
 settings with `workspace/didChangeConfiguration`, restarts the language server, or does nothing, as
 `LSPConfigurationFeature#getOnConfigurationChanged()` says. A client which overrides `createSettings()` sends its own
 settings instead; it can start from `super.createSettings()`, which returns a new tree at each call, so that the
@@ -1264,7 +1266,7 @@ CommandExecutor.executeCommand(commandContext)
 
 # Workspace Configuration
 
-[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented: a section of a request is looked up in the settings of `LanguageClientImpl#createSettings()`, which by default are the configuration of the project merged over the configuration of all projects (see [workspace/didChangeConfiguration](#workspacedidchangeconfiguration)). To answer with your own settings, override:
+[workspace/configuration](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#workspace_configuration) is implemented: a section of a request is looked up in the settings of `LanguageClientImpl#createSettings()`, which by default are the configuration of the project merged over the configuration of all projects, with the settings of `.vscode/settings.json` between them for a user-defined language server (see [workspace/didChangeConfiguration](#workspacedidchangeconfiguration)). To answer with your own settings, override:
 
  * `LanguageClientImpl#createSettings()`, which must return a Gson JsonObject of your configuration;
  * or `LanguageClientImpl#findSettings(String section)` if you don't want to work with GSon JsonObject.

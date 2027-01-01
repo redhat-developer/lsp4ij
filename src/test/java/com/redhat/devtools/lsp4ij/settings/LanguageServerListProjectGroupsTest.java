@@ -71,6 +71,7 @@ import com.redhat.devtools.lsp4ij.project.StoredInRow;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.ui.VSCodeSettingsHint;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
@@ -445,7 +446,10 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         var ideView = ((LanguageServerConfigurable) nodeOf(ideServer).getConfigurable()).getView();
         assertNotNull(ideView);
         assertTrue("a language server of the IDE is stored in the IDE",
-                UIUtil.uiTraverser(ideView.getComponent()).filter(ActionLink.class).isEmpty());
+                UIUtil.uiTraverser(ideView.getComponent()).filter(ActionLink.class)
+                        // Hidden without a .vscode/settings.json
+                        .filter(shown -> !(shown.getParent() instanceof VSCodeSettingsHint))
+                        .isEmpty());
     }
 
     public void testCopyToProjectKeepsTheIdAndTheConfigurationsOfTheLanguageServer() throws Exception {
