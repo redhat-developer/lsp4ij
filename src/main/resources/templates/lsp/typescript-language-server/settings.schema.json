@@ -180,7 +180,7 @@
             }
           }
         },
-        "implementationCodeLens": {
+        "implementationsCodeLens": {
           "type": "object",
           "title": "TypeScript implementation code lens settings",
           "properties": {
@@ -285,7 +285,7 @@
               },
               "title": "Auto-import file exclude patterns",
               "description": "Glob patterns of files to exclude from auto imports. Relative paths are resolved relative to the workspace root.",
-              "default": "shortest"
+              "default": []
             },
             "disableSuggestions": {
               "type": "boolean",
@@ -458,7 +458,6 @@
               "default": false
             },
             "organizeImportsIgnoreCase": {
-              "type": "object",
               "oneOf": [
                 {
                   "type": "boolean"
@@ -503,7 +502,6 @@
               "default": true
             },
             "organizeImportsCaseFirst": {
-              "type": "object",
               "oneOf": [
                 {
                   "type": "boolean"

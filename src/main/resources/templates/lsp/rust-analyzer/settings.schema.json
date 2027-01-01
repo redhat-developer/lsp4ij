@@ -191,11 +191,14 @@
       ]
     },
     "rust-analyzer.debug.sourceFileMap": {
-      "type": [
-        "object",
-        "string"
+      "anyOf": [
+        {
+          "type": "object"
+        },
+        {
+          "const": "auto"
+        }
       ],
-      "const": "auto",
       "description": "Optional source file mappings passed to the debug engine.",
       "default": {
         "/rustc/\u003cid\u003e": "${env:USERPROFILE}/.rustup/toolchains/\u003ctoolchain-id\u003e/lib/rustlib/src/rust"

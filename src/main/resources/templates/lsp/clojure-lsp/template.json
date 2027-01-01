@@ -3,7 +3,7 @@
   "name": "Clojure LSP",
   "language": "Clojure",
   "description": "The language server of Clojure; the clojure-lsp-intellij plugin integrates it with more features",
-  "lastChanged": "0.31.0",
+  "lastChanged": "0.31.3",
   "programArgs": {
     "windows": "\"$USER_HOME$/.lsp4ij/lsp/clojure-lsp/clojure-lsp.exe\"",
     "default": "\"$USER_HOME$/.lsp4ij/lsp/clojure-lsp/clojure-lsp\""

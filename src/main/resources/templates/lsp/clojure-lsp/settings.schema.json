@@ -530,8 +530,7 @@
                 }
               }
             ],
-            "markdownDescription": "Code to evaluate in the CLJ REPL once it has been created. You can use either a string or an array of strings. If you use an array, the strings will be joined with a newline character to form the resulting code.",
-            "required": false
+            "markdownDescription": "Code to evaluate in the CLJ REPL once it has been created. You can use either a string or an array of strings. If you use an array, the strings will be joined with a newline character to form the resulting code."
           },
           "menuSelections": {
             "type": "object",
