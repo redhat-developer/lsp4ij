@@ -63,8 +63,8 @@ IntelliJ has no TextMate grammar for Zig, and LSP4IJ installs one automatically:
 It installs no grammars in these cases:
 
 * Your IDE has colors for Zig already, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).
 
 The semantic tokens of ZLS color the names on top of them.

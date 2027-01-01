@@ -31,8 +31,8 @@ template, `wgsl-analyzer` (`wgsl-analyzer.exe` on Windows), the wgsl-analyzer on
 installation fails.
 
 To install the server yourself, download and extract that asset, set the command in the `Server` tab to the
-executable, or keep the command of the template if `wgsl-analyzer` is on the `PATH`, and empty the `Installer` tab
-before you click **OK**, so that LSP4IJ doesn't install the server.
+executable, or keep the command of the template if `wgsl-analyzer` is on the `PATH`, and remove the `check` and the
+`run` in the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
 
 ### Troubleshooting Installation
 
@@ -57,6 +57,6 @@ It installs no grammars in these cases:
 * Your IDE has colors for WGSL or WESL already, as of a plugin or of your own bundle in
   `Settings | Editor | TextMate Bundles`. If it has them for only one of the two, add a bundle for the other one
   there.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

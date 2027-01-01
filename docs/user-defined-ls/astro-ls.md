@@ -35,10 +35,10 @@ fix it, take the [update of its template](../UserGuide.md#template-updates), and
 `npm install typescript@6 --force` in `$USER_HOME$/.lsp4ij/lsp/astro-ls`.
 
 To install the server yourself, run `npm install -g @astrojs/language-server prettier-plugin-astro typescript@6`, keep
-the command of the template, `astro-ls --stdio` (`astro-ls.cmd --stdio` on Windows), and empty the `Installer` tab
-before you click **OK**, so that LSP4IJ doesn't install the server. Then set `typescript.tsdk` in the
-`Initialization Options` to `typescript/lib` in the directory that `npm root -g` prints, such as
-`/usr/local/lib/node_modules/typescript/lib`. The template sets it to
+the command of the template, `astro-ls --stdio` (`astro-ls.cmd --stdio` on Windows), and remove the `check` and the
+`run` in the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server. Then set
+`typescript.tsdk` in the `Initialization Options` to `typescript/lib` in the directory that `npm root -g` prints, such
+as `/usr/local/lib/node_modules/typescript/lib`. The template sets it to
 `$USER_HOME$/.lsp4ij/lsp/astro-ls/node_modules/typescript/lib`, which only the installer creates.
 
 ### Troubleshooting Installation
@@ -63,6 +63,6 @@ It installs no grammars in these cases:
 
 * Your IDE has colors for Astro already, as of a plugin or of your own bundle in
   `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

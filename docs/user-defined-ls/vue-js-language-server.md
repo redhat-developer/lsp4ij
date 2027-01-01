@@ -35,8 +35,8 @@ The template also fills:
 
 To install the server yourself, run `npm install -g @vue/language-server@2 typescript@6`, keep the command of the template,
 `vue-language-server --stdio` (`vue-language-server.cmd --stdio` on Windows), set `typescript.tsdk` to the `lib` folder
-of that TypeScript, as `C:/Users/${user.name}/AppData/Roaming/npm/node_modules/typescript/lib` on Windows, and empty
-the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
+of that TypeScript, as `C:/Users/${user.name}/AppData/Roaming/npm/node_modules/typescript/lib` on Windows, and remove
+the `check` and the `run` in the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
 
 ## Use version 3
 
@@ -79,6 +79,6 @@ open files get their colors without a restart of the IDE.
 It installs no grammars in these cases:
 
 * Your IDE has colors for Vue already, as of a plugin or of your own bundle in `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

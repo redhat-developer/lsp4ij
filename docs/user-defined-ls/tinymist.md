@@ -32,7 +32,7 @@ If the GitHub API gives no release, it looks for the latest one without the API,
 gives none either.
 
 To use a `tinymist` of your own, as one which a package manager installed, set the command to its path followed by
-`lsp`, and empty the `Installer` tab before you click `OK`.
+`lsp`, and remove the `check` and the `run` in the `Installer` tab before you click `OK`.
 
 ## Configure the language server
 
@@ -65,6 +65,6 @@ It installs no grammars in these cases:
 
 * Your IDE has colors for Typst already, as of a plugin or of your own bundle in
   `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

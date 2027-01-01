@@ -26,8 +26,8 @@ To enable Scala language support in your IDE, you can integrate [Scala Language 
    ![Metals in LSP Console](../images/user-defined-ls/metals/MetaLSInLSPConsole.png)
 
 To install Metals yourself, read [How to start Metals?](https://scalameta.org/metals/docs/integrations/new-editor#starting-the-server),
-set the command to the launcher you created, and empty the `Installer` tab before you click **OK**, so that LSP4IJ
-doesn't install the server.
+set the command to the launcher you created, and remove the `check` and the `run` in the `Installer` tab before you
+click **OK**, so that LSP4IJ doesn't install the server.
 
 ## Syntax highlighting
 
@@ -40,6 +40,6 @@ It installs no grammars in these cases:
 
 * Your IDE has colors for Scala already, as of a plugin or of your own bundle in
   `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).

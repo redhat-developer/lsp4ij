@@ -16,7 +16,8 @@ https://svelte.dev/
    on your PATH.
 
    To install the server yourself, run `npm install -g svelte-language-server`, keep the command of the template, and
-   empty the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the server.
+   remove the `check` and the `run` in the `Installer` tab before you click **OK**, so that LSP4IJ doesn't install the
+   server.
 
    ![Svelte LS template](../images/user-defined-ls/svelte-language-server/select_template.png)
 
@@ -31,6 +32,6 @@ It installs no grammars in these cases:
 
 * Your IDE has colors for Svelte already, as of a plugin or of your own bundle in
   `Settings | Editor | TextMate Bundles`.
-* The `Installer` tab of the server is empty, as for a server which you installed yourself. To have the colors too,
-  remove only the `check` and the `run` of the installer, and keep its `start`.
+* The `Installer` tab of the server has no `start`, as it is empty. Copy the `start` of a new server from the template
+  into it, without its `check` and `run` if you installed the server yourself.
 * You created the server before LSP4IJ 0.31.3. Take the [update of its template](../UserGuide.md#template-updates).
