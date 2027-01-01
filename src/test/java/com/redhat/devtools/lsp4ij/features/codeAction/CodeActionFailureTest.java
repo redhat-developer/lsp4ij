@@ -77,9 +77,7 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
 
     public void testAnErrorOfTheResolveIsShown() {
         var intention = intention();
-        MockLanguageServer.INSTANCE.getTextDocumentService().setResolveCodeActionProcessor(codeAction ->
-                CompletableFuture.failedFuture(new ResponseErrorException(
-                        new ResponseError(ResponseErrorCode.InternalError, "No <type> found", null))));
+        resolveFailsWith(ResponseErrorCode.InternalError, "No <type> found");
 
         invoke(intention);
 
@@ -99,6 +97,28 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
         invoke(intention);
 
         assertHint(LanguageServerBundle.message("lsp.intention.code.action.server.stopped", TITLE, serverName()));
+    }
+
+    /**
+     * The stop cancels the request, and the language server can answer that before the request ends here (#3060).
+     */
+    public void testTheAnswerToTheCancellationOfAStopIsShownAsTheStop() {
+        var intention = intention();
+        resolveFailsWith(ResponseErrorCode.RequestCancelled, "The request has been cancelled");
+
+        invoke(intention);
+
+        assertHint(LanguageServerBundle.message("lsp.intention.code.action.server.stopped", TITLE, serverName()));
+    }
+
+    public void testACancellationOfTheLanguageServerItselfIsShownAsItsError() {
+        var intention = intention();
+        resolveFailsWith(ResponseErrorCode.ServerCancelled, "Too busy");
+
+        invoke(intention);
+
+        assertHint(LanguageServerBundle.message("lsp.intention.code.action.resolve.error", TITLE, serverName(),
+                "Too busy"));
     }
 
     public void testALanguageServerWhichCannotStartIsShown() {
@@ -211,6 +231,11 @@ public class CodeActionFailureTest extends LSPCodeActionFixtureTestCase {
             resolved.setCommand(command);
             return CompletableFuture.completedFuture(resolved);
         });
+    }
+
+    private static void resolveFailsWith(@NotNull ResponseErrorCode code, @NotNull String message) {
+        MockLanguageServer.INSTANCE.getTextDocumentService().setResolveCodeActionProcessor(codeAction ->
+                CompletableFuture.failedFuture(new ResponseErrorException(new ResponseError(code, message, null))));
     }
 
     private @NotNull String uri() {

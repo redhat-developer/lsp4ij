@@ -36,9 +36,11 @@ import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.commands.CommandExecutor;
 import com.redhat.devtools.lsp4ij.commands.LSPCommandContext;
+import com.redhat.devtools.lsp4ij.internal.CancellationUtil;
 import org.eclipse.lsp4j.CodeAction;
 import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.WorkspaceEdit;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -204,7 +206,9 @@ public class LSPLazyCodeActionIntentionAction implements IntentionAction, Priori
                                          @NotNull LanguageServerItem languageServer) {
         var cause = ExceptionUtil.getRootCause(error);
         String name = languageServer.getServerDefinition().getDisplayName();
-        if (cause instanceof CancellationException) {
+        // The stop of the language server cancels the request, whose answer to that can come first (#3060)
+        if (cause instanceof CancellationException
+                || cause instanceof ResponseErrorException answer && CancellationUtil.isCancelledByClient(answer)) {
             showErrorHint(editor, LanguageServerBundle.message("lsp.intention.code.action.server.stopped",
                     codeAction.getTitle(), name));
             return;
