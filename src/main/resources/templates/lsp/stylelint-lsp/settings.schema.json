@@ -22,12 +22,18 @@
           "description": "Automatically apply fixes on save."
         },
         "config": {
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "default": null,
           "description": "Stylelint config to use."
         },
         "configFile": {
-          "type": "string",
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null,
           "description": "Path to stylelint config file."
         },

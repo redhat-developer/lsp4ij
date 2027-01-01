@@ -451,7 +451,7 @@ A language server gets only the settings of its own sections: the first part of 
 configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`
 and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, and reads its settings
 from a section which LSP4IJ doesn't know, add the empty section to its configuration, as `{"gopls": {}}`. Sections of
-VS Code itself, as `editor`, `files` or `problems`, are never sent.
+VS Code itself, as `editor`, `files` or `problems`, are never sent, unless the client configuration declares them.
 
 The client configuration of a language server, in the `Client` tab of its `Configuration` tab, can declare its settings
 instead, and it gets only those then. Here, it gets the settings of the section `docker.lsp`, and `eslint.run` as the
@@ -467,6 +467,9 @@ setting `run` of its configuration:
   }
 }
 ```
+
+A declared setting is always sent in nested objects, as `{"docker": {"lsp": {...}}}`. If the file has the same setting
+with a name of `names` and in a section of `sections`, the one in the section wins.
 
 The templates of these language servers declare them. A language server which you added before gets them with the
 [update of its template](#template-updates):

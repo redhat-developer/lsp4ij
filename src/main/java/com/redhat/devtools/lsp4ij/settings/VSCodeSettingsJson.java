@@ -255,8 +255,14 @@ public final class VSCodeSettingsJson {
         declared.names().forEach((name, serverName) -> forEachNamed(settings, name, (rest, value) -> {
             JsonElement resolved = resolve(rest.isEmpty() ? name : name + "." + rest, value, workspaceFolder);
             if (resolved != null) {
-                String path = rest.isEmpty() ? serverName : serverName + "." + rest;
-                put(renamed, List.of(path.split("[.]", -1)), resolved);
+                List<String> path = new ArrayList<>(List.of(serverName.split("[.]", -1)));
+                if (serverName.equals(GOPLS) && !rest.isEmpty()) {
+                    // Whose settings have dotted names
+                    path.add(rest);
+                } else if (!rest.isEmpty()) {
+                    path.addAll(List.of(rest.split("[.]", -1)));
+                }
+                put(renamed, path, resolved);
             }
         }));
         return renamed;

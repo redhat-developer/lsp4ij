@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -123,6 +124,26 @@ public class VSCodeSettingsJsonTest extends TestCase {
                   "stylelintplus.autoFixOnSave": true
                 }""", """
                 {"stylelintplus": {"configFile": "a.json", "enable": false, "autoFixOnSave": true}}""");
+    }
+
+    public void testTheNameOfTheLanguageServerWinsOverAnotherOne() throws IOException {
+        assertSent("stylelint-lsp", "{\"stylelintplus.enable\": true, \"stylelint.enable\": false}",
+                "{\"stylelintplus\": {\"enable\": true}}");
+        assertSent("stylelint-lsp", "{\"stylelint.enable\": false, \"stylelintplus.enable\": true}",
+                "{\"stylelintplus\": {\"enable\": true}}");
+    }
+
+    public void testDeclaredSettingsOfGoplsAreThoseOfItsSection() {
+        var declared = new VSCodeSettingNames(Map.of("gopls", "gopls"));
+        for (String file : List.of("{\"gopls.formatting.gofumpt\": true}", "{\"gopls\": {\"gofumpt\": true}}",
+                "{\"gopls\": {\"formatting.gofumpt\": true}}")) {
+            JsonObject given = VSCodeSettingsJson.rename(object(file), declared, FOLDER);
+            JsonObject derived = VSCodeSettingsJson.filter(object(file), Set.of("gopls"), FOLDER);
+            for (String lower : List.of("{}", "{\"gopls\": {\"gofumpt\": false}}")) {
+                assertEquals(file + lower, VSCodeSettingsJson.merge(object(lower), derived, null, true),
+                        VSCodeSettingsJson.merge(object(lower), given, null, true));
+            }
+        }
     }
 
     public void testTheTemplatesWithoutASchemaDeclareTheirSections() throws IOException {

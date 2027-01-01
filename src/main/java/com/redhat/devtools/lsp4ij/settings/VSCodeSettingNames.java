@@ -27,7 +27,8 @@ import java.util.Map;
  * They are the same, except for a language server whose extension of VS Code sends it a setting with another name, as
  * {@code run} for {@code eslint.run}.
  *
- * @param names the names in the configuration of the language server, by the names in the file.
+ * @param names the names in the configuration of the language server, by the names in the file. If the file has the
+ *              same setting with several names, the last one wins.
  */
 @ApiStatus.Internal
 public record VSCodeSettingNames(@NotNull Map<String, String> names) {
@@ -42,11 +43,12 @@ public record VSCodeSettingNames(@NotNull Map<String, String> names) {
             return null;
         }
         Map<String, String> names = new LinkedHashMap<>();
-        if (declared.sections != null) {
-            declared.sections.forEach(section -> add(names, section, section));
-        }
         if (declared.names != null) {
             declared.names.forEach((name, serverName) -> add(names, name, serverName));
+        }
+        // After the others, as a later one wins: a setting which the file has with the name of the language server too
+        if (declared.sections != null) {
+            declared.sections.forEach(section -> add(names, section, section));
         }
         return names.isEmpty() ? null : new VSCodeSettingNames(names);
     }
@@ -54,7 +56,7 @@ public record VSCodeSettingNames(@NotNull Map<String, String> names) {
     private static void add(@NotNull Map<String, String> names, @Nullable String name, @Nullable String serverName) {
         // The JSON of the user can have a null, or a name which isn't written yet
         if (name != null && !name.isBlank() && serverName != null && !serverName.isBlank()) {
-            names.put(name, serverName);
+            names.putIfAbsent(name, serverName);
         }
     }
 }
