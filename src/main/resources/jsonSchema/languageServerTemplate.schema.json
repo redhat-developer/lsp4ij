@@ -44,19 +44,31 @@
       "properties": {
         "default": {
           "description": "The command of each OS which has none of its own.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "windows": {
           "description": "The command on Windows.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "mac": {
           "description": "The command on macOS.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "unix": {
           "description": "The command on Linux and other Unix systems.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": {

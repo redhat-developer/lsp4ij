@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.settings.jsonSchema.UnknownTemplateKeyInspecti
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
 import org.jetbrains.annotations.NotNull;
 
+import java.lang.reflect.Modifier;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -166,6 +167,10 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
         assertEquals(List.of(), problemsOf(".lsp4ij/dap/forms/template.json", """
                 { "url": null, "attach": { "address": "$connect.host", "port": 5678 } }
                 """));
+        // An OS whose command is null has that of default, and no command if that is null too
+        String commands = "{ \"default\": null, \"windows\": null, \"mac\": null, \"unix\": null }";
+        assertEquals(List.of(), problemsOf(".lsp4ij/lsp/nulls/template.json", "{ \"programArgs\": " + commands + " }"));
+        assertEquals(List.of(), problemsOf(".lsp4ij/dap/nulls/template.json", "{ \"launch\": " + commands + " }"));
     }
 
     public void testOnlyTheTemplatesOfAProjectHaveTheSchemas() {
@@ -205,6 +210,42 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
     }
 
     /**
+     * The test above knows the keys by their names only, so it misses one which the schema still has elsewhere.
+     */
+    public void testAKeyWithTheNameOfAnotherIsDescribedAtEachPlace() throws Exception {
+        assertEquals(Map.of(
+                "description", Set.of("description", "inputs[].description"),
+                "id", Set.of("id", "inputs[].id"),
+                "language", Set.of("language", "languageMappings[].language"),
+                "languageId", Set.of("fileTypeMappings[].languageId", "languageMappings[].languageId"),
+                "mode", Set.of("socket.mode", "transports[].mode"),
+                "name", Set.of("name", "fileTypeMappings[].fileType.name")), placesOfSharedNames(LSP_SCHEMA));
+        assertEquals(Map.of(
+                "language", Set.of("language", "languageMappings[].language"),
+                "languageId", Set.of("fileTypeMappings[].languageId", "languageMappings[].languageId"),
+                "name", Set.of("name", "fileTypeMappings[].fileType.name"),
+                "port", Set.of("attach.port", "socket.port")), placesOfSharedNames(DAP_SCHEMA));
+    }
+
+    /**
+     * The keys which the loaders read are found by the names of their constants.
+     */
+    public void testTheConstantOfAKeyIsNamedAsOne() {
+        var others = new TreeSet<String>();
+        for (Class<?> reader : List.of(ServerTemplate.class, LanguageServerTemplate.class, DAPTemplate.class,
+                LanguageServerFolderReader.class, DebugAdapterFolderReader.class)) {
+            for (var field : reader.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) && field.getType() == String.class
+                        && !field.getName().matches(".*_(PROPERTY|KEY|FILE_NAME|FILE_START_NAME)")) {
+                    others.add(field.getName());
+                }
+            }
+        }
+        assertEquals("constants which are a key by another name: add them to missingKeys",
+                Set.of("DISABLE_PROMOTION_FOR"), others);
+    }
+
+    /**
      * The two schemas have the definitions which they share each for itself, as each file must be complete.
      */
     public void testTheSchemasShareTheirDefinitions() throws Exception {
@@ -222,10 +263,44 @@ public class ServerTemplateSchemaTest extends JsonSchemaTestCase {
                 LanguageServerFolderReader.IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
         for (Class<?> reader : readers) {
             missing.addAll(jsonProperties(reader));
+            if (reader == LanguageServerTemplate.class) {
+                missing.add(LanguageServerTemplate.DISABLE_PROMOTION_FOR);
+            }
         }
         missing.removeAll(notRead);
         missing.removeAll(described);
         return missing;
+    }
+
+    /**
+     * Returns the places of each key whose name the given schema has at more than one.
+     */
+    private static @NotNull Map<String, Set<String>> placesOfSharedNames(@NotNull String schemaPath) throws Exception {
+        JsonObject schema = readSchema(schemaPath);
+        var places = new TreeMap<String, Set<String>>();
+        collectPlaces(schema, schema.getAsJsonObject("definitions"), "", places);
+        places.values().removeIf(paths -> paths.size() == 1);
+        return places;
+    }
+
+    private static void collectPlaces(@NotNull JsonObject schema,
+                                      @NotNull JsonObject definitions,
+                                      @NotNull String path,
+                                      @NotNull Map<String, Set<String>> places) {
+        if (schema.has("$ref")) {
+            String name = schema.get("$ref").getAsString().substring("#/definitions/".length());
+            collectPlaces(definitions.getAsJsonObject(name), definitions, path, places);
+        }
+        if (schema.has("items")) {
+            collectPlaces(schema.getAsJsonObject("items"), definitions, path + "[]", places);
+        }
+        if (schema.has("properties")) {
+            for (var property : schema.getAsJsonObject("properties").entrySet()) {
+                String place = path.isEmpty() ? property.getKey() : path + "." + property.getKey();
+                places.computeIfAbsent(property.getKey(), name -> new TreeSet<>()).add(place);
+                collectPlaces(property.getValue().getAsJsonObject(), definitions, place, places);
+            }
+        }
     }
 
     private @NotNull List<String> completeKeysOf(@NotNull String path, @NotNull String text) {
