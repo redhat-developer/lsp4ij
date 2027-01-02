@@ -129,6 +129,9 @@ public class LanguageServerWrapper implements Disposable {
     // How long a start with debug waits for the process before, whose shutdown request alone can take 5 seconds
     private static final Duration PREVIOUS_PROCESS_TIMEOUT = Duration.ofSeconds(10);
 
+    // How long a language server which waits for a debugger has to connect to its socket
+    private static final Duration DEBUGGER_TIMEOUT = Duration.ofDays(1);
+
     // IntelliJ Alarm.addRequest accepts an int millisecond delay; longer pending stops are scheduled in chunks
     private static final long MAX_STOP_ALARM_DELAY_MS = Integer.MAX_VALUE;
 
@@ -577,7 +580,10 @@ public class LanguageServerWrapper implements Disposable {
      */
     @ApiStatus.Internal
     public synchronized void restartWithDebug(@NotNull JavaDebugRun.Options options) {
-        var pid = currentProcessId;
+        // Of the connection, as the language server only knows the pid once it is connected
+        var context = currentInitializingContext;
+        var pid = context != null && context.provider instanceof ProcessDataProvider data
+                ? ProcessDataProvider.pidOf(data) : currentProcessId;
         boolean runs = serverStatus == ServerStatus.starting || serverStatus == ServerStatus.started
                 || serverStatus == ServerStatus.stopping;
         debugStart = new DebugStart(options, runs && pid != null ? ProcessHandle.of(pid).orElse(null) : null);
@@ -929,6 +935,10 @@ public class LanguageServerWrapper implements Disposable {
 
                         this.currentProcessId = null;
                         this.currentProcessCommandLines = null;
+                        if (debug != null && debugRun.isUsed()) {
+                            // Before the start, which returns only once the language server connects to a socket
+                            waitForDebugger(initializingContext, debug.options());
+                        }
                         provider.start();
                         // Only now, as a plugin can also build the command as the process starts
                         usesJavaDebugOptions = debugRun.isUsed();
@@ -4477,11 +4487,26 @@ public class LanguageServerWrapper implements Disposable {
                     + "command with JavaProcessCommandBuilder", serverDefinition.getId(), options.port());
             ServerMessageHandler.logMessage(this, new MessageParams(MessageType.Warning, LanguageServerBundle.message(
                     "lsp.console.debug.not.used", String.valueOf(options.port()))));
-        } else if (options.suspend()) {
-            context.waitsForDebugger = true;
-            // The status stays the same until a debugger lets the process run, and the LSP Consoles say why
-            getLanguageServerLifecycleManager().onStatusChanged(this);
+        } else if (!context.waitsForDebugger) {
+            waitForDebugger(context, options);
         }
+    }
+
+    /**
+     * Says that the process of a start with debug waits for a debugger, if it has Suspend, and gives a language server
+     * which connects to a socket, or which LSP4IJ connects to, the time which that takes.
+     */
+    private void waitForDebugger(@NotNull InitializingContext context, @NotNull JavaDebugRun.Options options) {
+        if (!options.suspend()) {
+            return;
+        }
+        if (context.provider instanceof SocketStreamConnectionProvider socketProvider) {
+            // A stop of the language server ends the wait
+            socketProvider.setStartTimeout(DEBUGGER_TIMEOUT);
+        }
+        context.waitsForDebugger = true;
+        // The status stays starting until a debugger lets the process run, and the LSP Consoles say why
+        getLanguageServerLifecycleManager().onWaitingForDebugger(this);
     }
 
     /**

@@ -122,6 +122,11 @@ public class RestartWithDebugDialog extends DialogWrapper {
             // The language server keeps the command of a process which ended
             return false;
         }
+        // The language server knows its command only once it is connected
+        var options = languageServer.getDebugOptionsOfThisRun();
+        if (options != null && options.port() == number) {
+            return true;
+        }
         var commandLine = languageServer.getCurrentProcessCommandLine();
         return commandLine != null && commandLine.stream()
                 .anyMatch(argument -> argument.startsWith("-agentlib:jdwp=") && argument.endsWith("address=" + number));

@@ -18,6 +18,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -69,6 +70,15 @@ public interface LanguageServerLifecycleListener extends Disposable {
      * @param languageServer the language server.
      */
     default void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
+    }
+
+    /**
+     * Callback called when the process of the given language server, which stays starting, waits for a debugger.
+     *
+     * @param languageServer the language server.
+     */
+    @ApiStatus.Internal
+    default void handleWaitingForDebugger(@NotNull LanguageServerWrapper languageServer) {
     }
 
 }

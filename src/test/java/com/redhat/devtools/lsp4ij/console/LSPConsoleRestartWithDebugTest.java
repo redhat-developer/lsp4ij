@@ -13,6 +13,7 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console;
 
+import com.intellij.execution.configurations.GeneralCommandLine;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.project.Project;
@@ -39,9 +40,11 @@ import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockConnectionProvider;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.CannotStartProcessException;
 import com.redhat.devtools.lsp4ij.server.JavaDebugRun;
 import com.redhat.devtools.lsp4ij.server.JavaProcessCommandBuilder;
 import com.redhat.devtools.lsp4ij.server.ProcessDataProvider;
+import com.redhat.devtools.lsp4ij.server.SocketStreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
@@ -54,12 +57,14 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Restart with Debug... of a process in the LSP Consoles: it starts the language server of a plugin once with a debug
@@ -100,6 +105,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         try {
             UiInterceptors.clear();
             definition.stopGate.complete(null);
+            definition.startGate.complete(null);
             Disposer.dispose(panel);
             definition.setEnabled(true, project);
             for (var languageServer : LanguageServiceAccessor.getInstance(project).getStartedServers()) {
@@ -206,17 +212,44 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         var node = processNode();
         awaitInfo(node, i -> WITH_DEBUG.equals(i.actions()));
         definition.initializeGate = new CompletableFuture<>();
+        // As for a language server which connects to a socket, whose start returns only once it is connected
+        definition.startGate = new CompletableFuture<>();
+        definition.stopGate = new CompletableFuture<>();
         try {
             languageServer.restartWithDebug(new JavaDebugRun.Options(5005, true));
+            // The tab already shows the status, which stays the same when the wait for the debugger begins
+            awaitInfo(node, i -> "Starting".equals(i.state()) && "5005, only for this run".equals(debugPort(i)));
+            definition.stopGate.complete(null);
 
             awaitInfo(node, i -> "5005, only for this run. The language server waits for a debugger."
                     .equals(debugPort(i)));
             assertEquals("it can restart again while it waits", WITH_DEBUG,
                     awaitInfo(node, i -> !i.actions().isEmpty()).actions());
         } finally {
+            definition.startGate.complete(null);
             definition.initializeGate.complete(null);
         }
         awaitInfo(node, i -> "5005, only for this run".equals(debugPort(i)));
+    }
+
+    public void testALanguageServerWhichConnectsToASocketHasTheTimeToWaitForADebugger() throws Exception {
+        var languageServer = start();
+        processNode();
+        var timeouts = new CopyOnWriteArrayList<Duration>();
+        definition.socketProvider = () -> new SocketStreamConnectionProvider(
+                SocketStreamConnectionProvider.Direction.ACCEPT, null, 0, port -> new GeneralCommandLine("java")) {
+            @Override
+            public void start() throws CannotStartProcessException {
+                timeouts.add(getStartTimeout());
+                throw new CannotStartProcessException("It only tells its timeout");
+            }
+        };
+
+        languageServer.restartWithDebug(new JavaDebugRun.Options(5005, true));
+
+        PlatformTestUtil.waitWithEventsDispatching("The language server must start",
+                () -> !timeouts.isEmpty(), TIMEOUT);
+        assertEquals(Duration.ofDays(1), timeouts.get(0));
     }
 
     public void testTheStartWaitsForTheEndOfTheProcessBefore() throws Exception {
@@ -475,6 +508,12 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         }
 
         @Override
+        public void start() throws CannotStartProcessException {
+            definition.startGate.join();
+            super.start();
+        }
+
+        @Override
         public boolean isAlive() {
             return !crashed;
         }
@@ -514,6 +553,8 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         final List<String> events = new CopyOnWriteArrayList<>();
         volatile CompletableFuture<Void> initializeGate;
         volatile CompletableFuture<Void> stopGate = CompletableFuture.completedFuture(null);
+        volatile CompletableFuture<Void> startGate = CompletableFuture.completedFuture(null);
+        volatile Supplier<StreamConnectionProvider> socketProvider;
         volatile List<String> commandOfTheProcess;
         volatile Process process;
         volatile boolean java = true;
@@ -534,6 +575,9 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
             // As the plugin of a language server which runs with Java does
             var commands = java ? new JavaProcessCommandBuilder(project, getId()).setJar("server.jar").create()
                     : List.of("node", "server.js");
+            if (socketProvider != null) {
+                return socketProvider.get();
+            }
             var provider = new CommandConnectionProvider(server,
                     commandOfTheProcess != null ? commandOfTheProcess : commands);
             providers.add(provider);
