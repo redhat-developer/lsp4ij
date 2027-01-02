@@ -123,8 +123,9 @@ Each tab shows how many traces, log messages or errors it got, as `LSP Trace (12
 to 0.
 
 The context menu of a process also has `Disable`, `Edit Settings...`, and `Copy Start Command`, which copies the command
-which started it. Since LSP4IJ 0.31.3, the actions which change the setup, as to create, delete, export or install a
-language server, are only on the [settings page](#language-servers-preferences):
+which started it. Since LSP4IJ 0.31.3, the actions which change the setup, as to delete, export or install a language
+server, are only on the [settings page](#language-servers-preferences). The `+` in the title bar of the LSP console
+still creates one:
 
 ![LSP console actions](./images/LSPConsoleActions.png)
 
