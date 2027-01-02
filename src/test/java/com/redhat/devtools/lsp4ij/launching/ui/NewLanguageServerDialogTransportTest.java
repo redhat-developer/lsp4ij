@@ -394,6 +394,8 @@ public class NewLanguageServerDialogTransportTest extends BasePlatformTestCase {
         try {
             List<String> hints = form(dialog).stream()
                     .filter(component -> component instanceof JBLabel label && label.isVisible()
+                            // The label of the icon has no text
+                            && label.getText() != null
                             && label.getText().startsWith("<html>This language server takes"))
                     .map(component -> ((JBLabel) component).getText())
                     .toList();

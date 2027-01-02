@@ -304,6 +304,7 @@ public class LanguageServersRegistry implements Disposable {
         definition.setInputValues(settings.getInputValues());
         definition.setTemplateBase(settings.getTemplateBase());
         definition.setIgnoredTemplateVersion(settings.getIgnoredTemplateVersion());
+        definition.setCustomIcon(settings.getIcon());
         return definition;
     }
 
@@ -815,6 +816,7 @@ public class LanguageServersRegistry implements Disposable {
                 settings.setServerId(languageServerId);
                 settings.setServerName(userDefinedServer.getDisplayName());
                 settings.setServerUrl(userDefinedServer.getUrl());
+                settings.setIcon(userDefinedServer.getCustomIcon());
                 settings.setCommandLine(userDefinedServer.getCommandLine());
                 settings.setWorkingDir(userDefinedServer.getWorkingDir());
                 settings.setTransport(userDefinedServer.getTransport());
@@ -1239,10 +1241,13 @@ public class LanguageServersRegistry implements Disposable {
         UserDefinedLanguageServerItemSettings settings = UserDefinedLanguageServerSettings.getInstance().getUserDefinedLanguageServerSettings(languageServerId);
         // A request without the values of the inputs keeps them
         Map<String, String> inputValues = request.inputValues() != null ? request.inputValues() : settings.getInputValues();
+        // And one without an icon keeps the icon
+        String icon = request.icon() != null ? request.icon() : settings.getIcon();
 
         if (serverDefinition instanceof UserDefinedLanguageServerDefinition ls) {
             ls.setName(request.name());
             ls.setUrl(request.url());
+            ls.setCustomIcon(icon);
             ls.setCommandLine(request.commandLine());
             ls.setWorkingDir(request.workingDir());
             ls.setTransport(request.transport());
@@ -1267,6 +1272,7 @@ public class LanguageServersRegistry implements Disposable {
 
         settings.setServerName(request.name());
         settings.setServerUrl(request.url());
+        settings.setIcon(icon);
         settings.setCommandLine(request.commandLine());
         settings.setWorkingDir(request.workingDir());
         settings.setTransport(request.transport());
@@ -1285,6 +1291,15 @@ public class LanguageServersRegistry implements Disposable {
             handleChangeEvent(event);
         }
         return event;
+    }
+
+    /**
+     * Returns true if the given texts are the same, or if neither has any: the settings page gives an empty text for a
+     * value which the settings don't have, as the working directory, which isn't a change that starts the language
+     * server again.
+     */
+    private static boolean isSameText(@Nullable String before, @Nullable String after) {
+        return Objects.requireNonNullElse(before, "").equals(Objects.requireNonNullElse(after, ""));
     }
 
     /**
@@ -1310,15 +1325,21 @@ public class LanguageServersRegistry implements Disposable {
         boolean commandChanged = !Objects.equals(before.getCommandLine(), request.commandLine())
                 || !before.getTransport().equals(request.transport())
                 || !inputValuesBefore.equals(inputValues);
-        boolean workingDirChanged = !Objects.equals(before.getWorkingDir(), request.workingDir());
+        boolean workingDirChanged = !isSameText(before.getWorkingDir(), request.workingDir());
         boolean userEnvironmentVariablesChanged = !Objects.equals(before.getUserEnvironmentVariables(), request.userEnvironmentVariables());
         boolean includeSystemEnvironmentVariablesChanged = before.isIncludeSystemEnvironmentVariables() != request.includeSystemEnvironmentVariables();
         boolean mappingsChanged = !Objects.deepEquals(before.getMappings(), request.mappings());
-        boolean clientConfigurationContentChanged = !Objects.equals(before.getClientConfigurationContent(), request.clientConfigurationContent());
-        boolean installerConfigurationContentChanged = !Objects.equals(before.getInstallerConfigurationContent(), request.installerConfigurationContent());
-        boolean workspaceFolderStrategyConfigurationChanged = !Objects.equals(before.getWorkspaceFolderStrategyConfiguration(), request.workspaceFolderStrategyConfiguration());
+        boolean clientConfigurationContentChanged = !isSameText(before.getClientConfigurationContent(),
+                request.clientConfigurationContent());
+        boolean installerConfigurationContentChanged = !isSameText(before.getInstallerConfigurationContent(),
+                request.installerConfigurationContent());
+        boolean workspaceFolderStrategyConfigurationChanged = !isSameText(before.getWorkspaceFolderStrategyConfiguration(),
+                request.workspaceFolderStrategyConfiguration());
 
-        if (nameChanged || commandChanged || workingDirChanged || userEnvironmentVariablesChanged ||
+        // Another icon starts nothing again: the event, which then tells of no other change, is for the views
+        boolean iconChanged = request.icon() != null && !isSameText(before.getIcon(), request.icon());
+
+        if (iconChanged || nameChanged || commandChanged || workingDirChanged || userEnvironmentVariablesChanged ||
                 includeSystemEnvironmentVariablesChanged ||
                 mappingsChanged || clientConfigurationContentChanged || installerConfigurationContentChanged ||
                 workspaceFolderStrategyConfigurationChanged) {
@@ -1488,6 +1509,7 @@ public class LanguageServersRegistry implements Disposable {
      * The new settings of a language server.
      *
      * @param inputValues the values of the inputs of the command, by their id, or null to keep the values it has.
+     * @param icon        the text of the icon, an SVG image, empty for the default icon, or null to keep its icon.
      */
     public record UpdateServerDefinitionRequest(@NotNull Project project,
                                                 @NotNull LanguageServerDefinition serverDefinition,
@@ -1502,7 +1524,30 @@ public class LanguageServersRegistry implements Disposable {
                                                 @Nullable String installerConfigurationContent,
                                                 @Nullable String workspaceFolderStrategyConfiguration,
                                                 @NotNull UserDefinedTransport transport,
-                                                @Nullable Map<String, String> inputValues) {
+                                                @Nullable Map<String, String> inputValues,
+                                                @Nullable String icon) {
+
+        /**
+         * The new settings of a language server, which keeps its icon.
+         */
+        public UpdateServerDefinitionRequest(@NotNull Project project,
+                                             @NotNull LanguageServerDefinition serverDefinition,
+                                             @Nullable String name,
+                                             @Nullable String url,
+                                             @Nullable String commandLine,
+                                             @Nullable String workingDir,
+                                             @Nullable Map<String, String> userEnvironmentVariables,
+                                             boolean includeSystemEnvironmentVariables,
+                                             @NotNull List<ServerMappingSettings> mappings,
+                                             @Nullable String clientConfigurationContent,
+                                             @Nullable String installerConfigurationContent,
+                                             @Nullable String workspaceFolderStrategyConfiguration,
+                                             @NotNull UserDefinedTransport transport,
+                                             @Nullable Map<String, String> inputValues) {
+            this(project, serverDefinition, name, url, commandLine, workingDir, userEnvironmentVariables,
+                    includeSystemEnvironmentVariables, mappings, clientConfigurationContent,
+                    installerConfigurationContent, workspaceFolderStrategyConfiguration, transport, inputValues, null);
+        }
 
         /**
          * The new settings of a language server, which keeps the values of the inputs of its command.

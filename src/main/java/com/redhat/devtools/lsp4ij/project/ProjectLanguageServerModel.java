@@ -64,6 +64,7 @@ import java.util.function.UnaryOperator;
  * @param templateBase                         the values of the template when the language server took them, in
  *                                             {@code base/} (#2589), or null; not changed once in the model.
  * @param ignoredTemplateVersion               the version of the template whose update the team ignores, or null.
+ * @param icon                                 icon.svg, the icon of the language server, or null for the default one.
  */
 @ApiStatus.Internal
 public record ProjectLanguageServerModel(@NotNull String id,
@@ -86,9 +87,11 @@ public record ProjectLanguageServerModel(@NotNull String id,
                                          @Nullable String installerConfiguration,
                                          @Nullable String workspaceFolderStrategyConfiguration,
                                          @Nullable LanguageServerTemplateBase templateBase,
-                                         @Nullable String ignoredTemplateVersion) {
+                                         @Nullable String ignoredTemplateVersion,
+                                         @Nullable String icon) {
 
     public ProjectLanguageServerModel {
+        icon = icon == null || icon.isBlank() ? null : icon;
         supportedTransports = List.copyOf(supportedTransports);
         inputs = List.copyOf(inputs);
         // Copies, as a mapping can be changed
@@ -148,7 +151,7 @@ public record ProjectLanguageServerModel(@NotNull String id,
                 current != null ? current.experimental() : definition.getDefaultExperimentalContent(),
                 definition.getClientConfigurationContent(), definition.getInstallerConfigurationContent(),
                 definition.getWorkspaceFolderStrategyConfiguration(), definition.getTemplateBase(),
-                definition.getIgnoredTemplateVersion());
+                definition.getIgnoredTemplateVersion(), definition.getCustomIcon());
     }
 
     /**
@@ -162,7 +165,7 @@ public record ProjectLanguageServerModel(@NotNull String id,
         return new ProjectLanguageServerModel(id, name, templateId, url, command, workingDir, transport,
                 supportedTransports, inputs, mappings, unresolvedMappings, expandConfiguration, configuration,
                 configurationSchema, initializationOptions, experimental, clientConfiguration, installerConfiguration,
-                workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion);
+                workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion, icon);
     }
 
     /**
@@ -222,6 +225,7 @@ public record ProjectLanguageServerModel(@NotNull String id,
         private String workspaceFolderStrategyConfiguration;
         private LanguageServerTemplateBase templateBase;
         private String ignoredTemplateVersion;
+        private String icon;
 
         private Builder(@NotNull ProjectLanguageServerModel model) {
             id = model.id;
@@ -245,6 +249,7 @@ public record ProjectLanguageServerModel(@NotNull String id,
             workspaceFolderStrategyConfiguration = model.workspaceFolderStrategyConfiguration;
             templateBase = model.templateBase;
             ignoredTemplateVersion = model.ignoredTemplateVersion;
+            icon = model.icon;
         }
 
         public @NotNull Builder name(@Nullable String name) {
@@ -254,6 +259,11 @@ public record ProjectLanguageServerModel(@NotNull String id,
 
         public @NotNull Builder url(@Nullable String url) {
             this.url = url;
+            return this;
+        }
+
+        public @NotNull Builder icon(@Nullable String icon) {
+            this.icon = icon;
             return this;
         }
 
@@ -341,7 +351,7 @@ public record ProjectLanguageServerModel(@NotNull String id,
             return new ProjectLanguageServerModel(id, name, templateId, url, command, workingDir, transport,
                     supportedTransports, inputs, mappings, unresolvedMappings, expandConfiguration, configuration,
                     configurationSchema, initializationOptions, experimental, clientConfiguration, installerConfiguration,
-                    workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion);
+                    workspaceFolderStrategyConfiguration, templateBase, ignoredTemplateVersion, icon);
         }
     }
 }

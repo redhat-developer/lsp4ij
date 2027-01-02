@@ -288,6 +288,7 @@ public final class ProjectLanguageServerStore implements UserDefinedLanguageServ
         settings.setIgnoredTemplateVersion(model.ignoredTemplateVersion());
         settings.setServerName(model.name());
         settings.setServerUrl(model.url());
+        settings.setIcon(model.icon());
         settings.setCommandLine(model.command());
         settings.setWorkingDir(model.workingDir());
         settings.setTransport(model.transport());

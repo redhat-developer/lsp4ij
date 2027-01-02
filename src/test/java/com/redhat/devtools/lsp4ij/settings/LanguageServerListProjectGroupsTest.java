@@ -445,7 +445,8 @@ public class LanguageServerListProjectGroupsTest extends ProjectLanguageServersT
         var ideView = ((LanguageServerConfigurable) nodeOf(ideServer).getConfigurable()).getView();
         assertNotNull(ideView);
         assertTrue("a language server of the IDE is stored in the IDE",
-                UIUtil.uiTraverser(ideView.getComponent()).filter(ActionLink.class).isEmpty());
+                UIUtil.uiTraverser(ideView.getComponent()).filter(ActionLink.class)
+                        .filter(other -> other.getText().contains(".lsp4ij")).isEmpty());
     }
 
     public void testCopyToProjectKeepsTheIdAndTheConfigurationsOfTheLanguageServer() throws Exception {

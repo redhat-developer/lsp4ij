@@ -56,6 +56,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.ICON_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INSTALLER_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.PROGRAM_ARGS_JSON_PROPERTY;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.TEMPLATE_FILE_NAME;
@@ -222,7 +223,7 @@ public final class LanguageServerFolderReader {
                 template.getConfigurationSchema(), template.getInitializationOptions(), template.getExperimental(),
                 template.getClientConfiguration(), template.getInstallerConfiguration(),
                 template.getWorkspaceFolderConfiguration(), base,
-                JSONUtils.getString(json, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY));
+                JSONUtils.getString(json, IGNORED_TEMPLATE_VERSION_JSON_PROPERTY), template.getIcon());
     }
 
     /**
@@ -283,6 +284,10 @@ public final class LanguageServerFolderReader {
      */
     static void checkJson(@NotNull Map<String, String> files) throws InvalidJsonFileException {
         for (var file : files.entrySet()) {
+            if (ICON_FILE_NAME.equals(file.getKey())) {
+                // An image, whose errors give the default icon
+                continue;
+            }
             String reason = jsonError(file.getValue());
             if (reason != null) {
                 throw new InvalidJsonFileException(file.getKey(), reason);

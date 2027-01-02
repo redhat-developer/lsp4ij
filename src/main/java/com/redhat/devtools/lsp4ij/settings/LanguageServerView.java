@@ -256,6 +256,7 @@ public class LanguageServerView implements Disposable {
                 return true;
             }
             if (!(isEquals(getDisplayName(), settings.getServerName())
+                    && isEquals(languageServerPanel.getServerIcon(), settings.getIcon())
                     && isEquals(this.getCommandLine(), settings.getCommandLine())
                     && isEquals(this.getWorkingDir(), settings.getWorkingDir())
                     && this.getTransport().equals(settings.getTransport())
@@ -481,8 +482,9 @@ public class LanguageServerView implements Disposable {
      * language server without one.
      */
     private enum FolderField {
-        NAME, URL, WORKING_DIR, MAPPINGS, CLIENT_CONFIGURATION, INSTALLER_CONFIGURATION, WORKSPACE_FOLDER_STRATEGY,
-        CONFIGURATION, EXPAND_CONFIGURATION, CONFIGURATION_SCHEMA, INITIALIZATION_OPTIONS, EXPERIMENTAL
+        NAME, URL, ICON, WORKING_DIR, MAPPINGS, CLIENT_CONFIGURATION, INSTALLER_CONFIGURATION,
+        WORKSPACE_FOLDER_STRATEGY, CONFIGURATION, EXPAND_CONFIGURATION, CONFIGURATION_SCHEMA, INITIALIZATION_OPTIONS,
+        EXPERIMENTAL
     }
 
     /**
@@ -601,6 +603,7 @@ public class LanguageServerView implements Disposable {
         Map<FolderField, Object> values = new EnumMap<>(FolderField.class);
         values.put(FolderField.NAME, normalizeNullable(getDisplayName()));
         values.put(FolderField.URL, normalizeNullable(getServerUrl()));
+        values.put(FolderField.ICON, normalizeNullable(languageServerPanel.getServerIcon()));
         values.put(FolderField.WORKING_DIR, normalizeNullable(getWorkingDir()));
         values.put(FolderField.MAPPINGS, List.copyOf(getMappings()));
         values.put(FolderField.CLIENT_CONFIGURATION, normalizeNullable(getClientConfigurationContent()));
@@ -631,6 +634,7 @@ public class LanguageServerView implements Disposable {
         values.put(FolderField.URL, normalizeNullable(languageServerDefinition instanceof UserDefinedLanguageServerDefinition userDef
                 ? getUrl(settings.getServerUrl(), userDef.getTemplateId())
                 : settings.getServerUrl()));
+        values.put(FolderField.ICON, normalizeNullable(settings.getIcon()));
         values.put(FolderField.WORKING_DIR, normalizeNullable(settings.getWorkingDir()));
         // In the order of the tables of the page, which a file can list otherwise, as a pattern before a file type
         values.put(FolderField.MAPPINGS, ServerMappingsPanel.inTableOrder(settings.getMappings()));
@@ -662,6 +666,7 @@ public class LanguageServerView implements Disposable {
                 }
             }
             case URL -> setServerUrl((String) value);
+            case ICON -> languageServerPanel.setServerIcon((String) value);
             case WORKING_DIR -> setWorkingDir((String) value);
             case MAPPINGS -> setMappings((List<ServerMappingSettings>) value);
             case CLIENT_CONFIGURATION -> setClientConfigurationContent((String) value);
@@ -841,6 +846,7 @@ public class LanguageServerView implements Disposable {
                     inputs.addAll(userSettings.getInputs());
                     inputValues = new LinkedHashMap<>(localValues().getInputValues(languageServerId));
                 }
+                languageServerPanel.setServerIcon(userSettings.getIcon());
                 this.setCommandLine(commandLine);
                 this.setWorkingDir(userSettings.getWorkingDir());
                 this.setTransport(transport);
@@ -1280,7 +1286,9 @@ public class LanguageServerView implements Disposable {
                         getInstallerConfigurationContent(),
                         getWorkspaceFolderStrategyConfiguration(),
                         transportToSave,
-                        inputValuesToSave);
+                        inputValuesToSave,
+                        // None as an empty one, as null would keep the icon
+                        Objects.requireNonNullElse(languageServerPanel.getServerIcon(), ""));
                 if (userDef instanceof ProjectUserDefinedLanguageServerDefinition projectServer) {
                     // Written by apply() once it leaves the lock of the definition, see writeProjectServer, which
                     // keeps a value which an installer sets since, as the values which the page took are these, and
@@ -1768,6 +1776,11 @@ public class LanguageServerView implements Disposable {
 
     public void setTransport(@NotNull UserDefinedTransport transport) {
         languageServerPanel.setTransport(transport);
+    }
+
+    @ApiStatus.Internal
+    public @NotNull LanguageServerPanel getLanguageServerPanel() {
+        return languageServerPanel;
     }
 
     public String getServerUrl() {

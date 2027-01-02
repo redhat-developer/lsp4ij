@@ -39,13 +39,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.stream.Collectors;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.CLIENT_SETTINGS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.EXPAND_CONFIGURATION_JSON_PROPERTY;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.EXPERIMENTAL_FILE_NAME;
+import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.ICON_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.ID_JSON_PROPERTY;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INITIALIZATION_OPTIONS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INPUTS_JSON_PROPERTY;
@@ -204,6 +205,9 @@ public final class LanguageServerFolderWriter {
         files.put(CLIENT_SETTINGS_FILE_NAME, exportText(model.clientConfiguration()));
         files.put(INSTALLER_FILE_NAME, exportText(model.installerConfiguration()));
         files.put(WORKSPACE_FOLDER_SETTINGS_FILE_NAME, exportText(model.workspaceFolderStrategyConfiguration()));
+        if (model.icon() != null) {
+            files.put(ICON_FILE_NAME, model.icon());
+        }
         return new LanguageServerFolderContent(files);
     }
 
@@ -238,6 +242,13 @@ public final class LanguageServerFolderWriter {
         putText(files, existing, CLIENT_SETTINGS_FILE_NAME, model.clientConfiguration(), false);
         putText(files, existing, INSTALLER_FILE_NAME, model.installerConfiguration(), true);
         putText(files, existing, WORKSPACE_FOLDER_SETTINGS_FILE_NAME, model.workspaceFolderStrategyConfiguration(), true);
+        Set<String> deletions = new LinkedHashSet<>();
+        if (model.icon() != null) {
+            files.put(ICON_FILE_NAME, model.icon());
+        } else if (!StringUtils.isBlank(existing.get(ICON_FILE_NAME))) {
+            // The user went back to the default icon. An empty file, which gives the default icon too, stays
+            deletions.add(ICON_FILE_NAME);
+        }
 
         // The base, as a template whose version is its lastChanged, which LanguageServerTemplateBase.of reads back
         var base = model.templateBase();
@@ -247,10 +258,10 @@ public final class LanguageServerFolderWriter {
             // base/ without base/template.json, which the reader reads as no base, as one which a teammate began by
             // hand, are no base which the language server had: they stay (#2742)
             if (!existing.files().containsKey(prefix + TEMPLATE_FILE_NAME)) {
-                return new LanguageServerFolderContent(files);
+                return new LanguageServerFolderContent(files, deletions);
             }
-            return new LanguageServerFolderContent(files, existing.files().keySet().stream()
-                    .filter(path -> path.startsWith(prefix)).collect(Collectors.toCollection(LinkedHashSet::new)));
+            existing.files().keySet().stream().filter(path -> path.startsWith(prefix)).forEach(deletions::add);
+            return new LanguageServerFolderContent(files, deletions);
         }
         JsonObject baseTemplate = jsonObject(existing, prefix + TEMPLATE_FILE_NAME);
         Map<String, JsonElement> values = new LinkedHashMap<>();
@@ -262,7 +273,7 @@ public final class LanguageServerFolderWriter {
         putText(files, existing, prefix + SETTINGS_SCHEMA_FILE_NAME, base.getConfigurationSchema(), false);
         putText(files, existing, prefix + CLIENT_SETTINGS_FILE_NAME, base.getClientConfiguration(), false);
         putText(files, existing, prefix + INSTALLER_FILE_NAME, base.getInstallerConfiguration(), false);
-        return new LanguageServerFolderContent(files);
+        return new LanguageServerFolderContent(files, deletions);
     }
 
     /**

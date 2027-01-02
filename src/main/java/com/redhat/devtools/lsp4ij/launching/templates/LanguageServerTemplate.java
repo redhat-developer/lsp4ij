@@ -16,7 +16,9 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.TransportSupport;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplate;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Set;
@@ -39,6 +41,16 @@ public class LanguageServerTemplate extends ServerTemplate {
     public static final String SETTINGS_SCHEMA_FILE_NAME = "settings.schema.json";
     public static final String CLIENT_SETTINGS_FILE_NAME = "clientSettings.json";
     public static final String WORKSPACE_FOLDER_SETTINGS_FILE_NAME = "workspaceFolderSettings.json";
+    /**
+     * The icon of the language server, an SVG image (#3081).
+     */
+    @ApiStatus.Internal
+    public static final String ICON_FILE_NAME = "icon.svg";
+    /**
+     * The icon of the language server as a PNG image, which a template which is imported may have instead.
+     */
+    @ApiStatus.Internal
+    public static final String PNG_ICON_FILE_NAME = "icon.png";
     public static final String README_FILE_NAME = "README.md";
 
     public static final String DISABLE_PROMOTION_FOR = "disablePromotionFor";
@@ -55,6 +67,7 @@ public class LanguageServerTemplate extends ServerTemplate {
     public static final String INPUT_FILLED_BY_JSON_PROPERTY = "filledBy";
 
     private String description;
+    private @Nullable String icon;
 
     private String configuration;
     private boolean expandConfiguration;
@@ -119,6 +132,21 @@ public class LanguageServerTemplate extends ServerTemplate {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    /**
+     * Returns the icon of the language server, as its {@code icon.svg} has it, or null if the template has none.
+     *
+     * @return the text of an SVG image, or null.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getIcon() {
+        return icon;
+    }
+
+    @ApiStatus.Internal
+    public void setIcon(@Nullable String icon) {
+        this.icon = icon;
     }
 
     public String getConfiguration() {

@@ -196,7 +196,7 @@ public abstract class ProjectLanguageServersTestCase extends LSPCodeInsightFixtu
     protected static @NotNull ProjectLanguageServerModel model(@NotNull String serverId, @NotNull String pattern) {
         return new ProjectLanguageServerModel(serverId, "Project server", null, null, "project-server", null,
                 UserDefinedTransport.STDIO, List.of(), List.of(), mappings(pattern), List.of(), true, null, null, null,
-                null, "{}", null, null, null, null);
+                null, "{}", null, null, null, null, null);
     }
 
     protected static @NotNull List<ServerMappingSettings> mappings(@NotNull String pattern) {

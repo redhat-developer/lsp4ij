@@ -782,7 +782,7 @@ public class ProjectLanguageServerSettingsTest extends BasePlatformTestCase {
         var servers = ProjectLanguageServers.getInstance(getProject());
         var model = new ProjectLanguageServerModel(serverId, name, templateId, null, "luau-lsp lsp", null,
                 UserDefinedTransport.STDIO, List.of(), List.of(), List.of(), List.of(), true, null, null, null, null,
-                "{}", null, null, null, null);
+                "{}", null, null, null, null, null);
         // Read from no folder, which the test doesn't write
         var server = servers.register(model, Path.of(FileUtil.getTempDirectory(), ".lsp4ij", "lsp", "luau"),
                 FolderRevision.MISSING);

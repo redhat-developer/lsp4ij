@@ -1146,6 +1146,7 @@ public final class ProjectLanguageServers implements Disposable {
                 .name(Objects.equals(request.name(), ProjectUserDefinedLanguageServerDefinition.nameOf(model,
                         definition.getFolder())) ? model.name() : request.name())
                 .url(request.url())
+                .icon(request.icon() != null ? request.icon() : model.icon())
                 .command(keepsCommandLine ? model.command() : request.commandLine())
                 .workingDir(request.workingDir())
                 .transport(keepsCommandLine ? model.transport() : request.transport())
@@ -1525,7 +1526,8 @@ public final class ProjectLanguageServers implements Disposable {
                 after.getServerUrl(), after.getCommandLine(), after.getWorkingDir(),
                 after.getUserEnvironmentVariables(), after.isIncludeSystemEnvironmentVariables(), after.getMappings(),
                 after.getClientConfigurationContent(), after.getInstallerConfigurationContent(),
-                after.getWorkspaceFolderStrategyConfiguration(), after.getTransport(), inputValues);
+                after.getWorkspaceFolderStrategyConfiguration(), after.getTransport(), inputValues,
+                StringUtil.notNullize(after.getIcon()));
         var event = LanguageServersRegistry.computeChangedEvent(before, inputValues, request, inputValues);
         if (Objects.equals(before.getTemplateId(), after.getTemplateId())) {
             return event;

@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase
 import com.redhat.devtools.lsp4ij.server.definition.launching.CommandUtils;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -144,6 +145,9 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         private String serverUrl;
 
+        // The icon of the language server, the text of an SVG image, or null for the default one (#3081)
+        private String icon;
+
         private String commandLine;
 
         private String workingDir;
@@ -237,6 +241,22 @@ public class UserDefinedLanguageServerSettings implements PersistentStateCompone
 
         public void setServerUrl(String serverUrl) {
             this.serverUrl = serverUrl;
+        }
+
+        /**
+         * Returns the icon of the language server, as {@code ServerIcons} makes it from an image.
+         *
+         * @return the text of an SVG image, or null for the default icon.
+         */
+        @ApiStatus.Internal
+        public @Nullable String getIcon() {
+            return icon;
+        }
+
+        @ApiStatus.Internal
+        public void setIcon(@Nullable String icon) {
+            // None as no value, so that the settings of a language server without an icon stay as they were
+            this.icon = icon != null && !icon.isBlank() ? icon : null;
         }
 
         public String getCommandLine() {

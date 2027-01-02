@@ -258,7 +258,7 @@ public class ProjectServersLoaderTest extends LSPCodeInsightFixtureTestCase {
         var model = new ProjectLanguageServerModel(serverId, "Shared server", oldTemplate.getId(), null, "server", null,
                 UserDefinedTransport.STDIO, List.of(), List.of(), ServerMappingsPanel.getMappingsOf(oldTemplate),
                 List.of(), true, oldTemplate.getConfiguration(), null, null, null, null, null, null,
-                LanguageServerTemplateBase.of(oldTemplate), null);
+                LanguageServerTemplateBase.of(oldTemplate), null, null);
         var content = LanguageServerFolderWriter.forProject(myFixture.getProject())
                 .write(model, new LanguageServerFolderContent(Map.of()));
         Path folder = dir.resolve(".lsp4ij").resolve("lsp").resolve("server");

@@ -1030,7 +1030,7 @@ public class LanguageServerFolderTest extends BasePlatformTestCase {
                         createFileNamePatternsMappingSettings(List.of("*.full", "Fullfile"), "full")),
                 List.of(), true, "{\n  \"a\": 1\n}\n", "{\"type\": \"object\"}\n", "{\"init\": true}\n", "{}",
                 "{\"client\": 1}\n", "{\"id\": \"installer\"}\n", "{\"wf\": 1}\n", LanguageServerTemplateBase.of(template),
-                "0.31.1");
+                "0.31.1", null);
     }
 
     /**
