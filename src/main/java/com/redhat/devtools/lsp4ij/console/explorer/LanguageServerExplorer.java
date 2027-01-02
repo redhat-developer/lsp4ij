@@ -31,6 +31,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.*;
@@ -196,6 +197,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                         invokeLaterIfNeeded(() -> refreshServerNode(languageServerId));
                     }
                 });
+        // A language server which waits for the indexing shows so, or no longer does (#3071)
+        panel.getProject().getMessageBus().connect(this)
+                .subscribe(ProjectIndexingManager.WaitingServersListener.TOPIC, languageServerIds ->
+                        invokeLaterIfNeeded(() -> languageServerIds.forEach(this::refreshServerNode)));
         // A newer release of what the installer of a language server downloaded shows on its node (#2835)
         ApplicationManager.getApplication().getMessageBus().connect(this)
                 .subscribe(InstalledReleasesListener.TOPIC, serverKey -> {

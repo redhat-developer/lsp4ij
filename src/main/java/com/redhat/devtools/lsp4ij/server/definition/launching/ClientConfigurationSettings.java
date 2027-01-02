@@ -344,6 +344,13 @@ public class ClientConfigurationSettings {
     }
 
     /**
+     * Whether or not the language server starts as soon as a file which it serves is selected, also while IntelliJ
+     * indexes, as when a project opens, rather than once it has indexed. Defaults to false, as the indexing can take
+     * longer meanwhile on a machine with few cores.
+     */
+    public boolean startWhileIndexing = false;
+
+    /**
      * Whether or not the language grammar is case-sensitive. Defaults to false.
      */
     public boolean caseSensitive = false;

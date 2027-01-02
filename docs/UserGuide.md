@@ -140,6 +140,22 @@ A language server that is switched off, as by `Stop` or by too many failed start
 context menu of its node, and of each instance that is switched off, in place of `Restart`. It switches the language
 server, or that instance, on again, and starts it.
 
+While IntelliJ indexes, as when a project opens, no language server starts for the file which you select: it starts once
+IntelliJ has indexed. Until then the LSP console shows `[Waiting for indexing…]` behind its name (since LSP4IJ 0.31.3).
+
+The client configuration of a user-defined language server lets it start at once, so that its diagnostics, hover and
+completion are there while IntelliJ still indexes:
+
+```json
+{
+  "startWhileIndexing": true
+}
+```
+
+The language server and the indexing then share the CPU. In a measurement with 15,000 files, the indexing took as long as
+before on 8 cores, and about a third longer on 4 cores. A plugin can let its own language server start at once with
+[canStartServerWhileIndexing](./LSPApi.md#lsp-client-features).
+
 ### Disable a language server
 
 `Stop` switches a language server off until the IDE restarts. To keep it off, as for a language server that serves all

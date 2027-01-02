@@ -91,7 +91,7 @@ public record LanguageServerInfo(@NotNull String name,
                 .map(LanguageServerInfo::processRow)
                 .toList();
         return new LanguageServerInfo(node.getDisplayName(),
-                disabled ? getDisabledState(definition, node) : null,
+                getState(definition, node, disabled),
                 null,
                 false,
                 disabled ? List.of(EnableAndStartServerAction.ACTION_ID) : List.of(),
@@ -223,6 +223,15 @@ public record LanguageServerInfo(@NotNull String name,
                                                     @NotNull LanguageServerWrapper languageServer) {
         return getDisabledState(LanguageServerEnablement.getDisabledScope(definition, languageServer.getProject()),
                 languageServer.isDisabledByFailedStarts() ? languageServer : null);
+    }
+
+    private static @Nullable String getState(@NotNull LanguageServerDefinition definition,
+                                             @NotNull LanguageServerTreeNode node, boolean disabled) {
+        if (disabled) {
+            return getDisabledState(definition, node);
+        }
+        return node.isWaitingForIndexing(null)
+                ? LanguageServerBundle.message("lsp.console.waiting.for.indexing") : null;
     }
 
     private static @NotNull String getDisabledState(@NotNull LanguageServerDefinition definition,

@@ -51,6 +51,13 @@ public class UserDefinedClientFeatures extends LSPClientFeatures {
         setWorkspaceFolderFeature(new UserDefinedWorkspaceFolderFeature());
     }
 
+    @Override
+    public boolean canStartServerWhileIndexing() {
+        // It needs none of the indexes, but takes CPU time from the indexing, so the user decides
+        ClientConfigurationSettings clientConfiguration = getClientConfigurationSettings();
+        return clientConfiguration != null && clientConfiguration.startWhileIndexing;
+    }
+
     public boolean isCaseSensitive(@NotNull PsiFile file) {
         ClientConfigurationSettings clientConfiguration = getClientConfigurationSettings();
         return clientConfiguration != null ? clientConfiguration.caseSensitive : super.isCaseSensitive(file);

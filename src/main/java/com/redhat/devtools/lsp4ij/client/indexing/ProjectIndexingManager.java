@@ -19,6 +19,7 @@ import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
+import com.intellij.util.messages.Topic;
 import com.redhat.devtools.lsp4ij.ConnectDocumentToLanguageServerSetupParticipant;
 import com.redhat.devtools.lsp4ij.DocumentConnectionScope;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
@@ -44,13 +45,15 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
- * Project indexing manager is used to track the indexing project process and start language servers
- * only when this indexing process is finished to take care of good performances when IntelliJ is started
- * with previous opened editors.
+ * Project indexing manager is used to track the indexing project process. A language server starts
+ * once this process is finished, to take care of good performances when IntelliJ is started with previous opened
+ * editors, unless it may start meanwhile, as
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures#canStartServerWhileIndexing()} tells.
  */
 public class ProjectIndexingManager implements Disposable {
 
@@ -67,6 +70,8 @@ public class ProjectIndexingManager implements Disposable {
     // tests. It is pending from the end of the indexing on
     private volatile @NotNull CompletableFuture<?> lastRefresh = CompletableFuture.completedFuture(null);
     private final Set<VirtualFile> filesToRefresh;
+    // The ids of the language servers which a selected file is for, and which start once IntelliJ has indexed
+    private final Set<String> waitingServers = ConcurrentHashMap.newKeySet();
 
     private static CompletableFuture<Void> waitForIndexingAllFuture;
 
@@ -173,7 +178,65 @@ public class ProjectIndexingManager implements Disposable {
         }
     }
 
+    /**
+     * Adds language servers which a selected file is for, and which start only once IntelliJ has indexed.
+     *
+     * @param languageServerIds the ids of the language servers.
+     */
+    @ApiStatus.Internal
+    public void addWaitingServers(@NotNull Set<String> languageServerIds) {
+        if (waitingServers.addAll(languageServerIds)) {
+            notifyWaitingServers(languageServerIds);
+        }
+        if (!isWaitingForIndexing(project)) {
+            // It ended meanwhile, without these language servers
+            clearWaitingServers();
+        }
+    }
+
+    /**
+     * Returns true if the given language server starts for a selected file once IntelliJ has indexed.
+     *
+     * @param languageServerId the id of the language server.
+     * @return true if the language server waits for the indexing, and false otherwise.
+     */
+    @ApiStatus.Internal
+    public boolean isWaitingServer(@NotNull String languageServerId) {
+        return waitingServers.contains(languageServerId);
+    }
+
+    private void clearWaitingServers() {
+        var ended = Set.copyOf(waitingServers);
+        if (!ended.isEmpty()) {
+            waitingServers.removeAll(ended);
+            notifyWaitingServers(ended);
+        }
+    }
+
+    private void notifyWaitingServers(@NotNull Set<String> languageServerIds) {
+        if (!project.isDisposed()) {
+            project.getMessageBus().syncPublisher(WaitingServersListener.TOPIC)
+                    .waitingServersChanged(languageServerIds);
+        }
+    }
+
+    /**
+     * Tells which language servers begin or end to wait for the indexing, on any thread.
+     */
+    @ApiStatus.Internal
+    public interface WaitingServersListener {
+
+        @Topic.ProjectLevel
+        Topic<WaitingServersListener> TOPIC = new Topic<>(WaitingServersListener.class, Topic.BroadcastDirection.NONE);
+
+        /**
+         * @param languageServerIds the ids of the language servers.
+         */
+        void waitingServersChanged(@NotNull Set<String> languageServerIds);
+    }
+
     private void refreshEditors() {
+        clearWaitingServers();
         var asked = Set.copyOf(filesToRefresh);
         if (asked.isEmpty()) {
             return;

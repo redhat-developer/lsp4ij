@@ -38,6 +38,7 @@ import com.intellij.psi.util.CachedValuesManager;
 import com.intellij.util.ExceptionUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
@@ -65,6 +66,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -604,13 +606,17 @@ public class LanguageServiceAccessor implements Disposable {
      */
     @ApiStatus.Internal
     public boolean isMatchedAsynchronously(@NotNull PsiFile file) {
+        return mappingsMatchedAsynchronously(file).findAny().isPresent();
+    }
+
+    private @NotNull Stream<LanguageServerFileAssociation> mappingsMatchedAsynchronously(@NotNull PsiFile file) {
         var registry = LanguageServersRegistry.getInstance();
         return Stream.of(
                         registry.findLanguageServerDefinitionFor(project, LSPIJUtils.getFileLanguage(file), null,
                                 file.getName()),
                         registry.findLanguageServerDefinitionFor(project, null, file.getFileType(), file.getName()))
                 .flatMap(Collection::stream)
-                .anyMatch(mapping -> mapping != null && mapping.isEnabled(project)
+                .filter(mapping -> mapping != null && mapping.isEnabled(project)
                         && mapping.shouldBeMatchedAsynchronously(project));
     }
 
@@ -832,6 +838,80 @@ public class LanguageServiceAccessor implements Disposable {
             return CompletableFuture.completedFuture(Collections.emptyList());
         }
         return getLanguageServers(file, null, null, serverDefinition, scope);
+    }
+
+    /**
+     * Connects the given file to its language servers which start while the IDE indexes, as
+     * {@link LSPClientFeatures#canStartServerWhileIndexing()} tells, and starts them. Each on its own, without waiting
+     * for the others. The other language servers of the file, and those whose document matcher needs the indexes, get
+     * the file once the IDE has indexed.
+     *
+     * @param file         the file, which an editor shows.
+     * @param editorCloses how many times the last editor of the file had closed before that was checked.
+     */
+    void connectWhileIndexing(@NotNull PsiFile file, int editorCloses) {
+        if (project.isDisposed() || project.isDefault()) {
+            return;
+        }
+        // Those whose document matcher needs the indexes to answer
+        Set<String> waiting = mappingsMatchedAsynchronously(file)
+                .map(mapping -> mapping.getServerDefinition().getId())
+                .collect(Collectors.toCollection(HashSet::new));
+        for (var serverDefinition : getMatchedLanguageServerDefinitions(file)) {
+            try {
+                if (!connectWhileIndexing(file, serverDefinition, editorCloses)) {
+                    waiting.add(serverDefinition.getId());
+                }
+            } catch (ProcessCanceledException e) {
+                throw e;
+            } catch (CancellationException e) {
+                // Of a future of the plugin, unless the caller is cancelled. The IDE doesn't log such an exception
+                ProgressManager.checkCanceled();
+                LOGGER.warn("Cannot tell whether the language server '{}' starts while the IDE indexes: {}",
+                        serverDefinition.getId(), e.toString());
+            } catch (IndexNotReadyException e) {
+                // Its plugin asks an index, so it starts once the IDE has indexed
+                LOGGER.debug("The language server '{}' needs the indexes to start", serverDefinition.getId());
+                waiting.add(serverDefinition.getId());
+            } catch (Exception | LinkageError e) {
+                // The other language servers of the file still start
+                LOGGER.warn("Cannot tell whether the language server '{}' starts while the IDE indexes",
+                        serverDefinition.getId(), e);
+            }
+        }
+        // One which another file started before has its language server
+        getStartedServers().forEach(server -> waiting.remove(server.getServerDefinition().getId()));
+        ProjectIndexingManager.getInstance(project).addWaitingServers(waiting);
+    }
+
+    /**
+     * Connects the file to the language server of the given definition if it starts while the IDE indexes.
+     *
+     * @return false if the language server starts for the file once the IDE has indexed, and true otherwise, also when
+     * it has no instance for the file.
+     */
+    private boolean connectWhileIndexing(@NotNull PsiFile file, @NotNull LanguageServerDefinition serverDefinition,
+                                         int editorCloses) {
+        for (var server : getStartedServers()) {
+            if (server.getServerDefinition().equals(serverDefinition)
+                    && !server.getClientFeatures().canStartServerWhileIndexing()) {
+                // It runs for another file, and gets this one once the IDE has indexed
+                return false;
+            }
+        }
+        var waits = new AtomicBoolean();
+        var connection = DocumentConnectionScope.forEditor(editorCloses);
+        try {
+            getLanguageServers(file, clientFeatures -> {
+                boolean starts = clientFeatures.canStartServerWhileIndexing();
+                waits.set(!starts);
+                return starts;
+            }, null, serverDefinition, connection).whenComplete((servers, error) -> connection.close());
+        } catch (Throwable e) {
+            connection.close();
+            throw e;
+        }
+        return !waits.get();
     }
 
     @NotNull

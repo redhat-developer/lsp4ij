@@ -442,6 +442,22 @@ public class LSPClientFeatures implements Disposable, FileUriSupport {
     }
 
     /**
+     * Returns true if the language server starts as soon as a file which it serves is selected, also while the IDE
+     * indexes, as when a project opens, and false if it starts only once the IDE has indexed.
+     * <p>
+     * By default, it starts once the IDE has indexed, as a language server can ask its plugin for what only the
+     * indexes know, such as the classes of the project. Return true for one which needs nothing of them.
+     * </p>
+     *
+     * @return true if the language server starts also while the IDE indexes, and false otherwise.
+     * @since 0.31.3
+     */
+    @ApiStatus.Experimental
+    public boolean canStartServerWhileIndexing() {
+        return false;
+    }
+
+    /**
      * Returns true if the JSON-RPC id should be sent as integer instead of string and false otherwise.
      *
      * @return true if the JSON-RPC id should be sent as integer instead of string and false otherwise.
