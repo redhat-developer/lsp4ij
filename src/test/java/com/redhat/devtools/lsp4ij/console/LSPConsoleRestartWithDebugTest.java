@@ -282,7 +282,55 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         assertEquals(jdwp(5005, false), jdwp(1));
     }
 
+    public void testARestartWithTheDebugPortOfTheSettingsWaitsForTheEndOfTheProcessBefore() throws Exception {
+        saveDebugPort();
+        doTestRestart(List.of("create", "stopped", "create"));
+    }
+
+    private void saveDebugPort() {
+        var saved = new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
+        saved.setDebugPort("5005");
+        ProjectLanguageServerSettings.getInstance(project).updateSettings(definition.getId(), saved);
+    }
+
+    public void testARestartWithoutADebugPortStartsAtOnce() throws Exception {
+        doTestRestart(List.of("create", "create", "stopped"));
+    }
+
+    private void doTestRestart(List<String> expected) throws Exception {
+        boolean waits = "stopped".equals(expected.get(1));
+        var languageServer = start();
+        processNode();
+        definition.stopGate = new CompletableFuture<>();
+
+        languageServer.restart();
+
+        PlatformTestUtil.waitWithEventsDispatching("The language server must start", () -> waits
+                ? languageServer.getServerStatus() == ServerStatus.starting : definition.events.size() == 2, TIMEOUT);
+        definition.stopGate.complete(null);
+        awaitStart(languageServer, 2);
+        PlatformTestUtil.waitWithEventsDispatching("The process before must end",
+                () -> definition.events.contains("stopped"), TIMEOUT);
+        assertEquals(expected, definition.events.subList(0, 3));
+    }
+
     public void testTheStartWaitsUntilTheProcessBeforeIsGone() throws Exception {
+        doTestProcess(languageServer -> languageServer.restartWithDebug(new JavaDebugRun.Options(5005, true)));
+    }
+
+    public void testARestartWithTheDebugPortOfTheSettingsWaitsUntilTheProcessBeforeIsGone() throws Exception {
+        saveDebugPort();
+        doTestProcess(LanguageServerWrapper::restart);
+    }
+
+    public void testARestartWaitsForAProcessWhichWasBeingCreated() throws Exception {
+        saveDebugPort();
+        // Its connection knows it only once the stop has waited for its creation
+        definition.pidOnceStopped = true;
+        doTestProcess(LanguageServerWrapper::restart);
+    }
+
+    private void doTestProcess(Consumer<LanguageServerWrapper> restart) throws Exception {
         // A stop only asks the process to end
         var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
                 PathManager.getJarPathForClass(WaitingProcess.class), WaitingProcess.class.getName())
@@ -290,7 +338,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         try {
             definition.process = process;
             var languageServer = start();
-            languageServer.restartWithDebug(new JavaDebugRun.Options(5005, true));
+            restart.accept(languageServer);
             PlatformTestUtil.waitWithEventsDispatching("The language server must start",
                     () -> languageServer.getServerStatus() == ServerStatus.starting, TIMEOUT);
             assertFalse("nothing waits for a debugger yet", languageServer.isWaitingForDebugger());
@@ -569,7 +617,8 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         @Override
         public @Nullable Long getPid() {
             var process = definition.process;
-            return process != null && definition.providers.indexOf(this) == 0 ? process.pid() : null;
+            return process != null && definition.providers.indexOf(this) == 0
+                    && (stopped || !definition.pidOnceStopped) ? process.pid() : null;
         }
 
         @Override
@@ -586,6 +635,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         volatile CompletableFuture<Void> initializeGate;
         volatile CompletableFuture<Void> stopGate = CompletableFuture.completedFuture(null);
         volatile CompletableFuture<Void> startGate = CompletableFuture.completedFuture(null);
+        volatile boolean pidOnceStopped;
         volatile CompletableFuture<Void> createGate = CompletableFuture.completedFuture(null);
         volatile Supplier<StreamConnectionProvider> socketProvider;
         volatile List<String> commandOfTheProcess;

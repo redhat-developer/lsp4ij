@@ -57,6 +57,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstallerBase;
 import com.redhat.devtools.lsp4ij.installation.ServerNotInstalledException;
 import com.redhat.devtools.lsp4ij.installation.StartCheckFailedException;
 import com.redhat.devtools.lsp4ij.internal.CancellationSupport;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.capabilities.ClientCapabilitiesFactory;
 import com.redhat.devtools.lsp4ij.internal.notebook.NotebookSupport;
@@ -296,7 +297,10 @@ public class LanguageServerWrapper implements Disposable {
     // The trace level which the user chose for one run, or null for the one of the settings (#3073)
     private final AtomicReference<RunTrace> runTrace = new AtomicReference<>();
     // The start which restartWithDebug makes, while it makes it, and otherwise null (#3077)
-    private @Nullable DebugStart debugStart;
+    private @Nullable JavaDebugRun.Options debugStart;
+
+    // The process which the last stop ended, or still ends
+    private volatile @Nullable ProcessHandle previousProcess;
     // True if the last start took its debug options with JavaProcessCommandBuilder
     private volatile boolean usesJavaDebugOptions;
     // Kept, as the project can be disposed when the listener goes
@@ -580,13 +584,7 @@ public class LanguageServerWrapper implements Disposable {
      */
     @ApiStatus.Internal
     public synchronized void restartWithDebug(@NotNull JavaDebugRun.Options options) {
-        // Of the connection, as the language server only knows the pid once it is connected
-        var context = currentInitializingContext;
-        var pid = context != null && context.provider instanceof ProcessDataProvider data
-                ? ProcessDataProvider.pidOf(data) : currentProcessId;
-        boolean runs = serverStatus == ServerStatus.starting || serverStatus == ServerStatus.started
-                || serverStatus == ServerStatus.stopping;
-        debugStart = new DebugStart(options, runs && pid != null ? ProcessHandle.of(pid).orElse(null) : null);
+        debugStart = options;
         try {
             restart(instanceRoot != null);
         } finally {
@@ -848,9 +846,11 @@ public class LanguageServerWrapper implements Disposable {
             this.launcherFuture = new CompletableFuture<>();
             @NotNull var context = new InitializingContext();
             @Nullable var debug = debugStart;
-            context.debugOptions = debug != null ? debug.options() : null;
+            context.debugOptions = debug;
             this.currentInitializingContext = context;
             CompletableFuture<Void> previousStop = runningStop;
+            // The process before can have the same debug port, without which this one would end at once (#3079)
+            boolean waitsForTheEnd = debug != null || hasDebugPortInSettings();
             // Use IntelliJ pooled thread instead of ForkJoinPool.commonPool() to avoid
             // ForkJoinPool.helpAsyncBlocker() executing blocking operations (like OSProcessHandler.waitFor())
             // in the current thread when called from ReadAction.
@@ -871,9 +871,8 @@ public class LanguageServerWrapper implements Disposable {
                             }
                             updateStatus(ServerStatus.starting);
                         }
-                        if (debug != null) {
-                            // The process before can have the same debug port, without which this one would end at once
-                            waitForTheEnd(previousStop, debug.previousProcess());
+                        if (waitsForTheEnd) {
+                            waitForTheEnd(previousStop);
                             synchronized (this) {
                                 if (isDisposed() || currentInitializingContext != initializingContext) {
                                     startFuture.cancel(false);
@@ -953,7 +952,7 @@ public class LanguageServerWrapper implements Disposable {
                         // Only now, as a plugin can also build the command as the process starts
                         usesJavaDebugOptions = debugRun.isUsed();
                         if (debug != null && !debugRun.isUsed()) {
-                            startedWithoutDebug(initializingContext, debug.options());
+                            startedWithoutDebug(initializingContext, debug);
                         }
                         if (getClientFeatures().getServerInstaller()
                                 instanceof DeclarativeLanguageServerInstaller installer) {
@@ -4300,6 +4299,7 @@ public class LanguageServerWrapper implements Disposable {
         @Nullable var lspStreamProvider = initializingContext != null ? initializingContext.provider : null;
         @Nullable var launcherFuture = initializingContext != null ? initializingContext.launcherFuture : null;
         boolean current = initializingContext != null && initializingContext.equals(currentInitializingContext);
+        boolean processKnown = rememberProcess(lspStreamProvider);
         try {
             updateStatus(ServerStatus.stopping);
             removeStopTimer();
@@ -4356,6 +4356,10 @@ public class LanguageServerWrapper implements Disposable {
                 // See: https://github.com/redhat-developer/lsp4ij/issues/1672
                 runningStop = CompletableFuture.runAsync(() -> {
                     shutdownAll(languageServer, lspStreamProvider, launcherFuture, queuedNotifications);
+                    if (!processKnown) {
+                        // One which was being created: its provider has waited for that to stop it
+                        rememberProcess(lspStreamProvider);
+                    }
                     // Only now, so that the trace has the shutdown too, and before the LSP Consoles hear of the status
                     removeEndedRunTrace();
                     boolean delayedCurrent = currentInitializingContext == null || currentInitializingContext.equals(initializingContext);
@@ -4516,17 +4520,40 @@ public class LanguageServerWrapper implements Disposable {
         getLanguageServerLifecycleManager().onWaitingForDebugger(this);
     }
 
+    private boolean hasDebugPortInSettings() {
+        var settings = ProjectLanguageServerSettings.getInstance(initialProject)
+                .getLanguageServerSettings(serverDefinition.getId());
+        return settings != null && !StringUtils.isEmpty(settings.getDebugPort());
+    }
+
     /**
-     * Waits until the given stop is done and the given process ended, for {@link #PREVIOUS_PROCESS_TIMEOUT} at most.
+     * Keeps the process of the given connection for {@link #waitForTheEnd}, and returns false if it has none yet.
      */
-    private static void waitForTheEnd(@NotNull CompletableFuture<Void> stop, @Nullable ProcessHandle process) {
-        var ended = process != null ? stop.handle((unused, error) -> process).thenCompose(ProcessHandle::onExit) : stop;
+    private boolean rememberProcess(@Nullable StreamConnectionProvider provider) {
+        var pid = provider instanceof ProcessDataProvider data ? ProcessDataProvider.pidOf(data) : null;
+        if (pid == null) {
+            return false;
+        }
+        // Not one which ended by itself, as on a taken port: the process before it can still hold that port
+        ProcessHandle.of(pid).filter(ProcessHandle::isAlive).ifPresent(process -> previousProcess = process);
+        return true;
+    }
+
+    /**
+     * Waits until the given stop is done and the process before ended, for {@link #PREVIOUS_PROCESS_TIMEOUT} at most.
+     */
+    private void waitForTheEnd(@NotNull CompletableFuture<Void> stop) {
+        // The process only once the stop is done, which can be the first to know it
+        var ended = stop.handle((unused, error) -> previousProcess)
+                // onExit alone would wait for another process which has the pid meanwhile
+                .thenCompose(process -> process != null && process.isAlive()
+                        ? process.onExit() : CompletableFuture.completedFuture(process));
         try {
             ended.get(PREVIOUS_PROCESS_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | CancellationException e) {
-            // The stop failed, and the process is gone or keeps its port: the start goes on and tells
+            // The start goes on, and tells if the port is taken
         } catch (TimeoutException e) {
             LOGGER.warn("The previous process of the language server still runs, and may keep the debug port");
         }
@@ -4824,15 +4851,6 @@ public class LanguageServerWrapper implements Disposable {
         private @NotNull RunTrace end() {
             return phase == Phase.RUNS ? new RunTrace(level, saved, Phase.ENDS) : this;
         }
-    }
-
-    /**
-     * The start of the language server with debug options which the user chose for it.
-     *
-     * @param options         the debug options.
-     * @param previousProcess the process which this start replaces, or null.
-     */
-    private record DebugStart(@NotNull JavaDebugRun.Options options, @Nullable ProcessHandle previousProcess) {
     }
 
     private class InitializingContext {
