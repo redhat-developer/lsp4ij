@@ -50,9 +50,9 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
- * Project indexing manager is used to track the indexing project process and start language servers
- * only when this indexing process is finished to take care of good performances when IntelliJ is started
- * with previous opened editors.
+ * Project indexing manager is used to track the indexing project process. A language server which can need the indexes
+ * starts once this process is finished, and the other ones at once, as
+ * {@link com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures#canStartServerWhileIndexing()} tells.
  */
 public class ProjectIndexingManager implements Disposable {
 

@@ -16,20 +16,28 @@ package com.redhat.devtools.lsp4ij.console.explorer;
 import com.intellij.codeInsight.codeVision.settings.CodeVisionSettings;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.util.ThrowableRunnable;
+import com.redhat.devtools.lsp4ij.DocumentMatcher;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.fixtures.LSPCodeInsightFixtureTestCase;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServer;
 import com.redhat.devtools.lsp4ij.mock.MockLanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.ServerFileNamePatternMapping;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedClientFeatures;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -42,6 +50,7 @@ public class ServerStartWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
 
     private volatile boolean startsWhileIndexing;
     private boolean codeVisionEnabled;
+    private CompletableFuture<Void> indexed = new CompletableFuture<>();
     private MockLanguageServerDefinition serverDefinition;
 
     public ServerStartWhileIndexingTest() {
@@ -76,46 +85,40 @@ public class ServerStartWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
     @Override
     protected void tearDown() throws Exception {
         try {
-            manager().setIndexing(false);
+            endIndexing();
             CodeVisionSettings.getInstance().setCodeVisionEnabled(codeVisionEnabled);
         } finally {
             super.tearDown();
         }
     }
 
-    public void testAServerWhichNeedsNoIndexStartsWhileIndexing() {
+    public void testAServerWhichNeedsNoIndexStartsWhileIndexing() throws Exception {
         startsWhileIndexing = true;
-        manager().setIndexing(true);
-
-        open("early.ts");
+        selectWhileIndexing("early.ts");
 
         waitForDidOpen("early.ts");
         assertTrue("the indexing must not have ended", ProjectIndexingManager.isIndexingAll());
         assertFalse(manager().isWaitingServer(serverDefinition.getId()));
 
-        manager().setIndexing(false);
-        var indexed = ProjectIndexingManager.waitForIndexingAll();
-        PlatformTestUtil.waitWithEventsDispatching("the wait must end", indexed::isDone, TIMEOUT_SECONDS);
-        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+        endIndexing();
         // A second didOpen of the file would be sent before that of a later one
-        open("later.ts");
+        var later = myFixture.addFileToProject("later.ts", "const later=1;");
+        FileEditorManager.getInstance(myFixture.getProject()).openFile(later.getVirtualFile(), true);
         waitForDidOpen("later.ts");
         assertEquals("the end of the indexing must not open the file again", 1,
                 Collections.frequency(MockLanguageServer.INSTANCE.getNotifications(), "didOpen:early.ts"));
     }
 
-    public void testAServerWhichCanNeedTheIndexesWaitsAndTheConsoleSaysSo() {
+    public void testAServerWhichCanNeedTheIndexesWaitsAndTheConsoleSaysSo() throws Exception {
         Set<String> told = ConcurrentHashMap.newKeySet();
         myFixture.getProject().getMessageBus().connect(getTestRootDisposable())
                 .subscribe(ProjectIndexingManager.WaitingServersListener.TOPIC, told::addAll);
         var node = new LanguageServerTreeNode(serverDefinition, myFixture.getProject());
         assertNull(node.getStatusBadge(myFixture.getProject()));
-        manager().setIndexing(true);
 
-        open("waiting.ts");
+        selectWhileIndexing("waiting.ts");
 
-        PlatformTestUtil.waitWithEventsDispatching("the language server must wait",
-                () -> manager().isWaitingServer(serverDefinition.getId()), TIMEOUT_SECONDS);
+        assertTrue("the language server must wait", manager().isWaitingServer(serverDefinition.getId()));
         assertEquals(Set.of(serverDefinition.getId()), new HashSet<>(told));
         assertEmpty(LanguageServiceAccessor.getInstance(myFixture.getProject()).getStartedServers());
         String waiting = LanguageServerBundle.message("lsp.console.waiting.for.indexing");
@@ -123,12 +126,74 @@ public class ServerStartWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
         assertEquals(waiting, LanguageServerInfo.of(node).state());
 
         told.clear();
-        manager().setIndexing(false);
+        endIndexing();
 
         assertEquals(Set.of(serverDefinition.getId()), new HashSet<>(told));
         assertNull(node.getStatusBadge(myFixture.getProject()));
         assertNull(LanguageServerInfo.of(node).state());
         waitForDidOpen("waiting.ts");
+    }
+
+    public void testAServerWhichWaitsGetsTheFileWhichAnotherServerHasAlready() throws Exception {
+        startsWhileIndexing = true;
+        var waiting = new MockLanguageServerDefinition("waiting-server", false);
+        withServer(waiting, null, () -> {
+            selectWhileIndexing("both.ts");
+            PlatformTestUtil.waitWithEventsDispatching("the first language server must get the file",
+                    () -> isOpen(MockLanguageServer.INSTANCE), TIMEOUT_SECONDS);
+            assertFalse(manager().isWaitingServer(serverDefinition.getId()));
+            assertTrue(manager().isWaitingServer(waiting.getId()));
+            assertFalse(isOpen(waiting.getServer()));
+
+            endIndexing();
+
+            PlatformTestUtil.waitWithEventsDispatching("the other one must get the file after the indexing",
+                    () -> isOpen(waiting.getServer()), TIMEOUT_SECONDS);
+        });
+    }
+
+    public void testAServerWhosePluginNeedsAnIndexToTellWaitsAndTheOtherOneStarts() throws Exception {
+        startsWhileIndexing = true;
+        var asks = new MockLanguageServerDefinition("asks-an-index", false) {
+            @Override
+            public @NotNull LSPClientFeatures createClientFeatures() {
+                if (ProjectIndexingManager.isIndexingAll()) {
+                    throw IndexNotReadyException.create();
+                }
+                return super.createClientFeatures();
+            }
+        };
+        withServer(asks, null, () -> {
+            selectWhileIndexing("both.ts");
+
+            PlatformTestUtil.waitWithEventsDispatching("the other language server must get the file",
+                    () -> isOpen(MockLanguageServer.INSTANCE), TIMEOUT_SECONDS);
+            assertTrue(manager().isWaitingServer(asks.getId()));
+        });
+    }
+
+    public void testAServerWhoseMatcherRefusesTheFileDoesNotWait() throws Exception {
+        var refuses = new MockLanguageServerDefinition("refuses", false);
+        withServer(refuses, (file, project) -> false, () -> {
+            selectWhileIndexing("both.ts");
+
+            assertTrue(manager().isWaitingServer(serverDefinition.getId()));
+            assertFalse(manager().isWaitingServer(refuses.getId()));
+        });
+    }
+
+    private void withServer(@NotNull MockLanguageServerDefinition definition, @Nullable DocumentMatcher matcher,
+                            @NotNull ThrowableRunnable<Exception> steps) throws Exception {
+        var registry = LanguageServersRegistry.getInstance();
+        registry.addServerDefinition(myFixture.getProject(), definition, List.of());
+        registry.registerAssociation(definition, new ServerFileNamePatternMapping(List.of("*.ts"), definition.getId(),
+                null, matcher != null ? matcher : (file, project) -> true));
+        try {
+            steps.run();
+        } finally {
+            endIndexing();
+            registry.removeServerDefinition(myFixture.getProject(), definition);
+        }
     }
 
     public void testAServerAddedAsTheIndexingEndsDoesNotWait() {
@@ -146,9 +211,38 @@ public class ServerStartWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
         return ProjectIndexingManager.getInstance(myFixture.getProject());
     }
 
-    private void open(@NotNull String fileName) {
+    /**
+     * Selects the tab of a new file while the project indexes, and waits until LSP4IJ has asked for its language
+     * servers.
+     */
+    private void selectWhileIndexing(@NotNull String fileName) throws ReflectiveOperationException {
         var file = myFixture.addFileToProject(fileName, "const value=1;");
+        // IntelliJ can index the new file, and the end of that would end the indexing of the test
+        waitUntilIndexingEnds(myFixture.getProject());
+        // ProjectIndexingManager.waitForIndexingAll() gives the future of the current wait until it is done: the test
+        // ends the wait of the selection itself, rather than a poll
+        var current = ProjectIndexingManager.class.getDeclaredField("waitForIndexingAllFuture");
+        current.setAccessible(true);
+        indexed = new CompletableFuture<>();
+        current.set(null, indexed);
+        manager().setIndexing(true);
         FileEditorManager.getInstance(myFixture.getProject()).openFile(file.getVirtualFile(), true);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+    }
+
+    /**
+     * Ends the indexing, and waits until LSP4IJ has asked for the language servers which waited for it.
+     */
+    private void endIndexing() {
+        manager().setIndexing(false);
+        indexed.complete(null);
+        NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+    }
+
+    private static boolean isOpen(@NotNull MockLanguageServer server) {
+        return server.getTextDocumentService().getOpenCloseNotifications().stream()
+                .anyMatch(notification -> notification.open()
+                        && notification.uri().getPath().endsWith("/both.ts"));
     }
 
     private static void waitForDidOpen(@NotNull String fileName) {
