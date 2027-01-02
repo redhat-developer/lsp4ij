@@ -323,6 +323,13 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         doTestProcess(LanguageServerWrapper::restart);
     }
 
+    public void testARestartWaitsForAProcessWhichWasBeingCreated() throws Exception {
+        saveDebugPort();
+        // Its connection knows it only once the stop has waited for its creation
+        definition.pidOnceStopped = true;
+        doTestProcess(LanguageServerWrapper::restart);
+    }
+
     private void doTestProcess(Consumer<LanguageServerWrapper> restart) throws Exception {
         // A stop only asks the process to end
         var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
@@ -610,7 +617,8 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         @Override
         public @Nullable Long getPid() {
             var process = definition.process;
-            return process != null && definition.providers.indexOf(this) == 0 ? process.pid() : null;
+            return process != null && definition.providers.indexOf(this) == 0
+                    && (stopped || !definition.pidOnceStopped) ? process.pid() : null;
         }
 
         @Override
@@ -627,6 +635,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         volatile CompletableFuture<Void> initializeGate;
         volatile CompletableFuture<Void> stopGate = CompletableFuture.completedFuture(null);
         volatile CompletableFuture<Void> startGate = CompletableFuture.completedFuture(null);
+        volatile boolean pidOnceStopped;
         volatile CompletableFuture<Void> createGate = CompletableFuture.completedFuture(null);
         volatile Supplier<StreamConnectionProvider> socketProvider;
         volatile List<String> commandOfTheProcess;
