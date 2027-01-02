@@ -37,6 +37,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -336,7 +337,15 @@ public abstract class LanguageServerSettings implements PersistentStateComponent
     }
 
     public void handleChanged(LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event) {
+        handleChanged(event, listener -> true);
+    }
+
+    void handleChanged(@NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent event,
+                       @NotNull Predicate<LanguageServerSettingsListener> filter) {
         for (LanguageServerSettingsListener listener : this.listeners) {
+            if (!filter.test(listener)) {
+                continue;
+            }
             try {
                 listener.handleChanged(event);
             } catch (Exception e) {

@@ -30,6 +30,8 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.AnActionHolder;
 import com.intellij.openapi.actionSystem.impl.ActionButton;
 import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.impl.EditorColorsSchemeImpl;
@@ -105,6 +107,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguag
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ServerGroupConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.settings.ui.CommandLineWidget;
 import com.redhat.devtools.lsp4ij.settings.ui.JsonTextField;
 import com.redhat.devtools.lsp4ij.settings.ui.ServerMappingsPanel;
@@ -156,6 +159,8 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseListener;
 import java.awt.event.MouseMotionListener;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -445,6 +450,14 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
                 "rust-analyzer", "typescript-language-server"));
         shots.add(languageServers("../../images/LanguageServerPreferencesMappings.png", "gopls", "Mappings",
                 "rust-analyzer", "typescript-language-server"));
+        // The Configuration tab, which tells that .vscode/settings.json has settings for the language server (#2920)
+        shots.add(languageServers("../../images/LanguageServerVSCodeSettings.png", "gopls", "Configuration",
+                "rust-analyzer", "typescript-language-server")
+                .vsCodeSettings("{\"gopls\": {\"ui.semanticTokens\": true}}")
+                .callout(ui -> ui.union(
+                        ui.button(".vscode/settings.json"),
+                        ui.label(LanguageServerBundle.message("language.server.vscode.settings.hint.used.over")),
+                        ui.button(LanguageServerBundle.message("language.server.vscode.settings.hint.turn.off")))));
         // The Debug tab, its Error reporting, which the README points at, and the + of the toolbar, which creates a
         // language server (#2797)
         shots.add(languageServers("../../images/LanguageServerPreferencesDebug.png", "gopls", "Debug",
@@ -673,6 +686,8 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         // The New dialog shows the popup of Choose template... open, with the template of the shot selected, rather
         // than the template chosen
         private boolean chooseTemplate;
+        // The .vscode/settings.json of the project, or null for none
+        private @Nullable String vsCodeSettings;
 
         private Shot(@NotNull String path, @NotNull Kind kind, @Nullable String template, @Nullable String name,
                      @Nullable String tab) {
@@ -704,6 +719,11 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
 
         Shot others(@NotNull String... templates) {
             this.others = List.of(templates);
+            return this;
+        }
+
+        Shot vsCodeSettings(@NotNull String content) {
+            this.vsCodeSettings = content;
             return this;
         }
 
@@ -1023,8 +1043,16 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
             debugAdapters.setDisplayNodeId(selected);
             configurable = debugAdapters;
         } else {
-            String selected = (shot.inProject ? createProjectLanguageServer(template) : createLanguageServer(template))
-                    .getDisplayName();
+            var server = shot.inProject ? createProjectLanguageServer(template) : createLanguageServer(template);
+            String selected = server.getDisplayName();
+            if (shot.vsCodeSettings != null) {
+                writeVSCodeSettings(shot.vsCodeSettings);
+                var vsCodeSettings = VSCodeSettings.getInstance(getProject());
+                vsCodeSettings.readLater();
+                // Before the page shows, whose hint is then there from the start
+                PlatformTestUtil.waitWithEventsDispatching("the file must be read",
+                        () -> vsCodeSettings.getUse(server) == VSCodeSettings.Use.USED, 30);
+            }
             shot.others.forEach(this::createLanguageServer);
             var languageServers = new LanguageServerListConfigurable(getProject());
             languageServers.setDisplayNodeName(selected);
@@ -1069,6 +1097,28 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
         ui.button("Compare with template");
         var crop = new Rectangle(0, 0, root.getWidth(), root.getHeight());
         return new Picture(root, crop, shot.callouts.stream().map(callout -> callout.apply(ui)).toList(), ui);
+    }
+
+    /**
+     * Writes the {@code .vscode/settings.json} of the project, until the screenshot is made.
+     */
+    private void writeVSCodeSettings(@NotNull String content) {
+        try {
+            WriteAction.runAndWait(() -> {
+                VirtualFile folder = VfsUtil.createDirectoryIfMissing(getProject().getBasePath() + "/.vscode");
+                VfsUtil.saveText(folder.findOrCreateChildData(this, "settings.json"), content);
+                cleanups.push(() -> {
+                    try {
+                        WriteAction.runAndWait(() -> folder.delete(this));
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                    NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+                });
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
@@ -1278,7 +1328,9 @@ public class DAPDocScreenshotsTest extends BasePlatformTestCase {
      * @return the tabs of the page.
      */
     private static @NotNull JBTabbedPane selectTab(@NotNull Ui ui, @NotNull String tab, boolean debugAdapter) {
-        JBTabbedPane tabs = ui.find(JBTabbedPane.class, pane -> pane.indexOfTab(tab) >= 0);
+        // The page of the language servers has a Configuration tab too, beside its Servers tab
+        JBTabbedPane tabs = ui.find(JBTabbedPane.class,
+                pane -> pane.indexOfTab(tab) >= 0 && pane.indexOfTab("Servers") < 0);
         tabs.setSelectedIndex(tabs.indexOfTab(tab));
         if (tab.equals("Mappings")) {
             // The file name patterns, which every IDE knows, rather than file types which the IDE of the tests may not

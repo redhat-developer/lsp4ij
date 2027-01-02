@@ -31,6 +31,7 @@ import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.text.StringUtil;
+import com.redhat.devtools.lsp4ij.client.SettingsLanguageListener;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.ServerMessageHandler;
@@ -806,10 +807,23 @@ public class ProjectLanguageServerSettings extends LanguageServerSettings implem
     }
 
     private void fireConfigurationChanged(@NotNull String languageServerId) {
+        handleChanged(createConfigurationChangedEvent(languageServerId));
+    }
+
+    /**
+     * Tells the clients of the given language server that its configuration changed, as after Apply, and no other
+     * listener: the stored settings are the same, and the settings page keeps its edits.
+     */
+    void tellLanguageClients(@NotNull String languageServerId) {
+        handleChanged(createConfigurationChangedEvent(languageServerId), SettingsLanguageListener.class::isInstance);
+    }
+
+    private @NotNull LanguageServerSettingsListener.LanguageServerSettingsChangedEvent createConfigurationChangedEvent(
+            @NotNull String languageServerId) {
         var settings = getLanguageServerSettings(languageServerId);
-        handleChanged(new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(languageServerId,
+        return new LanguageServerSettingsListener.LanguageServerSettingsChangedEvent(languageServerId,
                 settings != null ? settings : new LanguageServerDefinitionSettings(),
-                true, false, false, false, false, false, false, false, false, false));
+                true, false, false, false, false, false, false, false, false, false);
     }
 
     /**

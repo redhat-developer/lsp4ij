@@ -54,6 +54,7 @@ import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedInput;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.ErrorReportingKind;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.settings.UIConfiguration;
 import com.redhat.devtools.lsp4ij.settings.jsonSchema.LSPClientConfigurationJsonSchemaFileProvider;
@@ -140,6 +141,8 @@ public class LanguageServerPanel implements Disposable {
     // Server dialog, which has no such tab
     private @Nullable String workspaceFolderStrategyConfiguration;
     private final List<Runnable> validationListeners = new ArrayList<>();
+    // Tells that .vscode/settings.json has settings for the language server; null where it isn't shown
+    private @Nullable VSCodeSettingsHint vsCodeSettingsHint;
     // Puts the panels of the forms of the tabs into the tabs, once their rows are added: the Kotlin UI DSL lays out a
     // form when its panel is created (#2798); null once they are put, when a tab can no longer be added
     private @Nullable List<Runnable> tabPanels = new ArrayList<>();
@@ -166,6 +169,14 @@ public class LanguageServerPanel implements Disposable {
         this.workspaceFolderStrategy = workspaceFolderStrategy;
         this.project = project;
         createUI(builder, description, uiConfiguration);
+    }
+
+    /**
+     * Returns the hint about {@code .vscode/settings.json} of the Configuration tab, or null if it has none.
+     */
+    @ApiStatus.Internal
+    public @Nullable VSCodeSettingsHint getVSCodeSettingsHint() {
+        return vsCodeSettingsHint;
     }
 
     private @NotNull List<Runnable> tabPanels() {
@@ -415,7 +426,8 @@ public class LanguageServerPanel implements Disposable {
         if (showServerTab) {
             FormPanelBuilder serverConfigurationTab = addTab(configurationTabbedPane, LanguageServerBundle.message("language.server.tab.configuration.server"), false);
             if (showServerConfiguration) {
-                createConfigurationField(serverConfigurationTab, configuration.isShowProjectConfiguration());
+                createConfigurationField(serverConfigurationTab, configuration.isShowProjectConfiguration(),
+                        configuration.isShowVSCodeSettings());
             }
             if (showServerInitializationOptions) {
                 createInitializationOptionsTabField(serverConfigurationTab);
@@ -683,7 +695,9 @@ public class LanguageServerPanel implements Disposable {
                 .orElse(null);
     }
 
-    private void createConfigurationField(@NotNull FormPanelBuilder builder, boolean showProjectConfiguration) {
+    private void createConfigurationField(@NotNull FormPanelBuilder builder,
+                                          boolean showProjectConfiguration,
+                                          boolean showVSCodeSettings) {
         // Create the hyperlink "Edit JSON Schema" / "Associate with JSON Schema".
         editJsonSchemaAction = new HyperlinkLabel(LanguageServerBundle.message("language.server.configuration.json.schema.associate"));
         JPanel headerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
@@ -706,7 +720,7 @@ public class LanguageServerPanel implements Disposable {
             builder.addComponentFillVertically(configurationWidget).withoutGapAbove();
             return;
         }
-        createProjectConfigurationField(builder, configurationWidget);
+        createProjectConfigurationField(builder, configurationWidget, showVSCodeSettings);
     }
 
     /**
@@ -715,7 +729,8 @@ public class LanguageServerPanel implements Disposable {
      * has, and the expanding and the JSON Schema above them apply to both.
      */
     private void createProjectConfigurationField(@NotNull FormPanelBuilder builder,
-                                                 @NotNull SchemaBackedJsonTextField allProjectsWidget) {
+                                                 @NotNull SchemaBackedJsonTextField allProjectsWidget,
+                                                 boolean showVSCodeSettings) {
         projectConfigurationWidget = new SchemaBackedJsonTextField(project);
         var cards = new CardLayout();
         var editors = new JPanel(cards);
@@ -764,6 +779,13 @@ public class LanguageServerPanel implements Disposable {
         scopePanel.add(choices, BorderLayout.WEST);
         scopePanel.add(hint, BorderLayout.CENTER);
         builder.addComponent(scopePanel);
+        if (showVSCodeSettings && project != null) {
+            var vsCodeSettings = VSCodeSettings.getInstance(project);
+            var newHint = new VSCodeSettingsHint(vsCodeSettings::openFile, vsCodeSettings::setUsed);
+            thisProject.addItemListener(e -> newHint.setThisProject(thisProject.isSelected()));
+            vsCodeSettingsHint = newHint;
+            builder.addComponent(vsCodeSettingsHint);
+        }
         builder.addComponentFillVertically(editors).withoutGapAbove();
     }
 

@@ -403,7 +403,8 @@ holds the JSON which LSP4IJ sends it with `workspace/didChangeConfiguration` and
  * the configuration of this project, saved in the settings of the project, `.idea/LanguageServersSettings.xml`, which a
    team that commits `.idea` shares, as VS Code's `.vscode/settings.json`.
 
-With `All projects` shown, a hint tells when this project has a configuration of its own.
+With `All projects` shown, a hint tells when this project has a configuration of its own. A user-defined language
+server also gets [settings of `.vscode/settings.json`](#settings-of-vscodesettingsjson), between the two.
 
 The configuration of a project is a JSON object, which the language server gets merged over the configuration of all
 projects:
@@ -437,7 +438,7 @@ the language server of the project gets:
 ```
 
 A configuration of the project which is empty, or which has comments only (`//`, `/* */` or `#`), is none: the language
-server gets the configuration of all projects. `Apply` refuses a configuration of the project whose value isn't an
+server gets the configuration of all projects, with the settings of `.vscode/settings.json`, if any. `Apply` refuses a configuration of the project whose value isn't an
 object, such as `null`, an array or a word: clear it to use the configuration of all projects. A new project starts
 without a configuration of its own.
 
@@ -481,6 +482,52 @@ Before you share the file, mind that:
    opens the project, and its next save of the project writes them;
  * the same file also holds the `Debug` tab of each language server: its debug port, `Suspend and wait for a debugger?`,
    `Trace` and error reporting, which are your own choices.
+
+#### Settings of `.vscode/settings.json`
+
+A [user-defined language server](./UserDefinedLanguageServer.md) also gets the settings which the
+`.vscode/settings.json` of the project has for it, in the folder of the project. LSP4IJ reads the file, with its
+comments and trailing commas, and never writes it. From the lowest to the highest, a language server gets:
+
+ 1. the configuration of all projects;
+ 2. the settings of `.vscode/settings.json`;
+ 3. the configuration of this project.
+
+For a language server which the project shares in `.lsp4ij/lsp`, the `settings.json` of its folder is written for it in
+LSP4IJ, and wins over `.vscode/settings.json` too; the configuration of this project wins over both.
+
+LSP4IJ uses the file only in a project which you trust, as a setting can name a program which the language server runs.
+It reads the file again when it is saved, created or deleted, and sends the new configuration to the language servers
+whose configuration that changes. A file which isn't valid JSON is left out, with a warning in the log: the language
+servers keep the settings which they had of it.
+
+A language server gets only the settings of its own sections: the first part of the keys which the JSON Schema of its
+configuration, or one of its configurations, has. With `gopls` in one of them, for instance, it gets `"gopls": {...}`
+and `"gopls.formatting.gofumpt"`, and nothing of `editor`. If a language server gets nothing of the file, and reads its settings
+from a section which LSP4IJ doesn't know, add the empty section to its configuration, as `{"gopls": {}}`. ESLint and
+Stylelint get nothing for now: their configurations in LSP4IJ don't have the sections `eslint` and `stylelint` of
+VS Code, and the servers wouldn't read them there. Sections of VS Code itself, as `editor`, `files` or `problems`, are
+never sent. Of its sections:
+
+ * a dotted key and nested objects are the same setting, also with `Expand JSON when configuration is sent to the
+   server` off: `"server.log.level"` of the file replaces `{"server": {"log": {"level": ...}}}` of the configuration of
+   all projects;
+ * a dotted key which is inside an object, as `"ui.semanticTokens"` of `gopls`, stays one key, as in VS Code. gopls reads
+   only the last part of such a name, so `"staticcheck"` of the file replaces `"ui.diagnostic.staticcheck"` of the
+   configuration;
+ * `${workspaceFolder}` is replaced by the folder of the project. A setting with another variable, such as `${env:HOME}`
+   or `${config:...}`, is left out, as only VS Code and its extensions know its value. The macros of IntelliJ, such as
+   `$PROJECT_DIR$`, aren't resolved in this file;
+ * the settings of a language, in a block such as `"[typescript]": {...}`, are left out: they are for the editor of
+   VS Code.
+
+The `Configuration` tab tells when the file has settings for the language server, and whether they or the configuration
+which the tab shows win. The link `.vscode/settings.json` there opens the file. `Don't use in this project`, there or
+in the notification which LSP4IJ shows once per project, turns the file off for all the language servers of the project,
+at once and without `Apply`, and `Use in this project` uses it again. Your choice is kept in `.idea/workspace.xml`, for
+your IDE only:
+
+![The Configuration tab of a language server which gets settings of .vscode/settings.json](./images/LanguageServerVSCodeSettings.png)
 
 ### Files served twice
 

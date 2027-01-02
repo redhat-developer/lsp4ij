@@ -257,8 +257,10 @@ Here are configuration sample with the [typescript-language-server](https://gith
 A property set to `null` in `Configuration` or `Initialization Options` reaches the language server as `null`, so that
 it can reset that setting to its default.
 
-Once the language server is created, its settings page also has a `Configuration` for this project, which is merged over the `Configuration` of all projects, see
-[Configuration of a project](./UserGuide.md#configuration-of-a-project). A user-defined language server has an id of
+Once the language server is created, its settings page also has a `Configuration` for this project, which is merged over
+the `Configuration` of all projects, see [Configuration of a project](./UserGuide.md#configuration-of-a-project). It also
+gets the [settings of `.vscode/settings.json`](./UserGuide.md#settings-of-vscodesettingsjson) of a trusted project, which
+win over the `Configuration` of all projects. A user-defined language server has an id of
 its own in each IDE, so the shared settings of the project store too the id of its template and its name, which find
 the language server of another member of the team, or the one which you create again once you removed it, if exactly
 one matches: see [Configuration of a project](./UserGuide.md#configuration-of-a-project).

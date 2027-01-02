@@ -18,6 +18,7 @@ import com.google.gson.JsonObject;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
@@ -37,9 +38,12 @@ import com.redhat.devtools.lsp4ij.internal.adapters.ConfigurationResult;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureManager;
 import com.redhat.devtools.lsp4ij.internal.editor.EditorFeatureType;
 import com.redhat.devtools.lsp4ij.launching.UserDefinedLanguageServerStore;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerConfigurations;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.VSCodeSettings;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import org.eclipse.lsp4j.*;
 import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethod;
 import org.eclipse.lsp4j.jsonrpc.json.JsonRpcMethodProvider;
@@ -49,6 +53,8 @@ import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -67,6 +73,8 @@ import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.runCancellabl
  * LSP {@link LanguageClient} implementation for IntelliJ.
  */
 public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider, Disposable {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LanguageClientImpl.class);
 
     private static final String TELEMETRY_EVENT = "telemetry/event";
 
@@ -601,20 +609,31 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
      * project is merged only when it is a JSON object. Each call returns a new tree, which the caller may change.
      * </p>
      *
+     * <p>
+     * A user-defined language server also gets the settings which the {@code .vscode/settings.json} of a trusted
+     * project has for it, which the configuration of this project wins over
+     * (see {@link LanguageServerConfigurations#merge}).
+     * </p>
+     *
      * @return the settings to send via 'workspace/didChangeConfiguration' and null otherwise.
      */
     @Nullable
     protected Object createSettings() {
-        String languageServerId = getServerDefinition().getId();
+        var definition = getServerDefinition();
         var project = getProject();
-        var globalSettings = UserDefinedLanguageServerStore.of(getServerDefinition()).getConfigurations();
-        var settings = globalSettings.getLanguageServerSettings(languageServerId);
-        boolean expandConfiguration = settings == null || settings.isExpandConfiguration();
-        JsonElement configuration = globalSettings.getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
-        // The configuration of this project, read as the configuration of all projects is
-        JsonElement projectConfiguration = project.isDisposed() ? null : ProjectLanguageServerSettings.getInstance(project)
-                .getLanguageServerConfiguration(languageServerId, project, expandConfiguration);
-        return projectConfiguration != null ? SettingsHelper.mergeSettings(configuration, projectConfiguration) : configuration;
+        if (definition instanceof UserDefinedLanguageServerDefinition && !project.isDisposed()) {
+            try {
+                return LanguageServerConfigurations.merge(definition, project,
+                        VSCodeSettings.getInstance(project).getSettingsToSend(definition));
+            } catch (RuntimeException e) {
+                if (e instanceof ControlFlowException) {
+                    throw e;
+                }
+                LOGGER.error("Error while reading the settings of .vscode/settings.json for the language server '{}'",
+                        definition.getId(), e);
+            }
+        }
+        return LanguageServerConfigurations.merge(definition, project, null);
     }
 
     protected synchronized Runnable getDidChangeConfigurationListener() {
@@ -648,6 +667,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
         if (languageServer == null) {
             return;
         }
+        rememberVSCodeSettings();
         Object settings = createSettings();
         if (settings == null || settings instanceof JsonNull) {
             // LSP DidChangeConfigurationParams requires a non-null settings, and a JSON null, as a configuration of all
@@ -661,6 +681,35 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
             ls.getWorkspaceService().didChangeConfiguration(params);
             return ls;
         });
+    }
+
+    private void forgetVSCodeSettings() {
+        var vsCodeSettings = getProject().getServiceIfCreated(VSCodeSettings.class);
+        if (vsCodeSettings != null) {
+            vsCodeSettings.forget(this);
+        }
+    }
+
+    private void rememberVSCodeSettings() {
+        var definition = getServerDefinition();
+        var project = getProject();
+        if (!(definition instanceof UserDefinedLanguageServerDefinition) || project.isDisposed()) {
+            return;
+        }
+        try {
+            VSCodeSettings.getInstance(project).beforeConfigurationSent(this);
+            if (disposed) {
+                // Meanwhile, or before
+                forgetVSCodeSettings();
+            }
+        } catch (RuntimeException e) {
+            if (e instanceof ControlFlowException) {
+                throw e;
+            }
+            // createSettings(), which reads them again, reports the error
+            LOGGER.debug("The settings of .vscode/settings.json for the language server '{}' can't be remembered",
+                    definition.getId(), e);
+        }
     }
 
 
@@ -712,6 +761,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
         }
         var project = getProject();
         if (!project.isDisposed()) {
+            forgetVSCodeSettings();
             var projectSettings = ProjectLanguageServerSettings.getInstance(project);
             if (projectSettings != null) {
                 projectSettings.removeSettingsListener(languageServerStartedListener);
