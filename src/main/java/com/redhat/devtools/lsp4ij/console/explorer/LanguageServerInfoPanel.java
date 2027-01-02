@@ -113,15 +113,18 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
             }
         });
         traceLevels.addPopupMenuListener(new PopupMenuListener() {
+            private @Nullable Object openedOn;
+
             @Override
             public void popupMenuWillBecomeVisible(PopupMenuEvent event) {
                 traceListOpen = true;
+                openedOn = traceLevels.getSelectedItem();
             }
 
             @Override
             public void popupMenuCanceled(PopupMenuEvent event) {
-                if (shown != null && shown.trace() != null) {
-                    selectTraceLevel(shown.trace().level());
+                if (openedOn instanceof ServerTrace level) {
+                    selectTraceLevel(level);
                 }
             }
 
@@ -135,7 +138,8 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
                     // The combo box of the IDE closes its list on Escape without telling that it was canceled
                     popupMenuCanceled(event);
                 }
-                var level = traceLevels.getSelectedItem();
+                // No choice if it is the same: the level can have changed while the list was open, as in the settings
+                var level = traceLevels.getSelectedItem() == openedOn ? null : traceLevels.getSelectedItem();
                 // Once the list is closed, as it goes, and comes back, with the update
                 ApplicationManager.getApplication().invokeLater(() -> {
                     setTraceLevel(level);

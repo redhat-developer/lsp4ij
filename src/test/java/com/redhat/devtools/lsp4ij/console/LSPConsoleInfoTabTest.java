@@ -589,6 +589,19 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
         assertEquals(ServerTrace.verbose, traceLevels.getSelectedItem());
         assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
+
+        // A list which closes without a choice leaves the level which the settings got meanwhile
+        traceLevels.firePopupMenuWillBecomeVisible();
+        try {
+            setSavedTraceLevel(ServerTrace.messages);
+            traceLevels.firePopupMenuWillBecomeInvisible();
+            awaitInfo(node, i -> new TraceLevel(ServerTrace.messages, false).equals(i.trace()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(ServerTrace.messages, languageServer.getServerTrace());
+            assertEquals(ServerTrace.messages, traceLevels.getSelectedItem());
+        } finally {
+            setSavedTraceLevel(ServerTrace.off);
+        }
     }
 
     public void testALanguageServerWhichReplacesADisposedOneTakesOverTheTraceLevelOfTheNextRun() {
