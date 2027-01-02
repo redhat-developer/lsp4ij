@@ -16,6 +16,7 @@ package com.redhat.devtools.lsp4ij.console;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.SimpleColoredComponent;
@@ -31,6 +32,7 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.Row;
+import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.TraceLevel;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
@@ -48,6 +50,8 @@ import com.redhat.devtools.lsp4ij.server.LanguageServerException;
 import com.redhat.devtools.lsp4ij.server.ProcessDataProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
+import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import com.redhat.devtools.lsp4ij.templates.ServerMappingSettings;
 import org.eclipse.lsp4j.ServerInfo;
 import org.jetbrains.annotations.NotNull;
@@ -63,6 +67,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -76,6 +81,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
 
     // Only ends a hang: a wait whose condition is met returns at once
     private static final int TIMEOUT = 60;
+
+    private static final String ONLY_THIS_RUN = "only for this run, not saved";
 
     // The tests run outside the development mode, as the IDE of a user does: no Pause
     private static final List<String> ACTIONS_WHILE_IT_RUNS = List.of(RestartServerAction.ACTION_ID,
@@ -441,6 +448,218 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         assertTrue(panel.getSelectedTabTitle(node).startsWith("Errors"));
     }
 
+    public void testTheTraceLevelIsForThisRunOnly() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> new TraceLevel(ServerTrace.off, false).equals(i.trace()));
+        assertFalse(labels(panel.getInfoPanel(node)).contains(ONLY_THIS_RUN));
+
+        traceLevels(node).setSelectedItem(ServerTrace.messages);
+
+        awaitInfo(node, i -> new TraceLevel(ServerTrace.messages, true).equals(i.trace()));
+        assertTrue(labels(panel.getInfoPanel(node)).contains(ONLY_THIS_RUN));
+        assertEquals(ServerTrace.messages, languageServer.getServerTrace());
+        assertEquals(ServerTrace.off, languageServer.getSavedServerTrace());
+        awaitNotification(definition.servers.get(0), "$/setTrace messages");
+
+        // And back
+        traceLevels(node).setSelectedItem(ServerTrace.off);
+        awaitInfo(node, i -> new TraceLevel(ServerTrace.off, false).equals(i.trace()));
+        assertFalse(labels(panel.getInfoPanel(node)).contains(ONLY_THIS_RUN));
+        awaitNotification(definition.servers.get(0), "$/setTrace off");
+
+        traceLevels(node).setSelectedItem(ServerTrace.messages);
+        click(node, "Restart");
+
+        awaitServer(2);
+        awaitInfo(node, i -> i.state().startsWith("Started")
+                && new TraceLevel(ServerTrace.off, false).equals(i.trace()));
+        assertEquals("off", definition.servers.get(1).getInitializeParams().getTrace());
+        assertEquals(ServerTrace.off, traceLevels(node).getSelectedItem());
+    }
+
+    public void testTheTraceLevelOfTheRunStaysAfterACrashAndEndsWithAStop() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started") && i.trace() != null);
+        traceLevels(node).setSelectedItem(ServerTrace.verbose);
+
+        definition.providers.get(0).crash();
+        awaitInfo(node, i -> i.error() != null && "Crashed".equals(stateParts(node).get(0)));
+        // As the next file, or feature, does
+        languageServer.start();
+
+        awaitServer(2);
+        awaitInfo(node, i -> i.state().startsWith("Started")
+                && new TraceLevel(ServerTrace.verbose, true).equals(i.trace()));
+        assertEquals("verbose", definition.servers.get(1).getInitializeParams().getTrace());
+
+        languageServer.stop().get(TIMEOUT, TimeUnit.SECONDS);
+
+        assertEquals(ServerTrace.off, languageServer.getServerTrace());
+        assertNull("nothing runs", awaitInfo(node, i -> "Stopped".equals(i.state())).trace());
+    }
+
+    public void testATraceLevelWhichIsSetWhileNothingRunsIsForTheNextRun() throws Exception {
+        var languageServer = start();
+        languageServer.stop().get(TIMEOUT, TimeUnit.SECONDS);
+
+        languageServer.setServerTraceForThisRun(ServerTrace.verbose);
+        languageServer.restart();
+
+        awaitServer(2);
+        languageServer.getInitializedServer().get(TIMEOUT, TimeUnit.SECONDS);
+        assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
+        assertEquals("verbose", definition.servers.get(1).getInitializeParams().getTrace());
+        languageServer.restart();
+
+        awaitServer(3);
+        languageServer.getInitializedServer().get(TIMEOUT, TimeUnit.SECONDS);
+        assertEquals(ServerTrace.off, languageServer.getServerTrace());
+        assertEquals("off", definition.servers.get(2).getInitializeParams().getTrace());
+    }
+
+    public void testATraceLevelWhichIsSetWhileTheLanguageServerStartsIsSentOnceItIsInitialized() throws Exception {
+        var gate = new CompletableFuture<Void>();
+        definition.initializeGate = gate;
+        try {
+            var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
+            languageServer.start();
+            awaitServer(1);
+
+            languageServer.setServerTraceForThisRun(ServerTrace.verbose);
+            gate.complete(null);
+
+            var server = definition.servers.get(0);
+            awaitNotification(server, "$/setTrace verbose");
+            var notifications = server.getNotifications();
+            assertTrue(notifications.toString(),
+                    notifications.indexOf("initialized") < notifications.indexOf("$/setTrace verbose"));
+            languageServer.getInitializedServer().get(TIMEOUT, TimeUnit.SECONDS);
+            languageServer.stop();
+            assertNotSame(ServerStatus.started, languageServer.getServerStatus());
+            PlatformTestUtil.waitWithEventsDispatching("The level must end with the run",
+                    () -> languageServer.getServerTrace() == ServerTrace.off, TIMEOUT);
+        } finally {
+            gate.complete(null);
+        }
+    }
+
+    public void testAChangeOfTheSavedTraceLevelEndsTheOneOfTheNextRun() throws Exception {
+        var languageServer = start();
+        languageServer.stop().get(TIMEOUT, TimeUnit.SECONDS);
+        languageServer.setServerTraceForThisRun(ServerTrace.verbose);
+        try {
+            setSavedTraceLevel(ServerTrace.messages);
+            assertEquals(ServerTrace.messages, languageServer.getServerTrace());
+        } finally {
+            setSavedTraceLevel(ServerTrace.off);
+        }
+        assertEquals("the one of the next run doesn't return", ServerTrace.off, languageServer.getServerTrace());
+    }
+
+    public void testTheTraceLevelOnWhichTheListClosesCounts() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started") && i.trace() != null);
+        var traceLevels = traceLevels(node);
+
+        // As the arrow keys do
+        traceLevels.firePopupMenuWillBecomeVisible();
+        traceLevels.setSelectedItem(ServerTrace.messages);
+        assertEquals(ServerTrace.off, languageServer.getServerTrace());
+        // What changes meanwhile leaves the list open
+        languageServer.updateStatus(ServerStatus.starting);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertTrue(panel.getInfoPanel(node).getInfo().state().startsWith("Started"));
+        languageServer.updateStatus(ServerStatus.started);
+        traceLevels.setSelectedItem(ServerTrace.verbose);
+        traceLevels.firePopupMenuWillBecomeInvisible();
+
+        awaitInfo(node, i -> new TraceLevel(ServerTrace.verbose, true).equals(i.trace()));
+        assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
+        awaitNotification(definition.servers.get(0), "$/setTrace verbose");
+        assertFalse(definition.servers.get(0).getNotifications().contains("$/setTrace messages"));
+
+        // Escape leaves the level as it is
+        traceLevels.firePopupMenuWillBecomeVisible();
+        traceLevels.setSelectedItem(ServerTrace.off);
+        traceLevels.firePopupMenuCanceled();
+        traceLevels.firePopupMenuWillBecomeInvisible();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(ServerTrace.verbose, traceLevels.getSelectedItem());
+        assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
+
+        // A list which closes without a choice leaves the level which the settings got meanwhile
+        traceLevels.firePopupMenuWillBecomeVisible();
+        try {
+            setSavedTraceLevel(ServerTrace.messages);
+            traceLevels.firePopupMenuWillBecomeInvisible();
+            awaitInfo(node, i -> new TraceLevel(ServerTrace.messages, false).equals(i.trace()));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(ServerTrace.messages, languageServer.getServerTrace());
+            assertEquals(ServerTrace.messages, traceLevels.getSelectedItem());
+        } finally {
+            setSavedTraceLevel(ServerTrace.off);
+        }
+    }
+
+    public void testALanguageServerWhichReplacesADisposedOneTakesOverTheTraceLevelOfTheNextRun() {
+        var disposed = new LanguageServerWrapper(project, definition);
+        var next = new LanguageServerWrapper(project, definition);
+        try {
+            disposed.setServerTraceForThisRun(ServerTrace.verbose);
+            Disposer.dispose(disposed);
+
+            next.takeOverServerTraceOfNextRun(disposed);
+
+            assertEquals(ServerTrace.verbose, next.getServerTrace());
+            assertEquals(ServerTrace.off, disposed.getServerTrace());
+        } finally {
+            Disposer.dispose(next);
+        }
+    }
+
+    public void testAChangeOfTheSavedTraceLevelEndsTheOneOfTheRun() throws Exception {
+        var languageServer = start();
+        var node = processNode();
+        awaitInfo(node, i -> i.state().startsWith("Started") && i.trace() != null);
+        traceLevels(node).setSelectedItem(ServerTrace.verbose);
+        try {
+            setSavedTraceLevel(ServerTrace.messages);
+            awaitInfo(node, i -> new TraceLevel(ServerTrace.messages, false).equals(i.trace()));
+            awaitNotification(definition.servers.get(0), "$/setTrace messages");
+
+            // Back to what it was when the level of the run was chosen, which doesn't return
+            setSavedTraceLevel(ServerTrace.off);
+            awaitInfo(node, i -> new TraceLevel(ServerTrace.off, false).equals(i.trace()));
+            awaitNotification(definition.servers.get(0), "$/setTrace off");
+            assertEquals(ServerTrace.off, languageServer.getServerTrace());
+        } finally {
+            setSavedTraceLevel(ServerTrace.off);
+        }
+    }
+
+    private void setSavedTraceLevel(@NotNull ServerTrace level) {
+        ProjectLanguageServerSettings.getInstance(project).updateSettings(definition.getId(),
+                new ProjectLanguageServerSettings.LanguageServerDefinitionSettings().setServerTrace(level));
+    }
+
+    private @NotNull ComboBox<?> traceLevels(@NotNull DefaultMutableTreeNode node) {
+        return UIUtil.findComponentOfType(panel.getInfoPanel(node), ComboBox.class);
+    }
+
+    private void awaitServer(int number) {
+        PlatformTestUtil.waitWithEventsDispatching("The language server must start again",
+                () -> definition.servers.size() == number
+                        && definition.servers.get(number - 1).getInitializeParams() != null, TIMEOUT);
+    }
+
+    private static void awaitNotification(@NotNull MockLanguageServer server, @NotNull String notification) {
+        PlatformTestUtil.waitWithEventsDispatching("The language server must get " + notification,
+                () -> server.getNotifications().contains(notification), TIMEOUT);
+    }
+
     private @NotNull LanguageServerWrapper start() throws Exception {
         var languageServer = LanguageServiceAccessor.getInstance(project).forceCreateServer(definition);
         languageServer.start();
@@ -465,9 +684,9 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
     }
 
     private @NotNull List<JButton> buttons(@NotNull DefaultMutableTreeNode node) {
-        // A link is a button too
+        // A link is a button too, and so is the arrow of the list of the trace levels
         return UIUtil.findComponentsOfType(panel.getInfoPanel(node), JButton.class).stream()
-                .filter(button -> !(button instanceof ActionLink))
+                .filter(button -> !(button instanceof ActionLink) && !(button.getParent() instanceof ComboBox))
                 .toList();
     }
 
@@ -530,8 +749,27 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
      */
     private static final class SocketConnectionProvider extends MockConnectionProvider implements ProcessDataProvider {
 
+        private final List<Runnable> unexpectedStopHandlers = new CopyOnWriteArrayList<>();
+        private volatile boolean crashed;
+
         SocketConnectionProvider(@NotNull MockLanguageServer server) {
             super(server);
+        }
+
+        @Override
+        public void addUnexpectedServerStopHandler(Runnable handler) {
+            unexpectedStopHandlers.add(handler);
+        }
+
+        @Override
+        public boolean isAlive() {
+            return !crashed;
+        }
+
+        void crash() {
+            crashed = true;
+            stop();
+            unexpectedStopHandlers.forEach(Runnable::run);
         }
 
         @Override
@@ -553,6 +791,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
     private static final class InfoDefinition extends MockLanguageServerDefinition {
 
         final List<MockLanguageServer> servers = new CopyOnWriteArrayList<>();
+        final List<SocketConnectionProvider> providers = new CopyOnWriteArrayList<>();
+        volatile CompletableFuture<Void> initializeGate;
         volatile boolean canStopServerByUser = true;
         volatile boolean failing;
 
@@ -565,7 +805,13 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
             var server = new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
             server.getInitializeResult().setServerInfo(new ServerInfo("Info server", "1.2.3"));
             servers.add(server);
-            return new SocketConnectionProvider(server);
+            if (initializeGate != null) {
+                var gate = server.holdInitialize();
+                initializeGate.thenRun(() -> gate.complete(null));
+            }
+            var provider = new SocketConnectionProvider(server);
+            providers.add(provider);
+            return provider;
         }
 
         @Override

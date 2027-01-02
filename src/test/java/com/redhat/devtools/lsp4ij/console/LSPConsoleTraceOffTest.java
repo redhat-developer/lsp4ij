@@ -35,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import java.awt.event.ActionEvent;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * While the trace of a language server is off, its empty tab "LSP Trace" says so, with a link which turns the trace on
@@ -95,6 +96,7 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
         action.actionPerformed(new ActionEvent(text.getComponent(), ActionEvent.ACTION_PERFORMED, "Enable trace"));
 
         assertEquals(ServerTrace.verbose, languageServer.getServerTrace());
+        assertEquals("only for this run", ServerTrace.off, languageServer.getSavedServerTrace());
         // At once, as the setting changes: not only once a trace prints, as the one of $/setTrace, which tells the
         // language server
         var withoutMessages = panel.getEmptyTracesText(processNode);
@@ -105,6 +107,18 @@ public class LSPConsoleTraceOffTest extends LSPCodeInsightFixtureTestCase {
         LanguageClient client = remoteProxies.get(remoteProxies.size() - 1);
         client.logMessage(new MessageParams(MessageType.Info, "after the trace is on"));
         waitForTraces(processNode, "Received notification 'window/logMessage'");
+        // Folded, as with the level verbose of the settings
+        var editor = ((ConsoleViewImpl) panel.getTracesConsoleView(processNode)).getEditor();
+        PlatformTestUtil.waitWithEventsDispatching("the traces are folded",
+                () -> editor.getFoldingModel().getAllFoldRegions().length > 0, 60);
+
+        // The trace of the run has its shutdown too, folded although the trace is off again when it prints
+        languageServer.stop().get(60, TimeUnit.SECONDS);
+        assertEquals(ServerTrace.off, languageServer.getServerTrace());
+        waitForTraces(processNode, "Received response 'shutdown");
+        PlatformTestUtil.waitWithEventsDispatching("the traces of the shutdown are folded",
+                () -> Stream.of(editor.getFoldingModel().getAllFoldRegions())
+                        .anyMatch(region -> region.getPlaceholderText().contains("request 'shutdown")), 60);
     }
 
     public void testWhatPrintsInTheTracesTabShowsWhileTheTraceIsOff() throws Exception {

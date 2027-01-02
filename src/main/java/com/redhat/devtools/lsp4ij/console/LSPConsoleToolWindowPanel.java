@@ -230,27 +230,6 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
         return ".!?。！？".indexOf(reason.charAt(reason.length() - 1)) >= 0 ? reason : reason + ".";
     }
 
-    /**
-     * Sets the Trace setting of the given language server to verbose for its project, as the link of an empty tab
-     * "LSP Trace" does: the language server is told with <code>$/setTrace</code>, and the console shows its messages
-     * from then on.
-     *
-     * @param languageServer the language server.
-     */
-    private static void enableTrace(@NotNull LanguageServerWrapper languageServer) {
-        var project = languageServer.getProject();
-        if (project.isDisposed()) {
-            return;
-        }
-        var settings = ProjectLanguageServerSettings.getInstance(project);
-        var languageServerId = languageServer.getServerDefinition().getId();
-        // From a copy of the stored settings: updateSettings takes some of their fields as given
-        var existing = settings.getLanguageServerSettings(languageServerId);
-        var newSettings = existing != null ? existing.copy() : new ProjectLanguageServerSettings.LanguageServerDefinitionSettings();
-        newSettings.setServerTrace(ServerTrace.verbose);
-        settings.updateSettings(languageServerId, newSettings);
-    }
-
     private static ConsoleView createConsoleView(boolean withFolding,
                                                  @NotNull LanguageServerDefinition serverDefinition,
                                                  @NotNull Project project) {
@@ -1043,9 +1022,13 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 Disposer.register(LSPConsoleToolWindowPanel.this, tracesConsoleView);
                 // While it is empty, the tab says why, as that the trace of the language server is off, with a link
                 // which turns it on (#2527), and leads to the errors, if there are any (#2921)
-                enableTraceAction = e -> enableTrace(languageServer);
+                enableTraceAction = e -> {
+                    // For this run only: the settings keep what lasts (#3073)
+                    processNode.getLanguageServer().setServerTraceForThisRun(ServerTrace.verbose);
+                    updateInfo();
+                };
                 tracesTab = new ConsoleTab(tracesConsoleView, text -> {
-                    if (languageServer.getServerTrace() == ServerTrace.off) {
+                    if (processNode.getLanguageServer().getServerTrace() == ServerTrace.off) {
                         text.setText(LanguageServerBundle.message("lsp.console.traces.off.text") + " ")
                                 .appendText(LanguageServerBundle.message("lsp.console.traces.off.enable.text"),
                                         SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES, enableTraceAction)
@@ -1060,7 +1043,7 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
                 configureConsoleToolbar(tracesConsoleView);
                 LanguageServerSettingsListener traceListener = event -> {
                     if (event.serverTraceChanged() && event.languageServerId().equals(serverDefinition.getId())) {
-                        invokeLaterIfNeeded(tracesTab::update);
+                        invokeLaterIfNeeded(this::updateInfo);
                     }
                 };
                 ProjectLanguageServerSettings.getInstance(project).addSettingsListener(traceListener);
@@ -1115,6 +1098,10 @@ public class LSPConsoleToolWindowPanel extends SimpleToolWindowPanel implements 
          */
         void updateInfo() {
             infoPanel.update();
+            if (tracesTab != null) {
+                // Which says whether the trace is off
+                tracesTab.update();
+            }
             showInstallation();
         }
 

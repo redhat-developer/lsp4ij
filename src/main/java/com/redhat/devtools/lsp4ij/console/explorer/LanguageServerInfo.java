@@ -27,6 +27,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerFileAssociatio
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedTransport;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -46,6 +47,7 @@ import java.util.stream.Stream;
  * @param error     why the process doesn't run, in one line, or null.
  * @param inErrors  true if the tab "Errors" has the error, so that a link leads to it.
  * @param actions   the ids of the actions which the tab has a button for.
+ * @param trace     the trace level of the process, while it starts or runs, and null otherwise.
  * @param processes the processes of the language server, and null for a process.
  * @param rows      the setup, and what the process reports.
  */
@@ -55,6 +57,7 @@ public record LanguageServerInfo(@NotNull String name,
                                  @Nullable String error,
                                  boolean inErrors,
                                  @NotNull List<String> actions,
+                                 @Nullable TraceLevel trace,
                                  @Nullable List<ProcessRow> processes,
                                  @NotNull List<Row> rows) {
 
@@ -79,6 +82,15 @@ public record LanguageServerInfo(@NotNull String name,
     }
 
     /**
+     * The trace level of a process.
+     *
+     * @param level       the level.
+     * @param onlyThisRun true if the settings have another level.
+     */
+    public record TraceLevel(@NotNull ServerTrace level, boolean onlyThisRun) {
+    }
+
+    /**
      * Returns what the tab shows of the given language server.
      */
     static @NotNull LanguageServerInfo of(@NotNull LanguageServerTreeNode node) {
@@ -95,6 +107,7 @@ public record LanguageServerInfo(@NotNull String name,
                 null,
                 false,
                 disabled ? List.of(EnableAndStartServerAction.ACTION_ID) : List.of(),
+                null,
                 processes,
                 setup(definition, null));
     }
@@ -132,6 +145,7 @@ public record LanguageServerInfo(@NotNull String name,
                 reason,
                 error != null,
                 node.getActionIds(),
+                getTraceLevel(node),
                 null,
                 List.copyOf(rows));
     }
@@ -165,6 +179,15 @@ public record LanguageServerInfo(@NotNull String name,
             error = error.getCause();
         }
         return STARTED_COMMAND.matcher(LSPConsoleToolWindowPanel.getReason(error)).replaceFirst(".");
+    }
+
+    private static @Nullable TraceLevel getTraceLevel(@NotNull LanguageServerProcessTreeNode node) {
+        var status = node.getServerStatus();
+        if (node.isDisabled() || (status != ServerStatus.starting && status != ServerStatus.started)) {
+            return null;
+        }
+        var level = node.getLanguageServer().getServerTrace();
+        return new TraceLevel(level, level != node.getLanguageServer().getSavedServerTrace());
     }
 
     private static @NotNull ProcessRow processRow(@NotNull LanguageServerProcessTreeNode node) {
