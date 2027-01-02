@@ -33,10 +33,10 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * Delete (only) user defined language server action: Delete Server, or Delete Servers when several are selected, in
- * the LSP Consoles and on the settings page of the language servers alike (#2765). A language server of the IDE is
- * deleted once the user confirmed it, and one of the project with its folder, once the user confirmed that it is
- * removed for everybody who uses the project. It needs no index, so it works while the project indexes, as the Remove
+ * Delete (only) user defined language server action: Delete Server, or Delete Servers when several are selected, on
+ * the settings page of the language servers (#2765, #3075). A language server of the IDE is deleted once the user
+ * confirmed it, and one of the project with its folder, once the user confirmed that it is removed for everybody who
+ * uses the project. It needs no index, so it works while the project indexes, as the Remove
  * button which it replaced on the settings page did.
  */
 public class DeleteServerAction extends AnAction implements DumbAware {
@@ -52,8 +52,8 @@ public class DeleteServerAction extends AnAction implements DumbAware {
     }
 
     /**
-     * Creates the action which deletes the user-defined language servers of the given ones, as several selected in
-     * the LSP Consoles.
+     * Creates the action which deletes the user-defined language servers of the given ones, which are known
+     * when the action is created.
      *
      * @param servers the language servers.
      */

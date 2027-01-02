@@ -274,7 +274,7 @@ class LanguageServerWidgetItem extends LanguageServiceWidgetItem {
      * Opens the settings of the language server, also while the IDE indexes, with the icon which the items of the IDE's
      * own language servers have.
      */
-    private static final class SettingsAction extends EditServerAction implements DumbAware {
+    private static final class SettingsAction extends EditServerAction {
 
         private SettingsAction(@NotNull LanguageServerDefinition definition) {
             super(definition);

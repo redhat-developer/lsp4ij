@@ -4136,7 +4136,7 @@ public class LanguageServerWrapper implements Disposable {
         if (serverInstaller != null) {
             // Determine whether the server was already running before installation, or would have, as when its installer
             // waits for the user to say whether to install it, or the user answered Not now (#1958): it starts once
-            // installed, as the user installs it from the LSP console as the "isn't installed" error says
+            // installed, as the user installs it from its settings page as the "isn't installed" error says
             boolean wasStarted = getServerStatus() == ServerStatus.starting || getServerStatus() == ServerStatus.started
                     || isWaitingForTheUserToInstall();
 

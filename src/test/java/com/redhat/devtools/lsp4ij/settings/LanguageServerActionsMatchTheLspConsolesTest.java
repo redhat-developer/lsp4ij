@@ -27,6 +27,7 @@ import com.intellij.testFramework.TestActionEvent;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.DeleteServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.InstallServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.OpenLanguageServerDialogAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.ReinstallServerAction;
@@ -41,10 +42,9 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
- * The actions which the settings page of the language servers and the LSP Consoles both have look and behave the same
- * (#2765): New Language Server... with the {@code +} icon, Delete Server, or Delete Servers when several are selected,
- * which asks first for a language server of the IDE too, and Reinstall with the arrows, which tell it from Install if
- * Needed.
+ * The actions of the settings page of the language servers (#2765): New Language Server... looks as the {@code +} of
+ * the LSP Consoles does, Delete Server, or Delete Servers when several are selected, asks first for a language server
+ * of the IDE too, and Reinstall has the arrows, which tell it from Install if Needed.
  */
 public class LanguageServerActionsMatchTheLspConsolesTest extends ProjectLanguageServersTestCase {
 
@@ -78,7 +78,7 @@ public class LanguageServerActionsMatchTheLspConsolesTest extends ProjectLanguag
         assertSame(icon(console), icon(settings));
     }
 
-    public void testReinstallHasTheArrowsInBothPlacesWhichTellItFromInstallIfNeeded() {
+    public void testReinstallHasTheArrowsWhichTellItFromInstallIfNeeded() {
         var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
         openSettings();
         var console = new ReinstallServerAction(ideServer, getProject());
@@ -100,11 +100,11 @@ public class LanguageServerActionsMatchTheLspConsolesTest extends ProjectLanguag
             assertTrue(type.getSimpleName() + " works while the project indexes",
                     DumbService.isDumbAware(toolbarAction(type)));
         }
-        assertTrue("Delete Server of the LSP Consoles works while the project indexes",
-                DumbService.isDumbAware(new DeleteServerAction(ideServer)));
+        assertTrue("Edit Settings of the LSP Consoles works while the project indexes",
+                DumbService.isDumbAware(new EditServerAction(ideServer)));
     }
 
-    public void testDeleteHasTheTextOfTheLspConsolesAndSaysServersWhenSeveralAreSelected() {
+    public void testDeleteSaysServersWhenSeveralAreSelected() {
         var first = addIdeServer(UUID.randomUUID().toString(), "First server");
         var second = addIdeServer(UUID.randomUUID().toString(), "Second server");
         openSettings();

@@ -13,7 +13,6 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console.explorer;
 
-import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.application.ApplicationManager;
@@ -26,20 +25,17 @@ import com.intellij.ui.AnimatedIcon;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.concurrency.AppExecutorUtil;
-import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper.LSPTraceMessage;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
-import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.LSPConsoleToolWindowPanel;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.*;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
-import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleasesListener;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerEnablement;
@@ -58,7 +54,6 @@ import javax.swing.tree.TreePath;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
-import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.internal.ApplicationUtils.invokeLaterIfNeeded;
 
@@ -297,15 +292,9 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
     public @NotNull DefaultActionGroup createPopupActionGroup() {
         final TreePath[] paths = tree.getSelectionPaths();
         DefaultActionGroup group = new DefaultActionGroup();
-        if (paths == null || paths.length == 0) {
-            group.add(new OpenLanguageServerDialogAction(getProject()));
-            // As the settings page of the language servers has it (#2765)
-            group.addSeparator();
-            group.add(createExportAllAction());
-        } else if (paths.length == 1) {
+        // What changes the setup, or needs none selected or several, is on the settings page only (#3075)
+        if (paths != null && paths.length == 1) {
             handleSingleSelection(group);
-        } else {
-            handleMultipleSelections(paths, group);
         }
         return group;
     }
@@ -327,27 +316,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                     group.add(ActionManager.getInstance().getAction(DisableServerAction.GROUP_ID));
                 }
                 group.addSeparator();
-                if (languageServerDefinition instanceof UserDefinedLanguageServerDefinition) {
-                    // In the order and the groups of the settings page of the language servers (#2765): new, delete |
-                    // export | install if needed, reinstall, with Edit Settings, which only the LSP Consoles have,
-                    // after delete
-                    group.add(new OpenLanguageServerDialogAction(getProject()));
-                    group.add(new DeleteServerAction(languageServerDefinition));
-                    group.add(new EditServerAction(languageServerDefinition));
-                    group.addSeparator();
-                    group.add(new ExportServerAction(Collections.singletonList(languageServerDefinition)));
-                } else {
-                    // The settings are only on the settings page, for the language server of a plugin too (#3066)
-                    group.add(new EditServerAction(languageServerDefinition));
-                }
-                if (languageServerDefinition.hasInstaller()) {
-                    group.addSeparator();
-                    group.add(new InstallServerAction(languageServerDefinition, getProject()));
-                    group.add(new ReinstallServerAction(languageServerDefinition, getProject()));
-                }
+                // The settings are only on the settings page, for the language server of a plugin too (#3066)
+                group.add(new EditServerAction(languageServerDefinition));
             } else if (node instanceof LanguageServerProcessTreeNode processTreeNode) {
                 // Compute popup menu actions for Language Server process node
-                var serverStatus = processTreeNode.getServerStatus();
                 var serverWrapper = processTreeNode.getLanguageServer();
                 // Enable and Start in place of Restart for one which is switched off: for an instance of a definition
                 // with several, Restart would start the other instances too
@@ -361,65 +333,10 @@ public class LanguageServerExplorer extends SimpleToolWindowPanel implements Dis
                 group.addSeparator();
                 // For the whole language server too, as its Info tab has it
                 group.add(new EditServerAction(serverWrapper.getServerDefinition()));
-
-                if (serverStatus != ServerStatus.starting &&
-                        serverStatus != ServerStatus.stopping &&
-                        serverStatus != ServerStatus.installing ) {
-                    var serverDefinition = serverWrapper.getServerDefinition();
-                    if (serverDefinition.hasInstaller()) {
-                        group.addSeparator();
-                        group.add(new InstallServerAction(serverDefinition, getProject()));
-                        group.add(new ReinstallServerAction(serverDefinition, getProject()));
-                    }
-                }
-
-                AnAction testStartServerAction = ActionManager.getInstance().getAction(CopyStartServerCommandAction.ACTION_ID);
-                group.add(testStartServerAction);
+                // Of the process, which the settings page doesn't know: with the port which it got
+                group.add(ActionManager.getInstance().getAction(CopyStartServerCommandAction.ACTION_ID));
             }
         }
-    }
-
-    /**
-     * Handle selection when multiple objects are selected. Enables exporting multiple servers
-     */
-    private void handleMultipleSelections(TreePath[] paths, DefaultActionGroup group) {
-        List<LanguageServerDefinition> languageServerDefinitions = new ArrayList<>();
-        for (TreePath path : paths) {
-            Object node = path.getLastPathComponent();
-            if (node instanceof LanguageServerTreeNode serverTreeNode) {
-                languageServerDefinitions.add(serverTreeNode.getServerDefinition());
-            }
-        }
-        if (languageServerDefinitions.isEmpty() || languageServerDefinitions.size() == 1) {
-            // Fallback to single selection if no multiple language servers were selected
-            handleSingleSelection(group);
-        } else if (languageServerDefinitions.stream().anyMatch(UserDefinedLanguageServerDefinition.class::isInstance)) {
-            // Delete Servers, as the settings page of the language servers deletes several (#2765)
-            group.add(new DeleteServerAction(languageServerDefinitions));
-            group.addSeparator();
-        }
-        group.add(new ExportServerAction(languageServerDefinitions));
-
-    }
-
-    /**
-     * Creates Export All, which exports the user-defined language servers of the project and of the IDE, as the one of
-     * the settings page of the language servers does (#2765).
-     */
-    private @NotNull ExportServerAction createExportAllAction() {
-        Project project = getProject();
-        return new ExportServerAction(
-                () -> project.isDisposed() ? List.of() : Stream.concat(
-                                ProjectLanguageServers.getSnapshot(project).getServerDefinitions().stream(),
-                                LanguageServersRegistry.getInstance().getServerDefinitions().stream()
-                                        .filter(UserDefinedLanguageServerDefinition.class::isInstance))
-                        .map(LanguageServerDefinition.class::cast)
-                        .toList(),
-                LanguageServerBundle.message("language.server.action.export.all"),
-                LanguageServerBundle.message("language.server.action.export.all.description"),
-                AllIcons.Actions.MenuSaveall,
-                ActionUpdateThread.BGT,
-                null);
     }
 
     public Tree getTree() {

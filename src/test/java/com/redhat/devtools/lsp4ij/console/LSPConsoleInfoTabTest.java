@@ -13,8 +13,6 @@
  *******************************************************************************/
 package com.redhat.devtools.lsp4ij.console;
 
-import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.util.Disposer;
@@ -34,7 +32,6 @@ import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.Row;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerInfo.TraceLevel;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerProcessTreeNode;
-import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
@@ -67,6 +64,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -311,8 +309,8 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         // While the question whether to install it is open
         var asking = awaitInfo(node, i -> i.error() != null);
         assertEquals("Not installed", asking.state());
-        assertEquals("name isn't installed, so it doesn't start. To install it, choose Install if Needed in its menu "
-                + "in the LSP Consoles.", asking.error());
+        assertEquals("name isn't installed, so it doesn't start. To install it, choose Install if Needed on its "
+                + "settings page.", asking.error());
         assertFalse("the tab Errors has nothing yet", asking.inErrors());
         Color yellow = stateColor(node);
         assertFalse(yellow.equals(SimpleTextAttributes.ERROR_ATTRIBUTES.getFgColor()));
@@ -394,12 +392,12 @@ public class LSPConsoleInfoTabTest extends LSPCodeInsightFixtureTestCase {
         awaitInfo(node, i -> ACTIONS_WHILE_IT_RUNS.equals(i.actions()));
         explorer.selectAndExpand(node);
 
-        List<AnAction> menu = List.of(explorer.createPopupActionGroup().getChildActionsOrStubs());
-
-        assertEquals(ACTIONS_WHILE_IT_RUNS.stream().map(ActionManager.getInstance()::getAction).toList(),
-                menu.subList(0, 2));
-        assertEquals("the settings of its language server", 1,
-                menu.stream().filter(EditServerAction.class::isInstance).count());
+        // And those for the whole language server, but none which changes its setup, as Reinstall (#3075)
+        List<String> menu = Stream.of(explorer.createPopupActionGroup().getChildActionsOrStubs())
+                .map(action -> action.getTemplatePresentation().getText())
+                .filter(Objects::nonNull)
+                .toList();
+        assertEquals(List.of("Restart", "Stop", "Disable", "Edit Settings...", "Copy Start Command"), menu);
     }
 
     public void testTheInfoTabOfALanguageServerListsItsProcessesAndLeadsToThem() throws Exception {
