@@ -66,8 +66,13 @@ The `Info` tab of a language server lists its processes, whose names lead to the
 
 ![The Info tab of a language server, with its process](./images/LSPConsole_ServerInfo.png)
 
+The `Trace` list of a process sets its trace level for this run only, and the tab says so while the settings have
+another one. The level ends when the language server is stopped or restarted, also when it stops because no open file
+needs it, and with the IDE. It stays when LSP4IJ starts a crashed language server again. A change of the level in the
+settings replaces it.
+
 The LSP console shows the settings, and doesn't change them: `Edit Settings...` opens the language server on the
-[settings page](#language-servers-preferences), as to set its trace level in the `Debug` tab. The context menus of the
+[settings page](#language-servers-preferences), as to set the trace level which lasts, in the `Debug` tab. The context menus of the
 language server and of its processes have it too.
 
 The console of a process has three more tabs, whose tooltips say what is in them (since LSP4IJ 0.31.3, before that
@@ -78,7 +83,7 @@ The console of a process has three more tabs, whose tooltips say what is in them
 * `Errors`: the errors of the other two tabs, and why the language server didn't start or stopped unexpectedly.
 
 While the trace of a language server is off, its empty `LSP Trace` tab says so, with an `Enable trace` link, which sets
-its trace to verbose.
+its trace to verbose, for this run only (since LSP4IJ 0.31.3, before that it changed the settings).
 
 In verbose mode, the messages can be expanded for more details:
 

@@ -67,6 +67,8 @@ import com.redhat.devtools.lsp4ij.lifecycle.NullLanguageServerLifecycleManager;
 import com.redhat.devtools.lsp4ij.server.*;
 import com.redhat.devtools.lsp4ij.server.capabilities.TextDocumentServerCapabilityRegistry;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener;
+import com.redhat.devtools.lsp4ij.settings.LanguageServerSettingsListener.LanguageServerSettingsChangedEvent;
 import com.redhat.devtools.lsp4ij.settings.ProjectLanguageServerSettings;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.eclipse.lsp4j.*;
@@ -285,6 +287,12 @@ public class LanguageServerWrapper implements Disposable {
     // The number of the last start of the language server, which each of its traces and log lines keeps, and each of
     // its ends: an end comes after those of its start, and before those of the next one (#2921)
     private final AtomicInteger starts = new AtomicInteger();
+    // The trace level which the user chose for one run, or null for the one of the settings (#3073)
+    private final AtomicReference<RunTrace> runTrace = new AtomicReference<>();
+    // Kept, as the project can be disposed when the listener goes
+    private final ProjectLanguageServerSettings projectSettings;
+    // Not the one of the language client, which goes with each stop
+    private final LanguageServerSettingsListener traceSettingListener = this::removeRunTraceIfSettingChanged;
     // The number of the last start which LSP4IJ didn't try again by itself after a failed one: a line of the Server Log
     // tab from before it doesn't say why that start failed (#2910)
     private volatile int lastChosenStart;
@@ -396,6 +404,8 @@ public class LanguageServerWrapper implements Disposable {
                 })
                 .build());
         updateStatus(ServerStatus.none);
+        this.projectSettings = ProjectLanguageServerSettings.getInstance(project);
+        projectSettings.addSettingsListener(traceSettingListener);
 
         // When project is disposed, we dispose the language server
         // But the language server should be disposed before because when project is closing
@@ -739,8 +749,8 @@ public class LanguageServerWrapper implements Disposable {
                 return;
             }
             // Here the language server has been not possible
-            // we stop it and attempts a new restart if needed
-            stop();
+            // we stop it and attempts a new restart if needed, which keeps the trace level of the run
+            stop(isStopping());
             if (numberOfRestartAttempts > MAX_NUMBER_OF_RESTART_ATTEMPTS - 1) {
                 // Disable the language server
                 setEnabled(false);
@@ -766,12 +776,13 @@ public class LanguageServerWrapper implements Disposable {
         final Runnable reconnected = filesToReconnect.isEmpty() ? null : holdIdleStopsUntilConnected();
         reconnection.set(reconnected);
         if (this.languageServer != null) {
-            stop();
+            stop(isStopping());
         }
         boolean submitted = false;
 
         if (this.initializeFuture == null) {
             final VirtualFile rootURI = getRootURI();
+            runTrace.updateAndGet(trace -> trace != null ? trace.begin() : null);
             this.launcherFuture = new CompletableFuture<>();
             @NotNull var context = this.currentInitializingContext = new InitializingContext();
             // Use IntelliJ pooled thread instead of ForkJoinPool.commonPool() to avoid
@@ -4004,15 +4015,79 @@ public class LanguageServerWrapper implements Disposable {
      * @return the trace that the initialize request asks the language server for.
      */
     private @NotNull String getInitialTrace(@Nullable String providerTrace) {
-        return providerTrace != null && !TraceValue.Off.equals(providerTrace) ? providerTrace : getServerTrace().name();
+        var trace = getServerTrace();
+        // The level which the user chose for the run, as before a crash, goes before the one of the plugin
+        boolean onlyThisRun = trace != getSavedServerTrace();
+        return providerTrace != null && !TraceValue.Off.equals(providerTrace) && !onlyThisRun ? providerTrace
+                : trace.name();
     }
 
     /**
-     * Returns the configured server trace.
+     * Returns the trace level of the language server: the one of its run, if the user chose one in the LSP Consoles,
+     * and otherwise the configured one.
      *
-     * @return the configured server trace.
+     * @return the trace level of the language server.
      */
     public @NotNull ServerTrace getServerTrace() {
+        var saved = getSavedServerTrace();
+        var trace = runTrace.get();
+        // A change of the setting is the newer choice
+        return trace != null && trace.saved() == saved ? trace.level() : saved;
+    }
+
+    /**
+     * Sets the trace level for this run only, without saving it, and tells the language server if it runs (#3073). It
+     * ends with a stop or a restart, but not with a crash, after which the language server starts again by itself. A
+     * language server which doesn't run gets it for its next run.
+     *
+     * @param level the trace level.
+     */
+    @ApiStatus.Internal
+    public void setServerTraceForThisRun(@NotNull ServerTrace level) {
+        // A stop or a start comes before or after this, so that the level is for the one run or the other
+        synchronized (this) {
+            if (level == getServerTrace()) {
+                return;
+            }
+            var saved = getSavedServerTrace();
+            var context = currentInitializingContext;
+            runTrace.set(level == saved ? null
+                    : new RunTrace(level, saved, context != null ? RunTrace.Phase.RUNS : RunTrace.Phase.NEXT_RUN));
+            var client = context != null ? context.languageClient : null;
+            if (client != null) {
+                client.sendServerTrace();
+            }
+        }
+    }
+
+    /**
+     * Takes over the trace level which the user chose for the next run of the given language server, which is disposed,
+     * as this one runs in its place.
+     */
+    @ApiStatus.Internal
+    public void takeOverServerTraceOfNextRun(@NotNull LanguageServerWrapper disposed) {
+        var trace = disposed.runTrace.getAndSet(null);
+        if (trace != null && trace.phase() == RunTrace.Phase.NEXT_RUN && trace.saved() == getSavedServerTrace()) {
+            setServerTraceForThisRun(trace.level());
+        }
+    }
+
+    private void removeRunTraceIfSettingChanged(@NotNull LanguageServerSettingsChangedEvent event) {
+        if (event.serverTraceChanged() && serverDefinition.getId().equals(event.languageServerId())) {
+            // Also if it changes back to what it was when the user chose the level of the run
+            runTrace.set(null);
+        }
+    }
+
+    private void removeEndedRunTrace() {
+        runTrace.updateAndGet(trace -> trace != null && trace.phase() == RunTrace.Phase.ENDS ? null : trace);
+    }
+
+    /**
+     * Returns the trace level of the settings, which a run can have another one than.
+     */
+    @ApiStatus.Internal
+    public @NotNull ServerTrace getSavedServerTrace() {
         ServerTrace serverTrace = null;
         ProjectLanguageServerSettings.LanguageServerDefinitionSettings settings =
                 ProjectLanguageServerSettings.getInstance(getProject()).getLanguageServerSettings(getServerDefinition().getId());
@@ -4105,7 +4180,13 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     public synchronized CompletableFuture<Void> stop() {
-        return stop(isStopping());
+        // Unlike the stop of a crash, after which the language server starts again by itself
+        runTrace.updateAndGet(trace -> trace != null ? trace.end() : null);
+        boolean alreadyStopping = isStopping();
+        if (alreadyStopping && currentInitializingContext == null) {
+            removeEndedRunTrace();
+        }
+        return stop(alreadyStopping);
     }
 
     private synchronized CompletableFuture<Void> stop(boolean alreadyStopping) {
@@ -4177,6 +4258,8 @@ public class LanguageServerWrapper implements Disposable {
                 // See: https://github.com/redhat-developer/lsp4ij/issues/1672
                 runningStop = CompletableFuture.runAsync(() -> {
                     shutdownAll(languageServer, lspStreamProvider, launcherFuture, queuedNotifications);
+                    // Only now, so that the trace has the shutdown too, and before the LSP Consoles hear of the status
+                    removeEndedRunTrace();
                     boolean delayedCurrent = currentInitializingContext == null || currentInitializingContext.equals(initializingContext);
                     if (delayedCurrent) {
                         updateStatus(ServerStatus.stopped);
@@ -4434,6 +4517,7 @@ public class LanguageServerWrapper implements Disposable {
         this.disposed = true;
         try {
             removeStopTimer();
+            projectSettings.removeSettingsListener(traceSettingListener);
             fileListener.disposeFileSystemWatchers();
             try {
                 // A language server that never started has nothing to stop, and no status to report
@@ -4569,6 +4653,32 @@ public class LanguageServerWrapper implements Disposable {
     @ApiStatus.Internal
     public record LSPLogMessage(@Nullable MessageParams params, boolean error, int start,
                                 @Nullable Throwable serverEnd) {
+    }
+
+    /**
+     * The trace level of one run of the language server.
+     *
+     * @param level the level.
+     * @param saved the level of the settings when the user chose it.
+     * @param phase where the run is.
+     */
+    private record RunTrace(@NotNull ServerTrace level, @NotNull ServerTrace saved, @NotNull Phase phase) {
+
+        private enum Phase {
+            /** The user chose the level while the language server didn't run. */
+            NEXT_RUN,
+            RUNS,
+            /** The language server was asked to stop, and still shuts down. */
+            ENDS
+        }
+
+        private @Nullable RunTrace begin() {
+            return phase == Phase.ENDS ? null : new RunTrace(level, saved, Phase.RUNS);
+        }
+
+        private @NotNull RunTrace end() {
+            return phase == Phase.RUNS ? new RunTrace(level, saved, Phase.ENDS) : this;
+        }
     }
 
     private class InitializingContext {

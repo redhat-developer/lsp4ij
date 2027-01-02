@@ -177,7 +177,7 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
         }
         LanguageServerProcessTreeNode processTreeNode;
         boolean created = false;
-        boolean takenOver = false;
+        LanguageServerWrapper gone = null;
         // Instances of one definition can start at the same time
         synchronized (serverNode) {
             processTreeNode = serverNode.findProcessTreeNode(languageServer.getInstanceRoot());
@@ -187,11 +187,11 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                     return null;
                 }
                 // The node shows the language server that replaces the one it showed, as for a restart
+                gone = processTreeNode.getLanguageServer();
                 processTreeNode.setLanguageServer(languageServer);
                 if (serverStatus == null) {
                     serverStatus = languageServer.getServerStatus();
                 }
-                takenOver = true;
             }
             if (processTreeNode == null) {
                 if (languageServer.isDisposed()) {
@@ -208,6 +208,11 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
                 serverNode.insertProcessNode(processTreeNode);
                 created = true;
             }
+        }
+        boolean takenOver = gone != null;
+        if (takenOver) {
+            // Outside the monitor of the node, as it takes that of the language server
+            languageServer.takeOverServerTraceOfNextRun(gone);
         }
         // The node takes a status on the EDT, so here it can still have the status before one that is queued: compared
         // with it, the status that follows at once, as the stopped of a stop with nothing to shut down, would look

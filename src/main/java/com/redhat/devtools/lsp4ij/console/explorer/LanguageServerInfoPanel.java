@@ -14,7 +14,10 @@
 package com.redhat.devtools.lsp4ij.console.explorer;
 
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
@@ -31,6 +34,7 @@ import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
+import com.redhat.devtools.lsp4ij.settings.ServerTrace;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -44,15 +48,20 @@ import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
+import java.awt.event.KeyEvent;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -68,6 +77,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     private static final int GAP = 8;
     private static final String ERROR = "error";
     private static final String STATE = "state";
+    private static final String TRACE = "trace";
     private static final Color WARNING_FOREGROUND =
             JBColor.namedColor("Label.warningForeground", new JBColor(0xA46704, 0xBA9752));
 
@@ -77,6 +87,10 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
     private final Map<String, JTextArea> texts = new HashMap<>();
     private @Nullable LanguageServerInfo shown;
     private @Nullable JButton firstButton;
+    // Kept, as the texts are, when another part changes
+    private final ComboBox<ServerTrace> traceLevels = new ComboBox<>(ServerTrace.values());
+    private boolean updatesTraceLevels;
+    private boolean traceListOpen;
 
     /**
      * @param explorer   the tree of the language servers.
@@ -90,6 +104,45 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         this.explorer = explorer;
         this.node = node;
         this.showErrors = showErrors;
+        traceLevels.setName(TRACE);
+        traceLevels.setToolTipText(LanguageServerBundle.message("lsp.console.info.trace.tooltip"));
+        traceLevels.addActionListener(event -> {
+            // The arrow keys go through the levels while the list is open: the one on which it closes counts
+            if (!traceListOpen && !updatesTraceLevels) {
+                setTraceLevel(traceLevels.getSelectedItem());
+            }
+        });
+        traceLevels.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent event) {
+                traceListOpen = true;
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent event) {
+                if (shown != null && shown.trace() != null) {
+                    selectTraceLevel(shown.trace().level());
+                }
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent event) {
+                if (!traceListOpen) {
+                    return;
+                }
+                traceListOpen = false;
+                if (EventQueue.getCurrentEvent() instanceof KeyEvent key && key.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                    // The combo box of the IDE closes its list on Escape without telling that it was canceled
+                    popupMenuCanceled(event);
+                }
+                var level = traceLevels.getSelectedItem();
+                // Once the list is closed, as it goes, and comes back, with the update
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    setTraceLevel(level);
+                    update();
+                }, ModalityState.any(), unused -> explorer.isDisposed());
+            }
+        });
         setBorder(JBUI.Borders.empty(12));
         update();
     }
@@ -98,6 +151,10 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
      * Shows the current state and setup, if they changed.
      */
     public void update() {
+        if (traceListOpen) {
+            // Which would close: it updates the tab once the user closed it
+            return;
+        }
         var info = createInfo();
         if (info.equals(shown)) {
             return;
@@ -121,7 +178,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         if (info.processes() != null && !(info.processes().isEmpty() && info.state() != null)) {
             add(createProcesses(info.processes()));
         }
-        addRows(info.rows(), oldTexts);
+        addRows(info.trace(), info.rows(), oldTexts);
         revalidate();
         repaint();
         if (hadFocus) {
@@ -148,7 +205,7 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
             // The client features of a plugin: the tree, and the other tabs, go on
             LOGGER.warn("Error while getting the info of the language server '{}'", getServerId(), e);
             return new LanguageServerInfo(getServerId(), LanguageServerBundle.message("lsp.console.info.failed"), null,
-                    false, List.of(), null, List.of());
+                    false, List.of(), null, null, List.of());
         }
     }
 
@@ -284,6 +341,36 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         }
     }
 
+    private void setTraceLevel(@Nullable Object selected) {
+        // Not once the process is gone, as while the list was open: the level would be for its next run
+        if (!explorer.isDisposed() && node instanceof LanguageServerProcessTreeNode process
+                && selected instanceof ServerTrace level && createInfo().trace() != null) {
+            process.getLanguageServer().setServerTraceForThisRun(level);
+            // The tab "LSP Trace" says whether the trace is off
+            process.refresh();
+        }
+    }
+
+    private void selectTraceLevel(@NotNull ServerTrace level) {
+        updatesTraceLevels = true;
+        try {
+            traceLevels.setSelectedItem(level);
+        } finally {
+            updatesTraceLevels = false;
+        }
+    }
+
+    private @NotNull JComponent createTraceLevel(@NotNull LanguageServerInfo.TraceLevel trace) {
+        selectTraceLevel(trace.level());
+        var line = createLine();
+        line.add(traceLevels);
+        if (trace.onlyThisRun()) {
+            line.add(new JBLabel(LanguageServerBundle.message("lsp.console.info.trace.only.this.run"),
+                    UIUtil.ComponentStyle.REGULAR, UIUtil.FontColor.BRIGHTER));
+        }
+        return line;
+    }
+
     private @NotNull JComponent createProcesses(@NotNull List<LanguageServerInfo.ProcessRow> processes) {
         if (processes.isEmpty()) {
             return new JBLabel(LanguageServerBundle.message("lsp.console.info.no.process"),
@@ -301,21 +388,27 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
         return list;
     }
 
-    private void addRows(@NotNull List<LanguageServerInfo.Row> rows, @NotNull Map<String, JTextArea> oldTexts) {
-        var labels = rows.stream().map(row -> new JBLabel(row.label())).toList();
-        int width = labels.stream().mapToInt(label -> label.getPreferredSize().width).max().orElse(0);
-        for (int i = 0; i < rows.size(); i++) {
-            var label = labels.get(i);
+    private void addRows(@Nullable LanguageServerInfo.TraceLevel trace, @NotNull List<LanguageServerInfo.Row> rows,
+                         @NotNull Map<String, JTextArea> oldTexts) {
+        Map<JBLabel, JComponent> lines = new LinkedHashMap<>();
+        if (trace != null) {
+            lines.put(new JBLabel(LanguageServerBundle.message("language.server.trace")), createTraceLevel(trace));
+        }
+        for (var row : rows) {
+            var label = new JBLabel(row.label());
             label.setVerticalAlignment(JBLabel.TOP);
+            lines.put(label, createText(row.label(), row.value(), oldTexts));
+        }
+        int width = lines.keySet().stream().mapToInt(label -> label.getPreferredSize().width).max().orElse(0);
+        lines.forEach((label, value) -> {
             label.setPreferredSize(new Dimension(width, label.getPreferredSize().height));
-            var value = createText(rows.get(i).label(), rows.get(i).value(), oldTexts);
-            label.setLabelFor(value);
+            label.setLabelFor(value instanceof JTextArea ? value : traceLevels);
             var line = new JPanel(new BorderLayout(JBUI.scale(GAP), 0));
             line.setOpaque(false);
             line.add(label, BorderLayout.WEST);
             line.add(value, BorderLayout.CENTER);
             add(line);
-        }
+        });
     }
 
     /**

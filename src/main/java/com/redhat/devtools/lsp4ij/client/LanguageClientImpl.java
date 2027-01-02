@@ -626,7 +626,7 @@ public class LanguageClientImpl implements LanguageClient, JsonRpcMethodProvider
     }
 
     /**
-     * Sends the Trace setting of the language server to it with <code>$/setTrace</code>, after it changed, as VS Code
+     * Sends the trace level of the language server to it with <code>$/setTrace</code>, after it changed, as VS Code
      * does when its <code>trace.server</code> setting changes. The language server then reports its own trace with
      * <code>$/logTrace</code>, see {@link #logTrace(LogTraceParams)}.
      */
