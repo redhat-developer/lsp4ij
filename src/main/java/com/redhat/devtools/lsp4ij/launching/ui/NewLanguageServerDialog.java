@@ -422,6 +422,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
 
         // Update server Url
         languageServerPanel.setServerUrl(template.getUrl());
+        languageServerPanel.setServerIcon(template.getIcon());
 
         // Update command
         String command = getCommandLine(template);
@@ -663,6 +664,7 @@ public class NewLanguageServerDialog extends DialogWrapper {
                 installerConfiguration,
                 workspaceFolderStrategyConfiguration != null ? workspaceFolderStrategyConfiguration : "");
         definition.setUrl(this.languageServerPanel.getServerUrl());
+        definition.setCustomIcon(this.languageServerPanel.getServerIcon());
         definition.setTransport(this.languageServerPanel.getTransport());
         definition.setInputs(this.languageServerPanel.getInputs());
         definition.setInputValues(this.languageServerPanel.getInputValues());

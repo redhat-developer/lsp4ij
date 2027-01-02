@@ -1184,7 +1184,7 @@ public class ProjectLanguageServerTemplateUpdateTest extends ProjectLanguageServ
         return new ProjectLanguageServerModel(UUID.randomUUID().toString(), "Project server", TEMPLATE_ID, null,
                 "project-server", null, UserDefinedTransport.STDIO, List.of(), List.of(),
                 ServerMappingsPanel.getMappingsOf(template(null, configuration)), List.of(), true, configuration, null,
-                null, null, CLIENT_CONFIGURATION, INSTALLER, null, base, null);
+                null, null, CLIENT_CONFIGURATION, INSTALLER, null, base, null, null);
     }
 
     private static void assertJson(@NotNull String expected, @Nullable String actual) {

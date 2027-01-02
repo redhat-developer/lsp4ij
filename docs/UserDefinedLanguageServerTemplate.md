@@ -21,6 +21,9 @@ these files, of which only `template.json` is required. LSP4IJ ignores any other
 * `workspaceFolderSettings.json`: the JSON of the
   [`Workspace Folders` tab](./UserDefinedLanguageServer.md#workspace-folders-tab). LSP4IJ reads it with the template,
   and the New Language Server dialog gives it to the language server that it creates.
+* `icon.svg` (optional): the icon of the language server, an SVG image of at most 256 KB, which LSP4IJ shows in the size
+  of an icon. A template imported from a folder can have an `icon.png` instead, which LSP4IJ stores as an `icon.svg`. An
+  image which can't be shown gives the default icon. Since LSP4IJ 0.31.3.
 * `README.md` (optional): the instructions of a template imported from a folder, which the help button of the New
   Language Server dialog shows. The dialog shows that button only for a template with a `README.md`. A bundled template
   has none: its instructions are its page under `docs/user-defined-ls`, which the dialog links as

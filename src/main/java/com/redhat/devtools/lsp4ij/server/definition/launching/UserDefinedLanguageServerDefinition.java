@@ -26,6 +26,7 @@ import com.redhat.devtools.lsp4ij.installation.ServerInstaller;
 import com.redhat.devtools.lsp4ij.installation.ServerStarter;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerDescriptor;
 import com.redhat.devtools.lsp4ij.installation.definition.ServerInstallerManager;
+import com.redhat.devtools.lsp4ij.internal.StringUtils;
 import com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplateBase;
 import com.redhat.devtools.lsp4ij.server.SocketStreamConnectionProvider;
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider;
@@ -35,6 +36,7 @@ import com.redhat.devtools.lsp4ij.settings.contributors.LanguageServerSettingsCo
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerConfigurationContributor;
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerExperimentalContributor;
 import com.redhat.devtools.lsp4ij.settings.contributors.ServerInitializationOptionsContributor;
+import com.redhat.devtools.lsp4ij.ui.ServerIcons;
 import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.jetbrains.annotations.ApiStatus;
@@ -43,6 +45,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.swing.Icon;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -81,6 +84,8 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
     @SerializedName("displayName")
     private String name;
     private String url;
+    // The icon which the user gave, the text of an SVG image, which is loaded once it is asked for (#3081)
+    private volatile @NotNull CustomIcon customIcon = CustomIcon.NONE;
     private String commandLine;
     private String workingDir;
     private Map<String, String> userEnvironmentVariables;
@@ -377,6 +382,65 @@ public class UserDefinedLanguageServerDefinition extends LanguageServerDefinitio
 
     public void setUrl(String url) {
         this.url = url;
+    }
+
+    /**
+     * Returns the icon of the language server: the one which the user gave it, or the default one if they gave none,
+     * or one which can't be shown.
+     *
+     * @return the icon of the language server.
+     */
+    @Override
+    public Icon getIcon() {
+        Icon icon = customIcon.get();
+        return icon != null ? icon : super.getIcon();
+    }
+
+    /**
+     * Returns the icon which the user gave the language server, as its settings store it.
+     *
+     * @return the text of an SVG image, or null for the default icon.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getCustomIcon() {
+        return customIcon.text;
+    }
+
+    /**
+     * Sets the icon which the user gave the language server.
+     *
+     * @param icon the text of an SVG image, or null for the default icon.
+     */
+    @ApiStatus.Internal
+    public void setCustomIcon(@Nullable String icon) {
+        String text = StringUtils.isBlank(icon) ? null : icon;
+        if (!Objects.equals(text, customIcon.text)) {
+            customIcon = text != null ? new CustomIcon(text) : CustomIcon.NONE;
+        }
+    }
+
+    /**
+     * The icon which the user gave, which is loaded once, when a view shows it first.
+     */
+    private static final class CustomIcon {
+
+        private static final CustomIcon NONE = new CustomIcon(null);
+
+        private final @Nullable String text;
+        private @Nullable Icon icon;
+        private boolean loaded;
+
+        private CustomIcon(@Nullable String text) {
+            this.text = text;
+        }
+
+        private synchronized @Nullable Icon get() {
+            if (!loaded) {
+                icon = ServerIcons.toIcon(text);
+                loaded = true;
+            }
+            return icon;
+        }
     }
 
     @Override

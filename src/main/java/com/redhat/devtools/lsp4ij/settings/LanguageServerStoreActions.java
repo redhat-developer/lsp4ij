@@ -200,6 +200,7 @@ public final class LanguageServerStoreActions {
         ideServer.setInputValues(store.localValuesOf(projectServer).getInputValues(serverId));
         ideServer.setTemplateBase(model.templateBase());
         ideServer.setIgnoredTemplateVersion(model.ignoredTemplateVersion());
+        ideServer.setCustomIcon(model.icon());
         // With the mappings of a language or a file type which this IDE doesn't have, which its settings keep, in the
         // order of the tables of its page, which isn't modified then
         var mappings = ServerMappingsPanel.inTableOrder(

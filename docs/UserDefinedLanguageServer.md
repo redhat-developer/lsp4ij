@@ -57,6 +57,13 @@ language servers of the same name couldn't be told apart, neither in the setting
 Language Server dialog and the name field of the settings page refuse such a name, and say which, also one which is
 typed on the page of another language server and isn't applied yet.
 
+The `Icon` (since LSP4IJ 0.31.3) is shown for the language server in the settings, the LSP Consoles and the status bar.
+`Choose Image…` takes it from an SVG or PNG file, and `From URL…` from an `http` or `https` URL. LSP4IJ keeps a copy of
+the image, so the file can go, and a URL is downloaded only once, when you enter it. The image can have at most 1 MB, and
+an SVG image 256 KB; a PNG image is scaled down. `Use Default` goes back to the icon of the language servers without one.
+
+![Icon of a language server](./images/user-defined-ls/ServerIcon.png)
+
 Without a working directory, the language server runs in the project's directory, and with
 [several instances](#several-language-server-instances), each instance in its root, so that it gets the
 [environment of that directory](#directory-specific-environment-variables). The empty `Working Directory` field shows
@@ -527,7 +534,7 @@ Once the project is trusted, LSP4IJ asks nothing more: the language servers whic
 one, start as the folder has them, as a trusted project runs the build scripts which a pull brings with Gradle or Maven.
 Review the changes of `.lsp4ij` in a pull as you review those of the build.
 
-What the project shares is what the folders of `.lsp4ij/lsp` have: the name, the URL of its page, the command, with one
+What the project shares is what the folders of `.lsp4ij/lsp` have: the name, the icon, the URL of its page, the command, with one
 for each OS where the template has them, the working directory, the transport, the mappings, the configuration, its JSON
 Schema, the initialization options, the experimental client capabilities, the client configuration, the workspace folder
 settings, the installer, the template which the language server was created from, and its base: the values of the
@@ -725,6 +732,7 @@ An exported directory contains the following files, but only `template.json` is 
 - `clientSettings.json`
 - `installer.json`
 - `workspaceFolderSettings.json`
+- `icon.svg`, for a language server with an [icon](#server-tab)
 
 An empty field is exported as `{}`.
 

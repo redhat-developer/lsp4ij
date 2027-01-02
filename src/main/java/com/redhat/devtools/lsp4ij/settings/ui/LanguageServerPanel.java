@@ -135,6 +135,7 @@ public class LanguageServerPanel implements Disposable {
     private @Nullable InstallerPanel installerPanel;
     private @Nullable String serverUrl;
     private HyperlinkLabel serverUrlHyperlink;
+    private @Nullable ServerIconField serverIconField;
     private WorkspaceFoldersPanel workspaceFoldersPanel;
     // The workspace folder configuration without the Workspace Folders tab: the one of the template in the New Language
     // Server dialog, which has no such tab
@@ -360,6 +361,10 @@ public class LanguageServerPanel implements Disposable {
             createServerNameField(serverTab);
         }
         if (uiConfiguration.isShowCommandLine()) {
+            // The icon, which only a user-defined language server can take
+            serverIconField = new ServerIconField(project, this::notifyValidationListeners);
+            serverTab.addLabeledComponent(LanguageServerBundle.message("language.server.icon"),
+                    serverIconField.getComponent());
             // Standard input and output, or a socket, first: it decides which of the other fields are used
             createTransportFields(serverTab);
             if (uiConfiguration.isShowEnvironmentVariables()) {
@@ -1384,6 +1389,28 @@ public class LanguageServerPanel implements Disposable {
             serverUrlHyperlink.setVisible(true);
             serverUrlHyperlink.setHyperlinkTarget(serverUrl);
         }
+    }
+
+    /**
+     * Returns the icon which the user gave the language server.
+     *
+     * @return the text of an SVG image, or null for the default icon.
+     */
+    @ApiStatus.Internal
+    public @Nullable String getServerIcon() {
+        return serverIconField != null ? serverIconField.getIcon() : null;
+    }
+
+    @ApiStatus.Internal
+    public void setServerIcon(@Nullable String icon) {
+        if (serverIconField != null) {
+            serverIconField.setIcon(icon);
+        }
+    }
+
+    @ApiStatus.Internal
+    public @Nullable ServerIconField getServerIconField() {
+        return serverIconField;
     }
 
     @Override

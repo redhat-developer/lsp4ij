@@ -49,6 +49,7 @@ import java.util.stream.Stream;
 
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.CLIENT_SETTINGS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.EXPERIMENTAL_FILE_NAME;
+import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.ICON_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INITIALIZATION_OPTIONS_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.INSTALLER_FILE_NAME;
 import static com.redhat.devtools.lsp4ij.launching.templates.LanguageServerTemplate.SETTINGS_FILE_NAME;
@@ -84,7 +85,7 @@ public record LanguageServerFolderContent(@NotNull Map<String, String> files, @N
      */
     static final List<String> FILE_NAMES = List.of(TEMPLATE_FILE_NAME, INITIALIZATION_OPTIONS_FILE_NAME,
             EXPERIMENTAL_FILE_NAME, SETTINGS_FILE_NAME, SETTINGS_SCHEMA_FILE_NAME, CLIENT_SETTINGS_FILE_NAME,
-            INSTALLER_FILE_NAME, WORKSPACE_FOLDER_SETTINGS_FILE_NAME);
+            INSTALLER_FILE_NAME, WORKSPACE_FOLDER_SETTINGS_FILE_NAME, ICON_FILE_NAME);
 
     /**
      * The files of the base, which has no experimental capabilities and no workspace folder settings.

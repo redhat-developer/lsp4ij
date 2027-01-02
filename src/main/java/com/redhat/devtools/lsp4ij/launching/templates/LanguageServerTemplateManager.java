@@ -25,6 +25,7 @@ import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.server.definition.launching.UserDefinedLanguageServerDefinition;
 import com.redhat.devtools.lsp4ij.templates.ServerFolderNames;
 import com.redhat.devtools.lsp4ij.templates.ServerTemplateManager;
+import com.redhat.devtools.lsp4ij.ui.ServerIcons;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -115,7 +116,31 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
                 files.put(file.getName(), VfsUtilCore.loadText(file));
             }
         }
+        putIcon(templateFolder, files);
         return createLsTemplate(templateFolder.getName(), files);
+    }
+
+    /**
+     * Adds the icon of the given template folder to the texts of its files, {@code icon.svg}, or {@code icon.png} if it
+     * has none. A file which isn't an image, or which is too large, gives no icon: the template is loaded all the same.
+     */
+    private static void putIcon(@NotNull VirtualFile templateFolder, @NotNull Map<String, String> files) {
+        VirtualFile file = null;
+        for (VirtualFile child : templateFolder.getChildren()) {
+            if (!child.isDirectory() && (ICON_FILE_NAME.equals(child.getName())
+                    || file == null && PNG_ICON_FILE_NAME.equals(child.getName()))) {
+                file = child;
+            }
+        }
+        if (file == null) {
+            return;
+        }
+        try {
+            files.put(ICON_FILE_NAME, ServerIcons.fromImage(file.contentsToByteArray()));
+        } catch (IOException e) {
+            LOGGER.warn("{} of the template {} isn't used: {}", file.getName(), templateFolder.getName(),
+                    e.getMessage());
+        }
     }
 
     /**
@@ -183,6 +208,7 @@ public class LanguageServerTemplateManager extends ServerTemplateManager<Languag
         template.setClientConfiguration(clientSettingsJson);
         template.setInstallerConfiguration(installerSettingsJson);
         template.setWorkspaceFolderConfiguration(workspaceFolderSettingsJson);
+        template.setIcon(files.get(ICON_FILE_NAME));
         if (StringUtils.isNotBlank(description)) {
             template.setDescription(description);
         }

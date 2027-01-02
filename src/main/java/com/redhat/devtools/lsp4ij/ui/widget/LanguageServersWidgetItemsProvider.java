@@ -27,9 +27,12 @@ import com.intellij.platform.lang.lsWidget.LanguageServiceWidgetItemsProvider;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.LSPIJUtils;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleListener;
 import com.redhat.devtools.lsp4ij.lifecycle.LanguageServerLifecycleManager;
+import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
+import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinitionListener;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function0;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
@@ -122,14 +125,37 @@ public class LanguageServersWidgetItemsProvider extends LanguageServiceWidgetIte
         var manager = LanguageServerLifecycleManager.getInstance(project);
         var updater = new WidgetUpdater(project, updateWidget);
         manager.addLanguageServerLifecycleListener(updater);
+        // The name and the icon, which the settings change while the language server runs
+        var definitionListener = new LanguageServerDefinitionListener() {
+            @Override
+            public void handleAdded(@NotNull LanguageServerAddedEvent event) {
+                // It doesn't run yet
+            }
+
+            @Override
+            public void handleRemoved(@NotNull LanguageServerRemovedEvent event) {
+                // It is disposed, which the updater hears
+            }
+
+            @Override
+            public void handleChanged(@NotNull LanguageServerChangedEvent event) {
+                updater.update();
+            }
+        };
+        var registry = LanguageServersRegistry.getInstance();
+        var projectServers = ProjectLanguageServers.getInstance(project);
+        registry.addLanguageServerDefinitionListener(definitionListener);
+        projectServers.addLanguageServerDefinitionListener(definitionListener);
         Disposer.register(widgetDisposable, () -> {
             manager.removeLanguageServerLifecycleListener(updater);
+            registry.removeLanguageServerDefinitionListener(definitionListener);
+            projectServers.removeLanguageServerDefinitionListener(definitionListener);
             updater.dispose();
         });
     }
 
     /**
-     * Updates the widget when a language server changes its status, reports an error or goes.
+     * Updates the widget when a language server changes its status or its settings, reports an error or goes.
      */
     private static final class WidgetUpdater implements LanguageServerLifecycleListener {
 

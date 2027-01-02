@@ -199,7 +199,7 @@ public class LanguageServerStoreActionsPathMacrosTest extends ProjectLanguageSer
         var model = new ProjectLanguageServerModel(UUID.randomUUID().toString(), template.getName(), TEMPLATE_ID, null,
                 COMMAND, null, UserDefinedTransport.STDIO, List.of(), List.of(), mappings(PATTERN), List.of(), true,
                 CONFIGURATION, null, INITIALIZATION_OPTIONS, EXPERIMENTAL, "{}", INSTALLER, null,
-                LanguageServerTemplateBase.of(template), null);
+                LanguageServerTemplateBase.of(template), null, null);
         var created = ProjectLanguageServers.getInstance(getProject()).create(model, Map.of());
         assertNull(created.failure());
         var projectServer = Objects.requireNonNull(created.definition());

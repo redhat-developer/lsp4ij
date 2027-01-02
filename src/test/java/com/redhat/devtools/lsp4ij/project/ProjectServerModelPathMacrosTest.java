@@ -120,7 +120,7 @@ public class ProjectServerModelPathMacrosTest {
     private static @NotNull ProjectLanguageServerModel languageServer(@NotNull String json) {
         return new ProjectLanguageServerModel("id", "Server", null, null, "server --stdio", null,
                 UserDefinedTransport.STDIO, List.of(), List.of(), List.of(), List.of(), true, json, null, json, json,
-                json, json, null, null, null);
+                json, json, null, null, null, null);
     }
 
     private static @NotNull ProjectDebugAdapterModel debugAdapter(@NotNull String json) {

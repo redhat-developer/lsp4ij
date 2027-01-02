@@ -89,6 +89,7 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
         setInputs(model.inputs());
         setTemplateBase(model.templateBase());
         setIgnoredTemplateVersion(model.ignoredTemplateVersion());
+        setCustomIcon(model.icon());
     }
 
     /**
@@ -260,6 +261,7 @@ public class ProjectUserDefinedLanguageServerDefinition extends UserDefinedLangu
             this.revision = revision;
             setName(nameOf(model, folder));
             setUrl(model.url());
+            setCustomIcon(model.icon());
             if (replaced != null && replaced.equals(getCommandLineAndTransport())) {
                 setCommandLine(model.command());
                 setTransport(model.transport());
