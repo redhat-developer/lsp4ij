@@ -61,7 +61,7 @@ public final class LanguageServersWhileIndexing {
      */
     public static boolean isAsked(@NotNull LSPClientFeatures clientFeatures, @NotNull PsiFile file,
                                   @NotNull Predicate<LSPClientFeatures> isEnabled) {
-        // A feature starts none while the IDE indexes: the selection of a file does, for one which needs no index
+        // A feature starts none while the IDE indexes: the selection of a file does, for one which may start then
         if (clientFeatures.getServerStatus() != ServerStatus.started) {
             return false;
         }

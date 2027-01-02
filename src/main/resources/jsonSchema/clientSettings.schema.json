@@ -5,6 +5,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "startWhileIndexing": {
+      "type": "boolean",
+      "title": "Start while IntelliJ indexes",
+      "description": "Whether or not the language server starts as soon as one of its files is selected, also while IntelliJ indexes, as when a project opens, rather than once it has indexed. On a machine with few cores, the indexing can take longer meanwhile.",
+      "default": false
+    },
     "caseSensitive": {
       "type": "boolean",
       "title": "Language grammar case-sensitivity",

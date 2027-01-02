@@ -126,13 +126,13 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
 
         // Since file-to-server matching requires a read action,
         // and Language Server startup may be expensive,
-        // schedule the connection asynchronously: at once for a Language Server which needs no index,
+        // schedule the connection asynchronously: at once for a Language Server which starts while indexing,
         // and after indexing is finished for the other ones.
         // Note: selectionChanged is always called on EDT, so we move getPsiFile()
         // and isFileSupported() calls off EDT to avoid slow operation violations.
         boolean indexing = ProjectIndexingManager.isWaitingForIndexing(project);
         if (indexing) {
-            // The language servers which need no index don't wait for it (#3071)
+            // The language servers which may start meanwhile don't wait for it (#3071)
             connectSelectedFile(file, project, Connection.WHILE_INDEXING);
         }
         ProjectIndexingManager

@@ -53,8 +53,9 @@ public class UserDefinedClientFeatures extends LSPClientFeatures {
 
     @Override
     public boolean canStartServerWhileIndexing() {
-        // A user-defined language server knows nothing of the IDE, so it needs none of its indexes
-        return true;
+        // It needs none of the indexes, but takes CPU time from the indexing, so the user decides
+        ClientConfigurationSettings clientConfiguration = getClientConfigurationSettings();
+        return clientConfiguration != null && clientConfiguration.startWhileIndexing;
     }
 
     public boolean isCaseSensitive(@NotNull PsiFile file) {

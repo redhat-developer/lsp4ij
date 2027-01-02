@@ -17,10 +17,12 @@ import com.intellij.codeInsight.codeVision.settings.CodeVisionSettings;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.IndexNotReadyException;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.util.ThrowableRunnable;
 import com.redhat.devtools.lsp4ij.DocumentMatcher;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
+import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
@@ -36,6 +38,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -202,9 +205,18 @@ public class ServerStartWhileIndexingTest extends LSPCodeInsightFixtureTestCase 
         assertFalse(manager().isWaitingServer(serverDefinition.getId()));
     }
 
-    public void testAUserDefinedServerNeedsNoIndex() {
-        assertTrue(new UserDefinedClientFeatures().canStartServerWhileIndexing());
-        assertFalse(new LSPClientFeatures().canStartServerWhileIndexing());
+    public void testAUserDefinedServerStartsWhileIndexingWithItsClientConfigurationOnly() {
+        var definition = new MockLanguageServerDefinition(true, true);
+        var wrapper = new LanguageServerWrapper(myFixture.getProject(), definition);
+        Disposer.register(getTestRootDisposable(), wrapper);
+        var clientFeatures = wrapper.getClientFeatures();
+        assertInstanceOf(clientFeatures, UserDefinedClientFeatures.class);
+        assertFalse("it waits by default", clientFeatures.canStartServerWhileIndexing());
+
+        Objects.requireNonNull(definition.getLanguageServerClientConfiguration()).startWhileIndexing = true;
+
+        assertTrue(clientFeatures.canStartServerWhileIndexing());
+        assertFalse("the one of a plugin waits", new LSPClientFeatures().canStartServerWhileIndexing());
     }
 
     private @NotNull ProjectIndexingManager manager() {
