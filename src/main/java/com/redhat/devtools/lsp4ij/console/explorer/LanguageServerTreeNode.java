@@ -19,6 +19,7 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.installation.updates.InstalledReleases;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -296,7 +297,8 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
         }
         int total = getChildCount();
         if (total == 0) {
-            return null;
+            return isWaitingForIndexing(project)
+                    ? "[" + LanguageServerBundle.message("lsp.console.waiting.for.indexing") + "]" : null;
         }
         int startedCount = 0;
         int crashedCount = 0;
@@ -337,6 +339,19 @@ public class LanguageServerTreeNode extends DefaultMutableTreeNode {
             return total > 1 ? "[" + crashedCount + "/" + total + " crashed]" : "[crashed]";
         }
         return "[stopped]";
+    }
+
+    /**
+     * Returns true if this language server has no process yet, and starts for a selected file once IntelliJ has
+     * indexed.
+     *
+     * @param project the project, or null for the one of this node.
+     * @return true if this language server waits for the indexing, and false otherwise.
+     */
+    boolean isWaitingForIndexing(@Nullable Project project) {
+        Project p = project != null ? project : getProject();
+        return getChildCount() == 0 && p != null && !p.isDisposed()
+                && ProjectIndexingManager.getInstance(p).isWaitingServer(serverDefinition.getId());
     }
 
     public @Nullable String getStatusBadge() {

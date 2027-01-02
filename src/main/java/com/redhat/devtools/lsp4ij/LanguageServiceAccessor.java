@@ -38,6 +38,7 @@ import com.intellij.psi.util.CachedValuesManager;
 import com.intellij.util.ExceptionUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures;
+import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EditServerAction;
 import com.redhat.devtools.lsp4ij.internal.PsiFileCancelChecker;
 import com.redhat.devtools.lsp4ij.internal.VirtualFileCancelChecker;
@@ -832,6 +833,40 @@ public class LanguageServiceAccessor implements Disposable {
             return CompletableFuture.completedFuture(Collections.emptyList());
         }
         return getLanguageServers(file, null, null, serverDefinition, scope);
+    }
+
+    /**
+     * Connects the given file to its language servers which start while the IDE indexes, as
+     * {@link LSPClientFeatures#canStartServerWhileIndexing()} tells, and starts them. Each on its own, without waiting
+     * for the others. The other language servers of the file, and those whose document matcher needs the indexes, get
+     * the file once the IDE has indexed.
+     *
+     * @param file         the file, which an editor shows.
+     * @param editorCloses how many times the last editor of the file had closed before that was checked.
+     */
+    void connectWhileIndexing(@NotNull PsiFile file, int editorCloses) {
+        if (project.isDisposed() || project.isDefault()) {
+            return;
+        }
+        Set<String> waiting = new HashSet<>();
+        // Ignores the document matchers, which can need the indexes: a language server which has one may wait for them
+        for (var serverDefinition : getMatchedLanguageServerDefinitions(file, true).getMatched()) {
+            waiting.add(serverDefinition.getId());
+        }
+        for (var serverDefinition : getMatchedLanguageServerDefinitions(file)) {
+            var connection = DocumentConnectionScope.forEditor(editorCloses);
+            try {
+                getLanguageServers(file, LSPClientFeatures::canStartServerWhileIndexing, null, serverDefinition,
+                        connection)
+                        .whenComplete((servers, error) -> connection.close());
+            } catch (RuntimeException e) {
+                connection.close();
+                throw e;
+            }
+        }
+        // One which starts, or which another file started before, has its language server now
+        getStartedServers().forEach(server -> waiting.remove(server.getServerDefinition().getId()));
+        ProjectIndexingManager.getInstance(project).addWaitingServers(waiting);
     }
 
     @NotNull

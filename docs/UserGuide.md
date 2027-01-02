@@ -140,6 +140,11 @@ A language server that is switched off, as by `Stop` or by too many failed start
 context menu of its node, and of each instance that is switched off, in place of `Restart`. It switches the language
 server, or that instance, on again, and starts it.
 
+While IntelliJ indexes, as when a project opens, a [user-defined language server](./UserDefinedLanguageServer.md) starts
+at once for the file which you select. The language server of a plugin can need the indexes, so it starts once IntelliJ
+has indexed, unless its plugin [says otherwise](./LSPApi.md#lsp-client-features): until then the LSP console shows
+`[Waiting for indexing…]` behind its name (since LSP4IJ 0.31.3).
+
 ### Disable a language server
 
 `Stop` switches a language server off until the IDE restarts. To keep it off, as for a language server that serves all

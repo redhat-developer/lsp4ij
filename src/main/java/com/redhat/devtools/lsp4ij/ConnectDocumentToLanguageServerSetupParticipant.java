@@ -129,38 +129,61 @@ public class ConnectDocumentToLanguageServerSetupParticipant implements FileEdit
         // schedule the connection asynchronously after indexing is finished.
         // Note: selectionChanged is always called on EDT, so we move getPsiFile()
         // and isFileSupported() calls off EDT to avoid slow operation violations.
+        boolean indexing = ProjectIndexingManager.isWaitingForIndexing(project);
+        if (indexing) {
+            // The language servers which need no index don't wait for it (#3071)
+            connectSelectedFile(file, project, Connection.WHILE_INDEXING);
+        }
         ProjectIndexingManager
                 .waitForIndexingAll()
-                .thenAccept(unused -> {
-                    // Double-check project is still valid after async operations
+                .thenAccept(unused ->
+                        connectSelectedFile(file, project, indexing ? Connection.ONCE_INDEXED : Connection.NOW));
+    }
+
+    private enum Connection {
+        /** To the language servers which start while the IDE indexes. */
+        WHILE_INDEXING,
+        /** To the other ones too, once the IDE has indexed: the file can be connected to the first ones already. */
+        ONCE_INDEXED,
+        /** To each language server of the file, unless it is connected. */
+        NOW
+    }
+
+    private static void connectSelectedFile(@NotNull VirtualFile file, @NotNull Project project,
+                                            @NotNull Connection when) {
+        // Double-check project is still valid after async operations
+        if (project.isDisposed()) {
+            return;
+        }
+        // Execute in non-blocking ReadAction since getPsiFile and connectToLanguageServer require it
+        ReadAction.nonBlocking(() -> {
                     if (project.isDisposed()) {
-                        return;
+                        return null;
                     }
-                    // Execute in non-blocking ReadAction since getPsiFile and connectToLanguageServer require it
-                    ReadAction.nonBlocking(() -> {
-                                if (project.isDisposed()) {
-                                    return null;
-                                }
-                                // Before the check of its editor: a close after it is counted, and the connection then
-                                // leaves the file disconnected, rather than connecting it after the close (#2717)
-                                int editorCloses = getEditorCloses(file, project);
-                                if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
-                                    // The tab was closed before this ran, and its file has no editor to connect for
-                                    return null;
-                                }
-                                PsiFile psiFile = LSPIJUtils.getPsiFile(file, project);
-                                if (psiFile == null || LanguageServiceAccessor.getInstance(project).isConnected(file)) {
-                                    // No PsiFile available, or the file is already connected to a Language Server. A
-                                    // file with an LSP support may not be: a request about a file that no editor
-                                    // showed connects it for its own time only, or not at all (#2341)
-                                    return null;
-                                }
-                                connectToLanguageServer(psiFile, project, editorCloses);
-                                return null;
-                            })
-                            .expireWhen(() -> project.isDisposed())
-                            .submit(AppExecutorUtil.getAppExecutorService());
-                });
+                    // Before the check of its editor: a close after it is counted, and the connection then
+                    // leaves the file disconnected, rather than connecting it after the close (#2717)
+                    int editorCloses = getEditorCloses(file, project);
+                    if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
+                        // The tab was closed before this ran, and its file has no editor to connect for
+                        return null;
+                    }
+                    PsiFile psiFile = LSPIJUtils.getPsiFile(file, project);
+                    if (psiFile == null) {
+                        return null;
+                    }
+                    if (when == Connection.WHILE_INDEXING) {
+                        LanguageServiceAccessor.getInstance(project).connectWhileIndexing(psiFile, editorCloses);
+                    } else if (when == Connection.ONCE_INDEXED
+                            || !LanguageServiceAccessor.getInstance(project).isConnected(file)) {
+                        // Unless the file is already connected to a Language Server. A file with an LSP support may
+                        // not be: a request about a file that no editor showed connects it for its own time only, or
+                        // not at all (#2341)
+                        connectToLanguageServer(psiFile, project, editorCloses);
+                    }
+                    return null;
+                })
+                .expireWhen(() -> project.isDisposed())
+                .submit(AppExecutorUtil.getAppExecutorService());
     }
 
     @Override
