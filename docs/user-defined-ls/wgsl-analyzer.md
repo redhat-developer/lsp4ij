@@ -37,7 +37,7 @@ executable, or keep the command of the template if `wgsl-analyzer` is on the `PA
 ### Troubleshooting Installation
 
 If the installation fails, you can customize the installation settings in the **Installer** tab of its settings page,
-click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
+click **Apply**, and then click **Reinstall** in the context menu of the server there.
 
 See [Installer descriptor](../Installer.md) for more information.
 

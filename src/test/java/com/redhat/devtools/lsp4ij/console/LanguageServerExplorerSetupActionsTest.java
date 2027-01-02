@@ -15,7 +15,6 @@ package com.redhat.devtools.lsp4ij.console;
 
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.actionSystem.Presentation;
 import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.ui.Messages;
@@ -25,10 +24,8 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestActionEvent;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
-import com.redhat.devtools.lsp4ij.LanguageServersRegistry;
 import com.redhat.devtools.lsp4ij.console.explorer.LanguageServerExplorer;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.DeleteServerAction;
-import com.redhat.devtools.lsp4ij.console.explorer.actions.ExportServerAction;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServers;
 import com.redhat.devtools.lsp4ij.project.ProjectLanguageServersTestCase;
 import com.redhat.devtools.lsp4ij.project.ProjectUserDefinedLanguageServerDefinition;
@@ -46,10 +43,9 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
- * The context menu of the LSP Consoles has the setup actions of the settings page of the language servers in its
- * order and groups (#2765): new, delete | export | install if needed, reinstall, Export All with nothing selected, and
- * Delete Servers with several selected. Delete Server removes a language server of the project with its folder, as the
- * settings page does, rather than only until the next load of {@code .lsp4ij}.
+ * The context menu of the LSP Consoles is for what runs: the setup actions are on the settings page of the language
+ * servers only (#3075). There, Delete Server removes a language server of the project with its folder, rather than only
+ * until the next load of {@code .lsp4ij}.
  */
 public class LanguageServerExplorerSetupActionsTest extends ProjectLanguageServersTestCase {
 
@@ -69,64 +65,26 @@ public class LanguageServerExplorerSetupActionsTest extends ProjectLanguageServe
         }
     }
 
-    public void testWithNothingSelectedTheMenuOffersNewLanguageServerAndExportAll() {
-        var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
-        var explorer = openExplorer();
-        awaitNode(explorer, ideServer);
-        explorer.getTree().clearSelection();
-
-        var actions = popupActions(explorer);
-
-        assertEquals(List.of(List.of(message("action.lsp.console.new.language.server.text")),
-                List.of(message("language.server.action.export.all"))), groups(actions));
-        var exportAll = actions.stream().filter(ExportServerAction.class::isInstance).findFirst().orElseThrow();
-        assertTrue("the IDE has a user-defined language server", update(exportAll).isEnabled());
-    }
-
-    public void testTheMenuOfAUserDefinedLanguageServerHasTheOrderOfTheSettingsPage() {
+    public void testTheMenuOfALanguageServerHasNoActionOfTheSettingsPage() {
         var ideServer = addIdeServer(UUID.randomUUID().toString(), "IDE server");
         var explorer = openExplorer();
         select(explorer, ideServer);
 
-        var groups = groups(popupActions(explorer));
-
-        int setup = groups.indexOf(List.of(message("action.lsp.console.new.language.server.text"),
-                message("action.lsp.console.explorer.delete.server.text"),
-                message("action.lsp.console.explorer.edit.server.text")));
-        assertTrue("new, delete and edit in one group: " + groups, setup >= 0);
-        assertEquals(List.of(message("action.lsp.console.explorer.export.server.text")), groups.get(setup + 1));
-        if (ideServer.hasInstaller()) {
-            assertEquals(List.of(message("action.lsp.console.explorer.install.server.text"),
-                    message("action.lsp.console.explorer.reinstall.server.text")), groups.get(setup + 2));
-        } else {
-            assertEquals(setup + 2, groups.size());
-        }
+        assertEquals(List.of(List.of(message("group.lsp.console.explorer.disable.text")),
+                List.of(message("action.lsp.console.explorer.edit.server.text"))), groups(popupActions(explorer)));
     }
 
-    public void testSeveralSelectedLanguageServersAreDeletedTogetherOnceTheUserConfirmedIt() {
+    public void testWithNoneOrSeveralLanguageServersSelectedThereIsNoMenu() {
         var first = addIdeServer(UUID.randomUUID().toString(), "First server");
         var second = addIdeServer(UUID.randomUUID().toString(), "Second server");
         var explorer = openExplorer();
         select(explorer, first, second);
 
-        var actions = popupActions(explorer);
+        assertEmpty(popupActions(explorer));
 
-        assertEquals(List.of(List.of(message("action.lsp.console.explorer.delete.server.text")),
-                List.of(message("action.lsp.console.explorer.export.servers.text"))), groups(actions));
-        var delete = actions.stream().filter(DeleteServerAction.class::isInstance).findFirst().orElseThrow();
-        assertEquals(message("action.lsp.console.explorer.delete.servers.text"), update(delete).getText());
-        List<String> asked = new ArrayList<>();
-        TestDialogManager.setTestDialog(message -> {
-            asked.add(message);
-            return Messages.OK;
-        });
+        explorer.getTree().clearSelection();
 
-        perform(delete);
-
-        assertEquals(1, asked.size());
-        assertTrue(asked.get(0), asked.get(0).contains("First server") && asked.get(0).contains("Second server"));
-        assertNull(LanguageServersRegistry.getInstance().getServerDefinition(first.getId()));
-        assertNull(LanguageServersRegistry.getInstance().getServerDefinition(second.getId()));
+        assertEmpty(popupActions(explorer));
     }
 
     public void testDeleteServerRemovesALanguageServerOfTheProjectWithItsFolder() {
@@ -217,12 +175,6 @@ public class LanguageServerExplorerSetupActionsTest extends ProjectLanguageServe
 
     private @NotNull AnActionEvent event(@NotNull AnAction action) {
         return TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(getProject()));
-    }
-
-    private @NotNull Presentation update(@NotNull AnAction action) {
-        var event = event(action);
-        action.update(event);
-        return event.getPresentation();
     }
 
     private void perform(@NotNull AnAction action) {

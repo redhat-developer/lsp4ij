@@ -122,8 +122,10 @@ the language server, as *The server was stopped unexpectedly. See Errors.*
 Each tab shows how many traces, log messages or errors it got, as `LSP Trace (12)`. Clearing a tab sets its number back
 to 0.
 
-When a language server is started, the context menu of its process has more actions, like copying the command which
-started it:
+The context menu of a process also has `Disable`, `Edit Settings...`, and `Copy Start Command`, which copies the command
+which started it. Since LSP4IJ 0.31.3, the actions which change the setup, as to delete, export or install a language
+server, are only on the [settings page](#language-servers-preferences). The `+` in the title bar of the LSP console
+still creates one:
 
 ![LSP console actions](./images/LSPConsoleActions.png)
 
@@ -186,7 +188,7 @@ projects and in this one, and starts it. `Enabled in all projects` and `Enabled 
 ### Language Server Installation
 
 If the language server defines an [installation procedure](./DeveloperGuide.md#install-language-server), you can use the following actions
-from the language server context menu in the LSP console or from the toolbar and context menu in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
+from the toolbar and from the context menu in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -217,7 +219,8 @@ isn't synced to your other IDEs, and `Enabled in this project` in the workspace 
 `.idea/workspace.xml`, which IntelliJ keeps out of version control: disabling a language server in a project you share
 doesn't disable it for the others.
 
-The toolbar and context menu provide setup actions alongside the existing LSP console actions:
+The toolbar and the context menu have the actions for the setup, most of which the LSP console had too before
+LSP4IJ 0.31.3:
 
 * `New Language Server...` / `Delete Server` (`Delete Servers` when several are selected): Create or delete user-defined
   language servers. Delete asks first, naming the language servers; a language server of the project asks whether its
@@ -226,10 +229,6 @@ The toolbar and context menu provide setup actions alongside the existing LSP co
 * `Export Server` / `Export Servers` and `Export All`: Export selected or all user-defined language servers to a `.zip` archive.
 * `Install if Needed` and `Reinstall`: Run or force the server's installer (enabled once pending edits are applied).
 * `Copy Configured Start Command`: Copy the configured start command with configured inputs and path macros resolved, while runtime placeholders (such as `${port}`) remain unresolved until the server starts (while `Copy Start Command` in the LSP console copies the resolved command of an already-running process).
-
-The context menu of a user-defined language server in the LSP console has `New Language Server...`, `Delete Server`,
-`Edit Settings...`, which opens its page here, `Export Server`, `Install if Needed` and `Reinstall` with the same texts, icons and order, `Delete Servers` and
-`Export Servers` when several are selected, and `Export All` when none is.
 
 The `Mappings` tab shows the file associations with the language server:
 

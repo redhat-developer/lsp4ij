@@ -92,7 +92,7 @@ public class ServerInstallationContext {
      * Returns whether an installer which installs its server into the user's environment outside LSP4IJ, one with
      * {@code "scope": "global"}, asks the user before it installs the server, once its check found the server not
      * installed (#1958): as when the start of the server checks the installation, which the user didn't ask for. An
-     * installation which the user asked for, as with the Install and Reinstall actions of the LSP console, doesn't ask.
+     * installation which the user asked for, as with the Install and Reinstall actions of the settings page, doesn't ask.
      *
      * @return {@code true} if an installer with {@code "scope": "global"} asks before it installs the server,
      * {@code false} otherwise.

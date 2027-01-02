@@ -8,8 +8,8 @@
    This will populate the command field with a default command, `ruby-lsp`. When a Ruby file
    is opened the first time, and `ruby-lsp` isn't installed, LSP4IJ asks whether to install the server, as
    `gem install ruby-lsp` installs it into your Ruby: with **Install**, the installer runs `gem install ruby-lsp`, and
-   Ruby support should be available. **Not now** leaves it for later, with **Install if Needed** in the menu of the
-   server in the LSP console (see
+   Ruby support should be available. **Not now** leaves it for later, with **Install if Needed** in the context
+   menu of the server on the settings page (see
    [Installers which install outside LSP4IJ](../Installer.md#installers-which-install-outside-lsp4ij)).
    You need [Ruby](https://www.ruby-lang.org/en/documentation/installation/), with `gem`, on your PATH. `gem install`
    puts `ruby-lsp` in the executable folder of your gems (see `gem environment`), which must be on the PATH of your

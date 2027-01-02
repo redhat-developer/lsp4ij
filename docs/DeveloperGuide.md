@@ -1050,10 +1050,10 @@ A definition with [several instances](#several-language-server-instances) runs t
 
 The `ServerInstallationContext` says how:
 
-- `setForceInstall(true)` skips the check of the installation and installs, as the `Reinstall` action of the LSP
-  console does. By default (`false`), the server is installed only if the check fails, as `Install if Needed` does.
+- `setForceInstall(true)` skips the check of the installation and installs, as the `Reinstall` action of the
+  settings page does. By default (`false`), the server is installed only if the check fails, as `Install if Needed` does.
 - `setStartServerAfterInstallation(false)` keeps the installer from starting the language server once it is installed,
-  as the actions of the LSP console do; a language server which ran before the installation still starts again. By
+  as the actions of the settings page do; a language server which ran before the installation still starts again. By
   default (`true`), the installer starts it.
 
 #### Example

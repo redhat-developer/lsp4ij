@@ -35,7 +35,7 @@ tab before you click **OK**, so that LSP4IJ doesn't install the server.
 ### Troubleshooting Installation
 
 If the installation fails or if you need to download other version of the language server, you can customize the installation settings in the **Installer** tab of its settings page,
-click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
+click **Apply**, and then click **Reinstall** in the context menu of the server there.
 
 See [Installer descriptor](../Installer.md) for more information.
 

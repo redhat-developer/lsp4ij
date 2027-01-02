@@ -15,6 +15,7 @@ import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.redhat.devtools.lsp4ij.LanguageServerBundle;
 import com.redhat.devtools.lsp4ij.server.definition.LanguageServerDefinition;
@@ -22,9 +23,10 @@ import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * Edit user defined language server action.
+ * Opens the settings page of a language server, also while the project indexes: it is the way from the LSP Consoles to
+ * the setup (#3075).
  */
-public class EditServerAction extends AnAction {
+public class EditServerAction extends AnAction implements DumbAware {
     private final LanguageServerDefinition languageServerDefinition;
 
     public EditServerAction(LanguageServerDefinition languageServerDefinition) {

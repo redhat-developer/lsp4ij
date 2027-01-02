@@ -40,8 +40,8 @@ java --enable-native-access=ALL-UNNAMED -Djava.awt.headless=true -jar "$USER_HOM
 ```
 
 The download comes from <https://github.com/xtclang/xvm/releases/latest/download/lsp-server-all.jar>, which is always
-the jar of the latest release. To get a newer release later, use `Reinstall` in the menu of the language server in the
-LSP console (see [Installer](../Installer.md)).
+the jar of the latest release. To get a newer release later, use `Reinstall` in the context menu of the language server on
+the settings page (see [Installer](../Installer.md)).
 
 Before each start, the installer checks that `java` runs where the server starts. A Java older than 25 runs, but can't
 run the server, which then stops: the [LSP console](../UserGuide.md#lsp-console) shows its error.

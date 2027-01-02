@@ -199,9 +199,9 @@ installation is checked at the first start of the language server in each IDE se
 
 The installer also runs on request:
 
-* `Install if Needed`, in the context menu of the language server in the Language Servers view of the LSP console, or in the toolbar and context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`,
+* `Install if Needed`, in the toolbar and in the context menu of `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`,
   runs the `check`, and the `run` if the check fails.
-* `Reinstall`, in the same menus, runs the `run` without the `check`, as to get the latest version. On the settings page, both actions are available once pending edits to the selected server are applied.
+* `Reinstall`, in the same places, runs the `run` without the `check`, as to get the latest version. Both actions are available once pending edits to the selected server are applied.
 * The links of the `Installer` tab of a debug session, or of a debug adapter in the settings, run the JSON of the tab: `Check Installation` the `check`,
   `Run Installation` the `run`, and `Check / Run Installation` the `check` and then the `run`, also when the check
   passes. A notification says how it ended: `Check Installation` installs nothing, and says that the server is installed
@@ -223,7 +223,7 @@ a newer one is available: at most once a day, when the language server or a debu
 release again in the background, without downloading it. A newer release shows as `Update available: 0.17.1` on the
 language server in the Language Servers view of the LSP console, with the installed release in its tooltip, and as
 `Update available: 0.17.1 (installed: 0.17.0)` in the `Installer` tab of a debug session, with a
-`Reinstall` link, which runs the `run` of the tab, as `Run Installation` does; `Reinstall` in the menus installs it too.
+`Reinstall` link, which runs the `run` of the tab, as `Run Installation` does; `Reinstall` on the settings page installs it too.
 A download of a fixed `url`, as a version or a snapshot, and one which fell back to its `url` keep no release, and show
 no update. The check uses the GitHub API as the installation does, with the [token](#github-token) when one is set, one
 request a day for each download, and says nothing when the API gives no release, as when its [rate
@@ -334,7 +334,7 @@ your own environment.*:
 * *Install* runs the `run`, as without the question.
 * *Not now*, or closing the notification, doesn't install the server:
   * a language server doesn't start. The *Cannot start server* notification and the LSP console say that it isn't
-    installed, and how to install it: *Install if Needed*, in its menu in the LSP console, installs it without asking,
+    installed, and how to install it: *Install if Needed*, on its settings page, installs it without asking,
     and starts it, and a restart of the language server asks again, as its first start in the next IDE session does.
     Until then, the files that it serves don't ask again;
   * a debug session doesn't start. The next debug run asks again.
@@ -378,7 +378,7 @@ again, which asks again (since LSP4IJ 0.31.2).
 LSP4IJ asks once per server: the files which open while the question waits don't ask again, and a restart of the
 language server meanwhile asks it again, as when its notification went to the *Notifications* tool window without a
 balloon. It doesn't ask for the
-`check`, nor for the installations that you ask for: *Install if Needed* and *Reinstall* in the LSP console, and the
+`check`, nor for the installations that you ask for: *Install if Needed* and *Reinstall* on the settings page, and the
 links of the `Installer` tab of a debug session. Without `scope`, or with `"scope": "lsp4ij"`, the installer installs without asking, as
 before; LSP4IJ treats a `scope` which it doesn't know, or which isn't a string, as `"global"`.
 

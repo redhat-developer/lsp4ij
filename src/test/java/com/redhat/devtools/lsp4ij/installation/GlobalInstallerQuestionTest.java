@@ -334,32 +334,32 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertEmpty(questions);
     }
 
-    public void testTheInstallAndReinstallActionsOfTheLspConsoleDoNotAsk() {
+    public void testTheInstallAndReinstallActionsOfTheSettingsPageDoNotAsk() {
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
 
         // As Install if Needed does
-        installFromTheConsole(false);
+        installFromTheSettings(false);
         PlatformTestUtil.waitWithEventsDispatching("The installation must end",
                 () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
         assertEquals(List.of("check", "run"), runs);
 
         // As Reinstall does
-        installFromTheConsole(true);
+        installFromTheSettings(true);
         PlatformTestUtil.waitWithEventsDispatching("The reinstallation must end",
                 () -> runs.size() == 3 && installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
         assertEquals(List.of("check", "run", "run"), runs);
         assertEmpty(questions);
     }
 
-    public void testTheInstallActionOfTheLspConsoleInstallsWithoutAskingAfterNotNow() {
+    public void testTheInstallActionOfTheSettingsPageInstallsWithoutAskingAfterNotNow() {
         givenAnswers.add(false);
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
         end(installer.checkInstallation());
         assertTrue(installer.isInstallationDeclined());
 
-        installFromTheConsole(false);
+        installFromTheSettings(false);
         PlatformTestUtil.waitWithEventsDispatching("The installation must end",
                 () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
 
@@ -368,13 +368,13 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         assertFalse(installer.isInstallationDeclined());
     }
 
-    public void testTheInstallActionOfTheLspConsoleWithdrawsAQuestionWhichWaits() {
+    public void testTheInstallActionOfTheSettingsPageWithdrawsAQuestionWhichWaits() {
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
         var installation = installer.checkInstallation();
         PlatformTestUtil.waitWithEventsDispatching("The installer must ask", () -> !questions.isEmpty(), TIMEOUT);
 
-        installFromTheConsole(false);
+        installFromTheSettings(false);
         PlatformTestUtil.waitWithEventsDispatching("The installation must end",
                 () -> installer.getStatus() == ServerInstallationStatus.INSTALLED, TIMEOUT);
 
@@ -1134,7 +1134,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         }
     }
 
-    public void testTheInstallActionOfTheLspConsoleStartsTheLanguageServerAfterNotNow() {
+    public void testTheInstallActionOfTheSettingsPageStartsTheLanguageServerAfterNotNow() {
         var languageServer = LanguageServiceAccessor.getInstance(getProject()).forceCreateServer(definition);
         var installer = (ServerInstallerBase) definition.getServerInstaller();
         assertNotNull(installer);
@@ -1167,7 +1167,7 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
         lifecycleManager.addLanguageServerLifecycleListener(listener);
         try {
             // As the "isn't installed" error says
-            installFromTheConsole(false);
+            installFromTheSettings(false);
 
             PlatformTestUtil.waitWithEventsDispatching("The language server must start once installed",
                     () -> statuses.contains(ServerStatus.starting), TIMEOUT);
@@ -1267,10 +1267,10 @@ public class GlobalInstallerQuestionTest extends BasePlatformTestCase {
     }
 
     /**
-     * Installs the language server as the Install if Needed action of the LSP console does, or as its Reinstall action
-     * does, with the given flag.
+     * Installs the language server as the Install if Needed action of the settings page does, or as its Reinstall
+     * action does, with the given flag.
      */
-    private void installFromTheConsole(boolean reinstall) {
+    private void installFromTheSettings(boolean reinstall) {
         LanguageServerManager.getInstance(getProject()).install(definition, new ServerInstallationContext()
                 .setForceInstall(reinstall)
                 .setStartServerAfterInstallation(false));

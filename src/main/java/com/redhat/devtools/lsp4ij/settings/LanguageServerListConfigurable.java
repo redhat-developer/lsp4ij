@@ -265,7 +265,7 @@ public class LanguageServerListConfigurable extends MasterDetailsComponent imple
 
     @Override
     protected @Nullable List<AnAction> createActions(boolean fromPopup) {
-        // The actions of the LSP Consoles, with their texts and icons, so that both places match (#2765)
+        // New Language Server... is in the title bar of the LSP Consoles too (#2765), and the others only here (#3075)
         var addAction = new OpenLanguageServerDialogAction(project, this::takenServerNames);
         var removeAction = new DeleteServerAction(this::getSelectedUserDefinedDefinitions, ActionUpdateThread.EDT,
                 project,

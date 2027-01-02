@@ -16,7 +16,7 @@ execute a language server written in JavaScript/TypeScript),
 
 In order to create a new `User-defined language server`, you need to open the `New Language Server` dialog, either:
 
- * with the `+` (`New Language Server...`) in the title bar of the LSP console, or in its context menu,
+ * with the `+` (`New Language Server...`) in the title bar of the LSP console,
  * or with the `+` on the top of the language server settings:
 
 ![New Language Server From Settings](./images/user-defined-ls/NewLanguageServerFromSettings.png)
@@ -39,8 +39,8 @@ installation, installs the language server if the check fails, and then starts i
 [When the installer runs](./Installer.md#when-the-installer-runs).
 
 You can check the installation again with the `Install if Needed` action, or reinstall the server at any time (e.g. to
-fetch the latest version) using the `Reinstall` action, in the context menu of the language server in the LSP console
-or in `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
+fetch the latest version) using the `Reinstall` action, in the toolbar and in the context menu of
+`Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers`:
 
 ![Install actions](./images/InstallActions.png)
 
@@ -290,7 +290,7 @@ with task to execute like:
 
 A language server created with this JSON runs it at its first start, see
 [When the installer runs](./Installer.md#when-the-installer-runs). `Install if Needed` and `Reinstall`, in the context
-menu of the language server on the settings page and in the LSP console, run it once it is applied, and its output shows
+menu of the language server on the settings page, run it once it is applied, and its output shows
 in the `LSP Trace` tab of the LSP console. See [here](./Installer.md)
 to understand how to write this JSON installer descriptor.
 
@@ -516,8 +516,8 @@ The environment variables and the values of the inputs go along on this machine,
 A command which starts with a path of this machine may not work for the others: see [The path of the
 program](#the-path-of-the-program).
 
-`Delete Server` of a language server of the project, in the settings or in the LSP console, deletes its folder, which
-the local history keeps, for everybody who uses the project once the change is committed.
+`Delete Server` of a language server of the project deletes its folder, which the local history keeps, for everybody who
+uses the project once the change is committed.
 
 When the project isn't trusted, the list says how many language servers of the project wait for its trust, with a link
 which trusts it. They load as soon as you trust the project there, or in the banner of the IDE. Once
@@ -691,8 +691,7 @@ Custom templates can be created by [exporting templates](#exporting-templates).
 
 Users can export their own language servers to a zip file, where each language server is a separate directory. 
 This can be done from `Settings | Languages & Frameworks | Language Servers (LSP4IJ) | Servers` (`Export Server` / `Export Servers` or `Export All`,
-once pending edits are applied) or from the LSP console by selecting one or more language servers and selecting the export option from the context menu,
-or `Export All` in its context menu with no language server selected.
+once pending edits are applied).
 The save dialog starts in the folder of the project, and suggests a name with the date of the export, as
 `lsp4ij-export-2026-12-17.zip`. It is IntelliJ's save dialog, the same on every operating system, rather than the
 native dialog of macOS and Windows.
@@ -715,8 +714,6 @@ exports no `transports`. A language server which talks over a socket, from a tem
 `stdio`, exports both, so an import of it also warns that the socket mode of the template isn't one of its transports.
 The New Language Server dialog gives the language server that it creates from an import the `workingDir` of the
 template.
-
-![Export Language Servers to a Zip](./images/user-defined-ls/ExportUserDefinedLanguageServer.png)
 
 #### Custom template structure
 An exported directory contains the following files, but only `template.json` is required.

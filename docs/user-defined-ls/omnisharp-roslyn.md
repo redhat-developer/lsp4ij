@@ -39,7 +39,7 @@ The first time the server starts, the installer of the template:
    `(?m)^[1-9]\d+\.\d+\.\d+\s`, says. An SDK has the .NET runtime of its version, so this also checks the runtime
    that OmniSharp runs on. Without it, a notification, ".NET SDK 10 or later not found", says that OmniSharp needs it,
    and the installer downloads nothing; once you installed it, restart your IDE, or click **Install if Needed** in the
-   context menu of the language server in the LSP console;
+   context menu of the language server on the settings page;
 2. downloads the `omnisharp-<os>-<arch>.zip` asset of the latest
    [OmniSharp release](https://github.com/OmniSharp/omnisharp-roslyn/releases) for your OS and architecture, and
    extracts it into `$USER_HOME$/.lsp4ij/lsp/omnisharp-roslyn`, where the command finds `OmniSharp.dll`. If GitHub

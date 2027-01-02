@@ -22,8 +22,8 @@ To enable [JQ](https://github.com/jqlang/jq) language support in your IDE, you c
 
    ![The notification which asks whether to install the JQ Language Server](../images/user-defined-ls/jq-lsp/install_question.png)
 
-   Click **Install** to start the installation (**Not now** leaves it for later, with **Install if Needed** in the menu
-   of the server in the LSP console, see
+   Click **Install** to start the installation (**Not now** leaves it for later, with **Install if Needed** in the
+   context menu of the server on the settings page, see
    [Installers which install outside LSP4IJ](../Installer.md#installers-which-install-outside-lsp4ij)):
 
    ![Installing Language Server](../images/user-defined-ls/jq-lsp/language_server_installing.png)
@@ -41,7 +41,7 @@ To install the server yourself, run the same `go install` command in a terminal.
 ### Troubleshooting Installation
 
 If the installation fails, you can customize the installation settings in the **Installer** tab of its settings page,
-click **Apply**, and then click **Reinstall** in the context menu of the server, there or in the LSP console.
+click **Apply**, and then click **Reinstall** in the context menu of the server there.
 
 See [Installer descriptor](../Installer.md) for more information.
 

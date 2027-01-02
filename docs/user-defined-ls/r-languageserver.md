@@ -36,7 +36,7 @@ This takes a few minutes on Linux. The installer installs nothing when R already
 libraries. Install `lintr` and `styler` there too then.
 
 After an upgrade of R to another minor version, such as from 4.5 to 4.6, or for a project which uses another one, click
-`Reinstall` in the `Installer` tab of the language server: a package works with the version of R which installed it.
+`Reinstall` in the context menu of the language server on the settings page: a package works with the version of R which installed it.
 
 ## Configure the language server
 

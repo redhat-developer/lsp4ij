@@ -39,8 +39,8 @@ The first time the server starts, the installer of the template:
    [`outputMatches`](../Installer.md#output-of-the-command), `(?m)^[1-9]\d+\.\d+\.\d+\s`, says. An SDK has the .NET
    runtime of its version, so this also checks the runtime that the server runs on. Without it, a notification,
    ".NET SDK 10 or later not found", says that the server needs it, and the installer installs nothing; once you
-   installed it, restart your IDE, or click **Install if Needed** in the context menu of the language server in the LSP
-   console;
+   installed it, restart your IDE, or click **Install if Needed** in the context menu of the language server on the
+   settings page;
 2. installs the [roslyn-language-server](https://www.nuget.org/packages/roslyn-language-server) .NET tool, which
    Microsoft publishes on NuGet, and whose versions are all prereleases:
 
@@ -64,7 +64,7 @@ the command of that launcher.
 A language server created from the template by LSP4IJ 0.31.0 on Windows doesn't start: its installer expects
 `roslyn-language-server.exe`, which the install doesn't create, and gives it that command. LSP4IJ tells you of the
 update of the template (see [Template updates](../UserGuide.md#template-updates)): click **Apply**, then
-**Install if Needed** in the context menu of the language server in the LSP console, whose check gives the language
+**Install if Needed** in the context menu of the language server on the settings page, whose check gives the language
 server the command of `roslyn-language-server.cmd`.
 
 To update the server, run:
