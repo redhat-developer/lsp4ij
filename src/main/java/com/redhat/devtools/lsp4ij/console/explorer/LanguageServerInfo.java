@@ -128,6 +128,7 @@ public record LanguageServerInfo(@NotNull String name,
         boolean started = node.getServerStatus() == ServerStatus.started;
         List<Row> rows = new ArrayList<>(setup(definition,
                 started ? languageServer.getConnectionDescription() : null));
+        addRow(rows, "language.server.debug.port", getDebugPort(node));
         addRow(rows, "lsp.console.info.server",
                 started ? LanguageServerTreeRenderer.formatServerInfo(languageServer.getServerInfo()) : null);
         var startedAt = languageServer.getStartedAt();
@@ -188,6 +189,20 @@ public record LanguageServerInfo(@NotNull String name,
         }
         var level = node.getLanguageServer().getServerTrace();
         return new TraceLevel(level, level != node.getLanguageServer().getSavedServerTrace());
+    }
+
+    /**
+     * Returns the debug port which the given process has for this run only, or null.
+     */
+    private static @Nullable String getDebugPort(@NotNull LanguageServerProcessTreeNode node) {
+        var status = node.getServerStatus();
+        var options = node.getLanguageServer().getDebugOptionsOfThisRun();
+        if (options == null || (status != ServerStatus.starting && status != ServerStatus.started)) {
+            return null;
+        }
+        return LanguageServerBundle.message(node.getLanguageServer().isWaitingForDebugger()
+                ? "lsp.console.info.debug.waits"
+                : "lsp.console.info.debug.only.this.run", String.valueOf(options.port()));
     }
 
     private static @NotNull ProcessRow processRow(@NotNull LanguageServerProcessTreeNode node) {

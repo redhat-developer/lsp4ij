@@ -18,6 +18,7 @@ import com.redhat.devtools.lsp4ij.LanguageServerWrapper;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.MessageIssue;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -125,6 +126,21 @@ public class LanguageServerLifecycleManager {
                 listener.handlePendingStopChanged(languageServer);
             } catch (Exception e) {
                 LOGGER.error("Error while handling pending stop change of the language server '{}'", languageServer.getServerDefinition().getId(), e);
+            }
+        }
+    }
+
+    @ApiStatus.Internal
+    public void onWaitingForDebugger(@NotNull LanguageServerWrapper languageServer) {
+        if (isDisposed()) {
+            return;
+        }
+        for (LanguageServerLifecycleListener listener : this.listeners) {
+            try {
+                listener.handleWaitingForDebugger(languageServer);
+            } catch (Exception e) {
+                LOGGER.error("Error while handling the wait of the language server '{}' for a debugger",
+                        languageServer.getServerDefinition().getId(), e);
             }
         }
     }

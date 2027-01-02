@@ -42,6 +42,12 @@ public class JavaProcessCommandBuilder {
             setDebugPort(settings.getDebugPort());
             setDebugSuspend(settings.isDebugSuspend());
         }
+        // Restart with Debug... chooses them for one start, over the ones of the settings (#3077)
+        var debugOptions = JavaDebugRun.use(languageId);
+        if (debugOptions != null) {
+            setDebugPort(String.valueOf(debugOptions.port()));
+            setDebugSuspend(debugOptions.suspend());
+        }
     }
 
     public JavaProcessCommandBuilder setJavaPath(String javaPath) {

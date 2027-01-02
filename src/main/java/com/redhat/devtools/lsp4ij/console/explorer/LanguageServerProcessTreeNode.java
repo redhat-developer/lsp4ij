@@ -22,6 +22,7 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartWithDebugServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.internal.IntelliJPlatformUtils;
 import org.eclipse.lsp4j.WorkspaceFolder;
@@ -37,6 +38,7 @@ import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 
 /**
  * Language server process node. It shows the language server of its definition and root: a language server that
@@ -193,16 +195,26 @@ public class LanguageServerProcessTreeNode extends DefaultMutableTreeNode {
                     yield List.of();
                 }
                 // Pause is for testing LSP4IJ: the next request for an open file starts the language server again
-                yield devMode
+                yield withDebug(devMode
                         ? List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID,
                                 PauseServerAction.ACTION_ID)
-                        : List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID);
+                        : List.of(RestartServerAction.ACTION_ID, StopServerAction.ACTION_ID));
             }
             // Not installed, as when the user answered Not now to the question of its installer, which a restart asks
             // again (#1958)
-            case stopping, stopped, installed, not_installed -> List.of(RestartServerAction.ACTION_ID);
+            case not_installed -> List.of(RestartServerAction.ACTION_ID);
+            case stopping, stopped, installed -> withDebug(List.of(RestartServerAction.ACTION_ID));
             case none, checking_installed, installing -> List.of();
         };
+    }
+
+    /**
+     * Adds Restart with Debug... to the given actions, if the command of the language server takes a debug port.
+     */
+    private @NotNull List<String> withDebug(@NotNull List<String> actionIds) {
+        return languageServer.canRestartWithDebug()
+                ? Stream.concat(actionIds.stream(), Stream.of(RestartWithDebugServerAction.ACTION_ID)).toList()
+                : actionIds;
     }
 
     private String getStatusName(@NotNull ServerStatus serverStatus) {

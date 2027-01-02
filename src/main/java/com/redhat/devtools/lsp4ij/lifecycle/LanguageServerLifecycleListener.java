@@ -71,4 +71,13 @@ public interface LanguageServerLifecycleListener extends Disposable {
     default void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
     }
 
+    /**
+     * Callback called when the process of the given language server, which stays starting, waits for a debugger.
+     *
+     * @param languageServer the language server.
+     */
+    @ApiStatus.Internal
+    default void handleWaitingForDebugger(@NotNull LanguageServerWrapper languageServer) {
+    }
+
 }

@@ -64,6 +64,15 @@ public class LanguageServerExplorerLifecycleListener implements LanguageServerLi
 
     @Override
     public void handlePendingStopChanged(@NotNull LanguageServerWrapper languageServer) {
+        refreshProcessNode(languageServer);
+    }
+
+    @Override
+    public void handleWaitingForDebugger(@NotNull LanguageServerWrapper languageServer) {
+        refreshProcessNode(languageServer);
+    }
+
+    private void refreshProcessNode(@NotNull LanguageServerWrapper languageServer) {
         if (explorer.isDisposed()) {
             return;
         }

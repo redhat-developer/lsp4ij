@@ -61,6 +61,8 @@ Its buttons, which the context menu of the process has too, depend on the state:
 * `Restart`: stops the process if it runs, and starts it again.
 * `Stop`: stops the process and disables the language server until you enable it again, or until the IDE restarts.
 * `Enable and Start`: for a language server which is disabled.
+* `Restart with Debug...`: restarts the process once with a debug port, see
+  [Debug the language server of a plugin](#debug-the-language-server-of-a-plugin).
 
 The `Info` tab of a language server lists its processes, whose names lead to them, and has the same setup:
 
@@ -70,6 +72,24 @@ The `Trace` list of a process sets its trace level for this run only, and the ta
 another one. The level ends when the language server is stopped or restarted, also when it stops because no open file
 needs it, and with the IDE. It stays when LSP4IJ starts a crashed language server again. A change of the level in the
 settings replaces it.
+
+### Debug the language server of a plugin
+
+`Restart with Debug...` (since LSP4IJ 0.31.3) asks for a debug port, and whether the language server should wait for a
+debugger before it runs, and restarts the language server with them:
+
+![The dialog of Restart with Debug](./images/LSPConsole_RestartWithDebug.png)
+
+The dialog starts with the values of the `Debug` tab of the [settings page](#language-servers-preferences), or with the
+port 5005. They are for this one start: nothing is saved, and no later start has them, not even the one after a crash.
+The `Info` tab shows the port while the process runs with it, so that you can attach a debugger, as with a
+`Remote JVM Debug` run configuration of IntelliJ IDEA.
+
+It is there once the language server has started, and only for one which its plugin starts with
+[JavaProcessCommandBuilder](./DeveloperGuide.md#processstreamconnectionprovider), as no other one uses the port. Add the
+debug options to the command of a [user-defined language server](./UserDefinedLanguageServer.md#debug-tab) instead.
+
+### Tabs of the LSP console
 
 The LSP console shows the settings, and doesn't change them: `Edit Settings...` opens the language server on the
 [settings page](#language-servers-preferences), as to set the trace level which lasts, in the `Debug` tab. The context menus of the
