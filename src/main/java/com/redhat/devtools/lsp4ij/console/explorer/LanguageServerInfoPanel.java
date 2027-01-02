@@ -32,6 +32,7 @@ import com.redhat.devtools.lsp4ij.ServerStatus;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.EnableAndStartServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.PauseServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartServerAction;
+import com.redhat.devtools.lsp4ij.console.explorer.actions.RestartWithDebugServerAction;
 import com.redhat.devtools.lsp4ij.console.explorer.actions.StopServerAction;
 import com.redhat.devtools.lsp4ij.settings.LanguageServerListConfigurable;
 import com.redhat.devtools.lsp4ij.settings.ServerTrace;
@@ -337,6 +338,8 @@ public class LanguageServerInfoPanel extends JPanel implements Scrollable {
             // The language server which the node shows now, as another one can have taken it over
             var languageServer = process.getLanguageServer();
             switch (actionId) {
+                case RestartWithDebugServerAction.ACTION_ID ->
+                        RestartWithDebugServerAction.askAndRestart(process::getLanguageServer);
                 case RestartServerAction.ACTION_ID -> RestartServerAction.restart(languageServer);
                 case StopServerAction.ACTION_ID -> languageServer.stopAndDisable();
                 case PauseServerAction.ACTION_ID -> languageServer.stop();
