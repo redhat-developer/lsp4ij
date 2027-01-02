@@ -858,7 +858,8 @@ public class LanguageServerWrapper implements Disposable {
             // See: https://github.com/redhat-developer/lsp4ij/issues/1442
             CompletableFuture<InitializingContext> startFuture = new CompletableFuture<>();
             Runnable startTask = () -> {
-                try (var debugRun = JavaDebugRun.begin(serverDefinition.getId(), context.debugOptions)) {
+                try (var debugRun = JavaDebugRun.begin(serverDefinition.getId(), context.debugOptions,
+                        () -> waitForDebugger(context))) {
                         var initializingContext = context;
                         // Starting process, unless a stop replaced this start before a pooled thread ran its task: the
                         // status then stays as the stop left it, since no later step of this start would set it back,
@@ -935,15 +936,24 @@ public class LanguageServerWrapper implements Disposable {
 
                         this.currentProcessId = null;
                         this.currentProcessCommandLines = null;
-                        if (debug != null && debugRun.isUsed()) {
+                        synchronized (this) {
+                            if (isDisposed() || currentInitializingContext != initializingContext) {
+                                // A stop while the plugin created the connection couldn't stop it: a process which
+                                // started now would run, or wait for a debugger, with nobody to end it
+                                provider.stop();
+                                startFuture.cancel(false);
+                                return;
+                            }
+                        }
+                        if (debugRun.isUsed()) {
                             // Before the start, which returns only once the language server connects to a socket
-                            waitForDebugger(initializingContext, debug.options());
+                            waitForDebugger(initializingContext);
                         }
                         provider.start();
                         // Only now, as a plugin can also build the command as the process starts
                         usesJavaDebugOptions = debugRun.isUsed();
-                        if (debug != null) {
-                            startedWithDebug(initializingContext, debug.options(), debugRun.isUsed());
+                        if (debug != null && !debugRun.isUsed()) {
+                            startedWithoutDebug(initializingContext, debug.options());
                         }
                         if (getClientFeatures().getServerInstaller()
                                 instanceof DeclarativeLanguageServerInstaller installer) {
@@ -4476,28 +4486,25 @@ public class LanguageServerWrapper implements Disposable {
     }
 
     /**
-     * Says that the process of a start with debug runs: whether it waits for a debugger, or that it has no debug port,
-     * as when its plugin keeps the command of the first start.
+     * Says that the process of a start with debug has no debug port, as when its plugin keeps the command of the first
+     * start.
      */
-    private void startedWithDebug(@NotNull InitializingContext context, @NotNull JavaDebugRun.Options options,
-                                  boolean used) {
-        if (!used) {
-            context.debugOptions = null;
-            LOGGER.warn("The language server '{}' started without the debug port {}, as its plugin didn't create its "
-                    + "command with JavaProcessCommandBuilder", serverDefinition.getId(), options.port());
-            ServerMessageHandler.logMessage(this, new MessageParams(MessageType.Warning, LanguageServerBundle.message(
-                    "lsp.console.debug.not.used", String.valueOf(options.port()))));
-        } else if (!context.waitsForDebugger) {
-            waitForDebugger(context, options);
-        }
+    private void startedWithoutDebug(@NotNull InitializingContext context, @NotNull JavaDebugRun.Options options) {
+        context.debugOptions = null;
+        LOGGER.warn("The language server '{}' started without the debug port {}, as its plugin didn't create its "
+                + "command with JavaProcessCommandBuilder", serverDefinition.getId(), options.port());
+        ServerMessageHandler.logMessage(this, new MessageParams(MessageType.Warning, LanguageServerBundle.message(
+                "lsp.console.debug.not.used", String.valueOf(options.port()))));
     }
 
     /**
      * Says that the process of a start with debug waits for a debugger, if it has Suspend, and gives a language server
-     * which connects to a socket, or which LSP4IJ connects to, the time which that takes.
+     * which connects to a socket, or which LSP4IJ connects to, the time which that takes. It does nothing before the
+     * plugin has created the connection, and for a start with the debug options of the settings.
      */
-    private void waitForDebugger(@NotNull InitializingContext context, @NotNull JavaDebugRun.Options options) {
-        if (!options.suspend()) {
+    private void waitForDebugger(@NotNull InitializingContext context) {
+        var options = context.debugOptions;
+        if (options == null || !options.suspend() || context.provider == null || context.waitsForDebugger) {
             return;
         }
         if (context.provider instanceof SocketStreamConnectionProvider socketProvider) {

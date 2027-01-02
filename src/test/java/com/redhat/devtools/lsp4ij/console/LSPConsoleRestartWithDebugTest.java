@@ -106,6 +106,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
             UiInterceptors.clear();
             definition.stopGate.complete(null);
             definition.startGate.complete(null);
+            definition.createGate.complete(null);
             Disposer.dispose(panel);
             definition.setEnabled(true, project);
             for (var languageServer : LanguageServiceAccessor.getInstance(project).getStartedServers()) {
@@ -233,6 +234,16 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
     }
 
     public void testALanguageServerWhichConnectsToASocketHasTheTimeToWaitForADebugger() throws Exception {
+        doTestSocket(false);
+    }
+
+    public void testACommandWhichGetsThePortOfTheSocketHasTheTimeToWaitForADebuggerToo() throws Exception {
+        // The plugin creates it while the process starts, as the command line of startAndAccept and startAndConnect
+        definition.java = false;
+        doTestSocket(true);
+    }
+
+    private void doTestSocket(boolean createsCommandAtStart) throws Exception {
         var languageServer = start();
         processNode();
         var timeouts = new CopyOnWriteArrayList<Duration>();
@@ -240,6 +251,9 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
                 SocketStreamConnectionProvider.Direction.ACCEPT, null, 0, port -> new GeneralCommandLine("java")) {
             @Override
             public void start() throws CannotStartProcessException {
+                if (createsCommandAtStart) {
+                    new JavaProcessCommandBuilder(project, definition.getId()).setJar("server.jar").create();
+                }
                 timeouts.add(getStartTimeout());
                 throw new CannotStartProcessException("It only tells its timeout");
             }
@@ -306,6 +320,22 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
                         && definition.events.contains("stopped"), TIMEOUT);
         assertEquals(1, definition.providers.size());
         assertNull(languageServer.getDebugOptionsOfThisRun());
+    }
+
+    public void testAStopWhileThePluginCreatesTheConnectionStartsNoProcess() throws Exception {
+        var languageServer = start();
+        processNode();
+        definition.createGate = new CompletableFuture<>();
+        languageServer.restartWithDebug(new JavaDebugRun.Options(5005, true));
+        PlatformTestUtil.waitWithEventsDispatching("The plugin must create the connection",
+                () -> definition.events.stream().filter("create"::equals).count() == 2, TIMEOUT);
+
+        languageServer.stop();
+        definition.createGate.complete(null);
+
+        PlatformTestUtil.waitWithEventsDispatching("The connection must be stopped",
+                () -> definition.providers.size() == 2 && definition.providers.get(1).stopped, TIMEOUT);
+        assertFalse(definition.providers.get(1).started);
     }
 
     public void testACommandWhichThePluginKeptSaysThatItHasNoDebugPort() throws Exception {
@@ -495,6 +525,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         private final List<Runnable> unexpectedStopHandlers = new CopyOnWriteArrayList<>();
         private final List<String> commands;
         private volatile boolean crashed;
+        private volatile boolean started;
         private volatile boolean stopped;
 
         CommandConnectionProvider(@NotNull MockLanguageServer server, @NotNull List<String> commands) {
@@ -509,6 +540,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
 
         @Override
         public void start() throws CannotStartProcessException {
+            started = true;
             definition.startGate.join();
             super.start();
         }
@@ -554,6 +586,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         volatile CompletableFuture<Void> initializeGate;
         volatile CompletableFuture<Void> stopGate = CompletableFuture.completedFuture(null);
         volatile CompletableFuture<Void> startGate = CompletableFuture.completedFuture(null);
+        volatile CompletableFuture<Void> createGate = CompletableFuture.completedFuture(null);
         volatile Supplier<StreamConnectionProvider> socketProvider;
         volatile List<String> commandOfTheProcess;
         volatile Process process;
@@ -566,6 +599,7 @@ public class LSPConsoleRestartWithDebugTest extends LSPCodeInsightFixtureTestCas
         @Override
         public @NotNull StreamConnectionProvider createConnectionProvider(@NotNull Project project) {
             events.add(process != null && !providers.isEmpty() && process.isAlive() ? "create too early" : "create");
+            createGate.join();
             var server = new MockLanguageServer(MockLanguageServer::defaultServerCapabilities);
             servers.add(server);
             if (initializeGate != null) {

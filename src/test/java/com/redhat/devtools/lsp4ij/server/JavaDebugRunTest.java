@@ -16,6 +16,7 @@ package com.redhat.devtools.lsp4ij.server;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The debug options of one start of a language server, which the command of its plugin takes (#3077).
@@ -25,27 +26,32 @@ public class JavaDebugRunTest extends BasePlatformTestCase {
     private static final String SERVER = "java-debug-run-server";
     private static final JavaDebugRun.Options OPTIONS = new JavaDebugRun.Options(5005, true);
 
+    private final AtomicInteger uses = new AtomicInteger();
+
     public void testOnlyTheCommandOfTheLanguageServerWhichStartsHasThem() {
-        try (var run = JavaDebugRun.begin(SERVER, OPTIONS)) {
+        try (var run = JavaDebugRun.begin(SERVER, OPTIONS, uses::incrementAndGet)) {
             assertEquals(1, command("another-server").size());
             assertFalse(run.isUsed());
 
             assertEquals("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=5005", command(SERVER).get(1));
             assertTrue(run.isUsed());
+            command(SERVER);
+            assertEquals("it says so once", 1, uses.get());
         }
         assertEquals(1, command(SERVER).size());
     }
 
     public void testAStartWithoutThemUsesTheSettings() {
-        try (var run = JavaDebugRun.begin(SERVER, null)) {
+        try (var run = JavaDebugRun.begin(SERVER, null, uses::incrementAndGet)) {
             assertEquals(1, command(SERVER).size());
             assertTrue(run.isUsed());
         }
     }
 
     public void testAStartWhichMakesAnotherOneGoesOnWithItsOwn() {
-        try (var outer = JavaDebugRun.begin(SERVER, OPTIONS)) {
-            try (var inner = JavaDebugRun.begin("another-server", null)) {
+        try (var outer = JavaDebugRun.begin(SERVER, OPTIONS, uses::incrementAndGet)) {
+            try (var inner = JavaDebugRun.begin("another-server", null, () -> {
+            })) {
                 assertEquals(1, command("another-server").size());
                 assertTrue(inner.isUsed());
             }

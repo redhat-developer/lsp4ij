@@ -29,6 +29,7 @@ public final class JavaDebugRun implements AutoCloseable {
 
     private final @NotNull String languageServerId;
     private final @Nullable Options options;
+    private final @NotNull Runnable onUse;
     private final @Nullable JavaDebugRun outer;
     private boolean used;
 
@@ -41,9 +42,10 @@ public final class JavaDebugRun implements AutoCloseable {
     public record Options(int port, boolean suspend) {
     }
 
-    private JavaDebugRun(@NotNull String languageServerId, @Nullable Options options) {
+    private JavaDebugRun(@NotNull String languageServerId, @Nullable Options options, @NotNull Runnable onUse) {
         this.languageServerId = languageServerId;
         this.options = options;
+        this.onUse = onUse;
         this.outer = CURRENT.get();
     }
 
@@ -52,9 +54,12 @@ public final class JavaDebugRun implements AutoCloseable {
      *
      * @param languageServerId the id of the language server.
      * @param options          the debug options for this start only, or null for the ones of the settings.
+     * @param onUse            runs on this thread once the command of the language server takes them, as a plugin can
+     *                         also create it while the process starts.
      */
-    public static @NotNull JavaDebugRun begin(@NotNull String languageServerId, @Nullable Options options) {
-        var run = new JavaDebugRun(languageServerId, options);
+    public static @NotNull JavaDebugRun begin(@NotNull String languageServerId, @Nullable Options options,
+                                              @NotNull Runnable onUse) {
+        var run = new JavaDebugRun(languageServerId, options, onUse);
         CURRENT.set(run);
         return run;
     }
@@ -68,7 +73,10 @@ public final class JavaDebugRun implements AutoCloseable {
         if (run == null || !run.languageServerId.equals(languageServerId)) {
             return null;
         }
-        run.used = true;
+        if (!run.used) {
+            run.used = true;
+            run.onUse.run();
+        }
         return run.options;
     }
 
